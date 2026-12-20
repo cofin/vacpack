@@ -1,6 +1,6 @@
 # Single-File Executables
 
-`assemble_onefile` writes `<stub> + <archive.tar.gz> + <launch_config_json> + <config_len_u32> + <48-byte VACPCK01 trailer>` atomically via a temporary sibling file and `os.replace`, and optionally emits `<output>.sha256`.
+`assemble_onefile` writes `<launcher> + <archive.tar.gz> + <launch_config_json> + <config_len_u32> + <48-byte VACPCK01 trailer>` atomically via a temporary sibling file and `os.replace`, and optionally emits `<output>.sha256`.
 
 ```python
 from pathlib import Path

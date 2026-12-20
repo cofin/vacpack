@@ -23,14 +23,14 @@ def main() -> None:
 
         archive_path, archive_sha = archive_distribution(staging, root / "demo.tar.gz", root_name="demo")
 
-        stub_path = root / "stub"
-        stub_path.write_bytes(b"\x7fELF-EXAMPLE-STUB")
+        launcher_path = root / "launcher"
+        launcher_path.write_bytes(b"\x7fELF-EXAMPLE-LAUNCHER")
 
         binary_path, binary_sha = assemble_onefile(
             archive_path,
             root / "demo",
             LaunchConfig(app_name="demo", python_module="demo.cli", python_minor="3.13"),
-            stub_path=stub_path,
+            launcher_path=launcher_path,
             target="x86_64-unknown-linux-gnu",
         )
 

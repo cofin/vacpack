@@ -36,7 +36,7 @@ _SHA256_DIGEST_SIZE: Final[int] = 32
 
 @dataclass(frozen=True)
 class LaunchConfig:
-    """Launch metadata embedded alongside the payload so one Go stub serves any app."""
+    """Launch metadata embedded alongside the payload so one prebuilt launcher serves any app."""
 
     app_name: str
     python_module: str
@@ -112,13 +112,13 @@ class LaunchConfig:
 class TrailerInfo:
     """Verified trailer metadata parsed from an assembled vacpack executable."""
 
-    __slots__ = ("config", "payload_offset", "payload_size", "sha256", "stub_size")
+    __slots__ = ("config", "launcher_size", "payload_offset", "payload_size", "sha256")
 
     payload_offset: int
     payload_size: int
     sha256: str
     config: LaunchConfig
-    stub_size: int
+    launcher_size: int
 
 
 def encode_trailer(payload_size: int, payload_sha256: bytes, config: LaunchConfig) -> bytes:
@@ -212,7 +212,7 @@ def verify_onefile_trailer(binary_path: Path) -> TrailerInfo:
         payload_size=payload_size,
         sha256=actual_digest.hex(),
         config=config,
-        stub_size=payload_offset,
+        launcher_size=payload_offset,
     )
 
 

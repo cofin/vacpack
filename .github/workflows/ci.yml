@@ -108,7 +108,7 @@ jobs:
           go test -race -v ./...
 
   wheel-check:
-    name: Build stubs, wheel, and release smoke
+    name: Build launchers, wheel, and release smoke
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -132,13 +132,13 @@ jobs:
       - name: Install build and test dependencies
         run: uv sync --frozen --no-default-groups --group build --group test
 
-      - name: Build static Go stubs and Python distributions
+      - name: Build static native launchers and Python distributions
         run: |
-          make build-stubs
+          make build-launchers
           make build-wheel
 
       - name: Verify wheel contents and run release smoke
         run: |
-          uv run --no-sync python tools/scripts/verify_wheels.py --require-stubs dist/*.whl
-          uv run --no-sync python -m tools.scripts.check_release --require-stubs
+          uv run --no-sync python tools/scripts/verify_wheels.py --require-launchers dist/*.whl
+          uv run --no-sync python -m tools.scripts.check_release --require-launchers
           uv run --no-sync pytest src/py/tests/integration -q --tb=short

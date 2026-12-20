@@ -52,8 +52,8 @@ sources:
   - Anti-pattern: Default `tarfile.open(..., "w:gz")`. Reason: Embeds host timestamps and UIDs, breaking deterministic SHA-256 digests.
 - **Cross-language trailer parity**: Python packs `<I` config length and `<8sQ32s` trailer (`encode_trailer`), while Go checks `configSize` and `PayloadSize` as `uint64` against remaining file bytes before signed `int64` subtraction (`readTrailer`).[^py_trailer][^go_trailer]
   - Anti-pattern: Casting untrusted `uint64` trailer sizes straight to `int64`. Reason: Crafted sizes with bit 63 set turn negative and bypass naive bounds checks.
-- **Python 3.9 ceiling & clean prose**: Follow PEP 585 generic builtins (`list[str]`, `tuple[int, int]`), `Optional`/`Union` annotations (zero `from __future__ import annotations`), string forward references (`"LaunchConfig"`), Google docstrings, and zero inline `#` comments under Ruff `ALL`, `slotscheck`, and strict `zuban`.[^pyproject][^py_trailer]
-  - Anti-pattern: PEP 604 `X | Y` runtime annotations, `dataclass(slots=True)`, PEP 695 `type` aliases, or third-party runtime imports. Reason: Breaks Python 3.9 compatibility or zero-dependency packaging.
+- **Python 3.9 ceiling & clean prose**: Follow PEP 585 generic builtins (`list[str]`, `tuple[int, int]`), `Optional[T]` / `Union[A, B]` from `typing` (zero `from __future__ import annotations`), string forward references (`"LaunchConfig"`), Google docstrings, and zero inline `#` comments under Ruff `ALL`, `slotscheck`, and strict `zuban`.[^pyproject][^py_trailer]
+  - Anti-pattern: PEP 604 `X | Y` or `"X | Y"` union annotations, `dataclass(slots=True)`, PEP 695 `type` aliases, or third-party runtime imports. Reason: Breaks Python 3.9 runtime or `typing.get_type_hints()` evaluation or zero-dependency packaging.
 
 [^pyproject]: `pyproject.toml`
 [^py_bundler]: `src/py/vacpack/bundler.py::assemble_onefile`

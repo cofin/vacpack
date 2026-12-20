@@ -48,7 +48,7 @@ nav = [
 variant = "modern"
 language = "en"
 logo = "assets/logo.svg"
-favicon = "assets/logo.svg"
+favicon = "assets/favicon.svg"
 features = [
   "content.code.annotate",
   "content.code.copy",

@@ -1,11 +1,10 @@
-"""Staging, archiving, Go stub compilation, and onefile assembly."""
+"""Staging, archiving, launcher resolution, and onefile assembly."""
 
 import contextlib
 import gzip
 import hashlib
 import os
 import shutil
-import subprocess
 import tarfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,12 +20,11 @@ __all__ = (
     "archive_distribution",
     "assemble_onefile",
     "check_staged_glibc",
-    "compile_go_launcher",
-    "resolve_stub_binary",
+    "resolve_launcher_binary",
     "verify_file_sha256",
 )
 
-_STUB_DIR: Final[Path] = Path(__file__).with_name("_stubs")
+_LAUNCHER_DIR: Final[Path] = Path(__file__).with_name("_launchers")
 _HASH_CHUNK_SIZE: Final[int] = 1024 * 1024
 
 
@@ -36,7 +34,7 @@ class PackConfig:
 
     launch: LaunchConfig
     target: TargetSpec
-    stub_path: Optional[Path] = None
+    launcher_path: Optional[Path] = None
     verify_glibc: bool = True
 
 
@@ -107,61 +105,30 @@ def archive_distribution(staging_dir: Path, archive_path: Path, *, root_name: Op
     return out, _sha256_file(out).hex()
 
 
-def compile_go_launcher(launcher_dir: Path, output_path: Path, target: TargetSpec, *, go_binary: str = "go") -> Path:
-    """Compile a static, stripped Go launcher stub for ``target``.
-
-    Args:
-        launcher_dir: Directory containing ``go.mod`` and ``main.go``.
-        output_path: Destination path for the compiled stub binary.
-        target: Target platform spec controlling ``GOOS`` and ``GOARCH``.
-        go_binary: Path or name of the ``go`` executable.
-
-    Returns:
-        Resolved path to the compiled stub binary.
-
-    Raises:
-        VacpackError: When ``go`` is missing or compilation fails.
-    """
-    resolved_go = shutil.which(go_binary)
-    if resolved_go is None:
-        msg = f"Go toolchain not found ({go_binary!r}); install Go 1.24+ or pass a prebuilt stub"
-        raise VacpackError(msg)
-    out = output_path.resolve()
-    out.parent.mkdir(parents=True, exist_ok=True)
-    env = {**os.environ, "CGO_ENABLED": "0", "GOOS": target.go_os, "GOARCH": target.go_arch}
-    cmd = [resolved_go, "build", "-trimpath", "-ldflags=-s -w", "-o", str(out), "."]
-    result = subprocess.run(cmd, cwd=launcher_dir, env=env, check=False, capture_output=True, text=True)
-    if result.returncode != 0:
-        msg = f"Go launcher build failed ({target.target_triple}): {result.stderr.strip()}"
-        raise VacpackError(msg)
-    out.chmod(0o755)
-    return out
-
-
-def resolve_stub_binary(target: TargetSpec, explicit_stub: Optional[Path] = None) -> Path:
-    """Locate a prebuilt launcher stub for ``target``.
+def resolve_launcher_binary(target: TargetSpec, explicit_launcher: Optional[Path] = None) -> Path:
+    """Locate a prebuilt native launcher binary for ``target``.
 
     Args:
         target: Target platform spec.
-        explicit_stub: Optional caller-provided stub path.
+        explicit_launcher: Optional caller-provided launcher path.
 
     Returns:
-        Path to the launcher stub binary.
+        Path to the launcher binary.
 
     Raises:
-        VacpackError: When no matching stub is found.
+        VacpackError: When no matching launcher binary is found.
     """
-    if explicit_stub is not None:
-        if not explicit_stub.is_file():
-            msg = f"Launcher stub not found: {explicit_stub}"
+    if explicit_launcher is not None:
+        if not explicit_launcher.is_file():
+            msg = f"Launcher binary not found: {explicit_launcher}"
             raise VacpackError(msg)
-        return explicit_stub
-    bundled = _STUB_DIR / f"vacpack-stub-{target.go_os}-{target.go_arch}"
+        return explicit_launcher
+    bundled = _LAUNCHER_DIR / f"vacpack-launcher-{target.go_os}-{target.go_arch}"
     if bundled.is_file():
         return bundled
     msg = (
-        f"No prebuilt stub found for {target.target_triple} at {bundled}. "
-        "Run `make build-stubs` or pass --stub explicitly."
+        f"No prebuilt launcher found for {target.target_triple} at {bundled}. "
+        "Pass --launcher explicitly or build launchers from source."
     )
     raise VacpackError(msg)
 
@@ -171,18 +138,18 @@ def assemble_onefile(
     output_path: Path,
     launch_config: LaunchConfig,
     *,
-    stub_path: Optional[Path] = None,
-    target: Union[str, TargetSpec, None] = None,
+    launcher_path: Optional[Path] = None,
+    target: Optional[Union[str, TargetSpec]] = None,
     write_sha256_sidecar: bool = True,
 ) -> tuple[Path, str]:
-    """Append ``archive_path``, launch config JSON, and the VACPCK01 trailer to a static Go stub.
+    """Append ``archive_path``, launch config JSON, and the VACPCK01 trailer to a prebuilt native launcher.
 
     Args:
         archive_path: Path to the ``.tar.gz`` payload archive.
         output_path: Destination path for the executable onefile binary.
         launch_config: Runtime launch metadata embedded before the 48-byte trailer.
-        stub_path: Optional explicit path to a prebuilt Go stub binary.
-        target: Target triple or ``TargetSpec`` used when resolving a bundled stub.
+        launcher_path: Optional explicit path to a prebuilt native launcher binary.
+        target: Target triple or ``TargetSpec`` used when resolving a bundled launcher.
         write_sha256_sidecar: Write ``<output_path>.sha256`` alongside the binary.
 
     Returns:
@@ -192,7 +159,7 @@ def assemble_onefile(
         msg = f"Payload archive not found: {archive_path}"
         raise VacpackError(msg)
     spec = target if isinstance(target, TargetSpec) else resolve_target(target)
-    stub = resolve_stub_binary(spec, explicit_stub=stub_path)
+    launcher = resolve_launcher_binary(spec, explicit_launcher=launcher_path)
     normalized = launch_config.normalized()
     payload_size = archive_path.stat().st_size
     payload_digest = _sha256_file(archive_path)
@@ -203,8 +170,8 @@ def assemble_onefile(
     tmp = out.with_name(f".{out.name}.tmp")
     try:
         with tmp.open("wb") as sink:
-            with stub.open("rb") as stub_src:
-                shutil.copyfileobj(stub_src, sink)
+            with launcher.open("rb") as launcher_src:
+                shutil.copyfileobj(launcher_src, sink)
             with archive_path.open("rb") as archive_src:
                 shutil.copyfileobj(archive_src, sink)
             sink.write(trailer_bytes)
@@ -220,7 +187,7 @@ def assemble_onefile(
     return out, exe_digest
 
 
-def check_staged_glibc(staging_dir: Path, target: Union[str, TargetSpec, None] = None) -> None:
+def check_staged_glibc(staging_dir: Path, target: Optional[Union[str, TargetSpec]] = None) -> None:
     """Verify staged ELF64 binaries do not exceed the target glibc ceiling."""
     spec = target if isinstance(target, TargetSpec) else resolve_target(target)
     verify_elf_glibc_ceiling(staging_dir, spec.max_glibc)

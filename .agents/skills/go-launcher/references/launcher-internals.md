@@ -24,7 +24,7 @@
 6. **Environment scrubbing & exec (`buildPythonEnv`, `lock_unix.go::execProcess`)**:
    - Scrubs host Python vars (`PYTHONPATH`, `PYTHONHOME`, `PYTHONSTARTUP`, `PYTHONINSPECT`, `PYTHONUSERBASE`, `PYTHONEXECUTABLE`, `PYTHONPLATLIBDIR`, `PYTHONOPTIMIZE`, `PYTHONBREAKPOINT`) and `<PREFIX>_RUNTIME_{MODE,HASH,BASE,BINARY}`.
    - Sets default `SSL_CERT_FILE` (5 Linux system CA paths, then bundled `certifi/cacert.pem`) and `<PREFIX>_EXTENSION_PATH` when unset/empty.
-   - Injects `<PREFIX>_RUNTIME_MODE=go-onefile`, `_RUNTIME_HASH`, `_RUNTIME_BASE`, `_RUNTIME_BINARY`.
+   - Injects `<PREFIX>_RUNTIME_MODE=onefile`, `_RUNTIME_HASH`, `_RUNTIME_BASE`, `_RUNTIME_BINARY`.
    - Replaces process with `syscall.Exec(pythonBin, [pythonBin, "-P", "-s", "-m", module, ...args], env)`.
 
 ## Build & Platform Isolation Rules

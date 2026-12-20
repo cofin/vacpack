@@ -17,7 +17,7 @@ endif
 
 GO ?= go
 UV ?= uv
-STUB_OUT_DIR ?= src/py/vacpack/_stubs
+LAUNCHER_OUT_DIR ?= src/py/vacpack/_launchers
 DIST_DIR ?= dist
 TARGETS ?= linux/amd64 linux/arm64
 BUMP ?= patch
@@ -57,7 +57,7 @@ destroy: ## Remove virtualenv and uv.toml
 .PHONY: clean
 clean: ## Remove build, test, docs, and cache artifacts
 	@echo "$(INFO) Cleaning artifacts and caches..."
-	@rm -rf $(DIST_DIR) build $(STUB_OUT_DIR) site .cache .pytest_cache .ruff_cache .mypy_cache .coverage htmlcov coverage.xml
+	@rm -rf $(DIST_DIR) build $(LAUNCHER_OUT_DIR) site .cache .pytest_cache .ruff_cache .mypy_cache .coverage htmlcov coverage.xml
 	@find src tools -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
 	@echo "$(OK) Clean complete"
 
@@ -159,13 +159,13 @@ coverage: ## Run Python unit tests with branch coverage report
 
 ##@ Build & Release
 
-.PHONY: build-stubs
-build-stubs: ## Cross-compile static Go launcher stubs into src/py/vacpack/_stubs
-	@mkdir -p "$(STUB_OUT_DIR)"; \
+.PHONY: build-launchers
+build-launchers: ## Cross-compile static native launchers into src/py/vacpack/_launchers
+	@mkdir -p "$(LAUNCHER_OUT_DIR)"; \
 	for pair in $(TARGETS); do \
 		os="$${pair%/*}"; \
 		arch="$${pair#*/}"; \
-		out="$(CURDIR)/$(STUB_OUT_DIR)/vacpack-stub-$${os}-$${arch}"; \
+		out="$(CURDIR)/$(LAUNCHER_OUT_DIR)/vacpack-launcher-$${os}-$${arch}"; \
 		echo "$(INFO) Building $${out}"; \
 		(cd src/go/launcher && CGO_ENABLED=0 GOOS="$${os}" GOARCH="$${arch}" $(GO) build -trimpath -ldflags="-s -w" -o "$${out}" .); \
 	done
@@ -176,7 +176,7 @@ build-wheel: ## Build Python wheel and sdist into dist/
 	@$(UV) build
 
 .PHONY: build
-build: build-stubs build-wheel ## Build static Go stubs, Python wheel, and sdist
+build: build-launchers build-wheel ## Build static native launchers, Python wheel, and sdist
 
 .PHONY: verify-wheels
 verify-wheels: ## Verify built wheel metadata, typing markers, and absence of leaks

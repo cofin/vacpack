@@ -9,12 +9,21 @@ from typing import Optional
 
 import pytest
 
-from vacpack.bundler import archive_distribution, assemble_onefile, compile_go_launcher
+from vacpack.bundler import archive_distribution, assemble_onefile
 from vacpack.targets import resolve_target
 from vacpack.trailer import LaunchConfig, verify_onefile_trailer
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _LAUNCHER_DIR = _REPO_ROOT / "src" / "go" / "launcher"
+
+
+def _compile_go_launcher(launcher_dir: Path, output_path: Path, go_os: str, go_arch: str) -> Path:
+    env = {**os.environ, "CGO_ENABLED": "0", "GOOS": go_os, "GOARCH": go_arch}
+    cmd = ["go", "build", "-trimpath", "-ldflags=-s -w", "-o", str(output_path), "."]
+    result = subprocess.run(cmd, cwd=launcher_dir, env=env, check=False, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    output_path.chmod(0o755)
+    return output_path
 
 
 def _matching_linux_target() -> Optional[str]:
@@ -37,8 +46,8 @@ def test_compile_go_stub_and_verify_onefile(tmp_path: Path) -> None:
     target_triple = host_target or "x86_64-unknown-linux-gnu"
     spec = resolve_target(target_triple)
 
-    stub_path = compile_go_launcher(_LAUNCHER_DIR, tmp_path / "vacpack-stub", spec)
-    assert stub_path.is_file()
+    launcher_path = _compile_go_launcher(_LAUNCHER_DIR, tmp_path / "vacpack-launcher", spec.go_os, spec.go_arch)
+    assert launcher_path.is_file()
 
     staging = tmp_path / "staging"
     py_bin = staging / "python" / "bin" / "python3"
@@ -49,7 +58,7 @@ def test_compile_go_stub_and_verify_onefile(tmp_path: Path) -> None:
     archive_path, archive_sha = archive_distribution(staging, tmp_path / "itest.tar.gz", root_name="vacpack-itest")
     launch_cfg = LaunchConfig(app_name="vacpack-itest", python_module="vacpack_itest", env_prefix="VACPACK_ITEST")
     binary_path, _ = assemble_onefile(
-        archive_path, tmp_path / "vacpack-itest-bin", launch_cfg, stub_path=stub_path, target=spec
+        archive_path, tmp_path / "vacpack-itest-bin", launch_cfg, launcher_path=launcher_path, target=spec
     )
 
     info = verify_onefile_trailer(binary_path)

@@ -58,7 +58,7 @@ make test-py        # pytest src/py/tests -q --tb=short
 make test-go        # go test -race -v ./... (skips when go is absent)
 make test           # test-py + test-go
 make docs           # docstring scan + CLI check + zensical build + postbuild + artifact/link verify
-make build-stubs    # Cross-compile static Go stubs into src/py/vacpack/_stubs
+make build-launchers # Cross-compile static native launchers into src/py/vacpack/_launchers
 make build-wheel    # uv build into dist/
 make verify-wheels  # Verify wheel metadata, py.typed, and absence of leaks
 make release-smoke  # Build and offline-install wheel in isolated temp venv

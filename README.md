@@ -1,73 +1,46 @@
-# vacpack
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-inline-dark.svg">
+    <img alt="vacpack" src="docs/assets/banner-inline-light.svg" width="440">
+  </picture>
+  <p><strong>Hermetic standalone Python executables and relocatable archives.</strong></p>
+</div>
 
-Hermetic standalone Python executables and relocatable archives.
+`vacpack` bundles a staged Python runtime, dependencies, and application into one reproducible `.tar.gz` archive and optionally seals that exact payload into a single-file executable.
 
-## Design
-
-A single zero-dependency Python packaging pipeline produces two artifacts from the same bytes:
-
-1. A **relocatable `.tar.gz` archive** containing a pinned CPython runtime (`python-build-standalone`), locked dependencies, application wheel, and a POSIX shim.
-2. A **single-file executable** created by appending that exact `.tar.gz`, a compact JSON launch configuration, and a 48-byte `VACPCK01` trailer to a prebuilt static Go stub (`CGO_ENABLED=0`).
-
-Because launch configuration lives in the trailer rather than compile-time constants, one prebuilt Go stub per OS/architecture works for any Python application without recompiling Go at package time.
-
-## Binary Layout
-
-```text
-+-----------------------------------+
-| Go launcher stub (static ELF)     |
-+-----------------------------------+
-| payload: <app>-<target>.tar.gz    |  byte-identical to the standalone archive
-+-----------------------------------+
-| launch config JSON (UTF-8)        |  app_name, module, env_prefix, python_minor, ...
-+-----------------------------------+
-| config_size (uint32 LE, 4 bytes)  |
-+-----------------------------------+
-| trailer (48 bytes)                |
-|   magic        "VACPCK01"   8 B   |  EOF - 48
-|   payload_size uint64 LE    8 B   |  EOF - 40
-|   sha256       raw digest  32 B   |  EOF - 32
-+-----------------------------------+
-```
-
-Do not run `strip` or `objcopy` on assembled onefile binaries; those tools remove trailing bytes after ELF sections. Strip the Go stub beforehand with `-ldflags="-s -w"`.
-
-## Repository Layout
-
-```text
-src/
-├── go/launcher/        # Reusable static Go launcher (stdlib only, Go 1.24+)
-└── py/
-    ├── vacpack/        # Zero-dependency Python packer, trailer framing, ELF glibc checker, cache CLI
-    └── tests/          # unit/ and integration/ test suites
-tools/
-├── docs/               # Docstring, CLI reference, llms.txt, and built-site artifact verifiers
-├── hooks/              # Local prek hooks (no_future_annotations)
-└── scripts/            # Rodete env setup, wheel verification, and offline release smoke test
-docs/                   # Zensical documentation site
-.github/
-├── actions/setup-go/   # SHA-256-pinned Go installer action
-└── workflows/          # Hardened CI, docs, PR title, and release workflows
-```
-
-## Development
+## Install
 
 ```bash
-make install       # Sync virtualenv via uv (all dependency groups)
-make lint          # Ruff ALL + format check + zuban + slotscheck + codespell + go vet
-make type-check    # Strict zuban typechecking
-make test          # Pytest (unit + integration) + go test
-make docs          # Build and verify Zensical documentation site
-make build-stubs   # Cross-compile static Go stubs for linux/amd64 and linux/arm64
-make build-wheel   # Build Python wheel and sdist into dist/
-make verify-wheels # Verify wheel metadata, py.typed, and absence of leaks
-make check         # Full lint + test suite
+uv add vacpack
 ```
 
-## Documentation
+Or with `pip`:
 
-Read the full documentation at [calderous.github.io/vacpack](https://calderous.github.io/vacpack/) or build locally with `make docs`.
+```bash
+pip install vacpack
+```
 
-## License
+## Pack an app
 
-MIT. See [LICENSE](LICENSE).
+```bash
+vacpack pack \
+  --staging-dir dist/staging \
+  --app-name myapp \
+  --module myapp.cli \
+  --archive-output dist/myapp.tar.gz \
+  --output dist/myapp
+```
+
+Verify an assembled executable or inspect its metadata:
+
+```bash
+vacpack verify dist/myapp
+```
+
+## How it works
+
+- **Deterministic `.tar.gz` archive**: Packs a staged Python runtime with normalized metadata and verifies ELF `GLIBC` ceilings before bundling.
+- **Self-verifying single-file executable**: Appends the archive, launch config JSON, and a 48-byte `VACPCK01` SHA-256 trailer to a prebuilt native launcher.
+- **Content-addressed runtime cache**: Extracts once per digest into `<PREFIX>_RUNTIME_HOME/<sha256>` and manages old entries with `vacpack runtime status` and `vacpack runtime prune`.
+
+[Documentation](https://calderous.github.io/vacpack/) · [Quickstart](https://calderous.github.io/vacpack/getting-started/quickstart/) · [CLI](https://calderous.github.io/vacpack/getting-started/cli/) · [License](LICENSE)

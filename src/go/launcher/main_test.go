@@ -135,7 +135,7 @@ func TestBuildPythonEnvScrubsHostPythonVars(t *testing.T) {
 	if slices.Contains(env, "PYTHONPATH=/evil") {
 		t.Fatal("PYTHONPATH was not scrubbed")
 	}
-	if !slices.Contains(env, "DEMO_RUNTIME_MODE=go-onefile") {
-		t.Fatal("expected DEMO_RUNTIME_MODE=go-onefile")
+	if !slices.Contains(env, "DEMO_RUNTIME_MODE=onefile") {
+		t.Fatal("expected DEMO_RUNTIME_MODE=onefile")
 	}
 }

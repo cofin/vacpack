@@ -54,7 +54,7 @@ sources:
 | Source Module | Canonical Test File | Coverage Notes |
 | --- | --- | --- |
 | `src/py/vacpack/trailer.py`, `src/py/vacpack/exceptions.py` | `src/py/tests/unit/test_trailer.py`[^test_trailer] | Round-trip assembly, SHA-256 tamper rejection, magic/config validation |
-| `src/py/vacpack/bundler.py` | `src/py/tests/unit/test_bundler.py`[^test_bundler] | Deterministic archive hashes, `verify_file_sha256`, `check_staged_glibc`, `resolve_stub_binary` |
+| `src/py/vacpack/bundler.py` | `src/py/tests/unit/test_bundler.py`[^test_bundler] | Deterministic archive hashes, `verify_file_sha256`, `check_staged_glibc`, `resolve_launcher_binary` |
 | `src/py/vacpack/elf.py` | `src/py/tests/unit/test_elf.py`[^test_elf] | Non-ELF handling and synthetic ELF64 `SHT_GNU_VERNEED` ceiling checks |
 | `src/py/vacpack/targets.py` | `src/py/tests/unit/test_targets.py`[^test_targets] | Known/unknown target resolution |
 | `src/py/vacpack/runtime_cache.py` | `src/py/tests/unit/test_runtime_cache.py`[^test_cache] | Cache inspection, dry-run prune, and active-hash retention |

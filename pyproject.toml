@@ -153,7 +153,6 @@ extra-standard-library = ["tomllib"]
 split-on-trailing-comma = false
 
 [tool.ruff.lint.per-file-ignores]
-"src/py/vacpack/bundler.py" = ["S603"]
 "src/py/vacpack/cli.py" = ["T201"]
 "src/py/tests/**" = ["S101", "PLR2004", "SLF001", "D", "ANN", "S603", "S607"]
 "tools/**" = ["T201", "S603", "S607", "D", "INP001"]

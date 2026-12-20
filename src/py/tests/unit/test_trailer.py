@@ -19,16 +19,16 @@ def test_assemble_verify_and_extract_round_trip(tmp_path: Path) -> None:
     archive_path = tmp_path / "demo.tar.gz"
     _, archive_sha = archive_distribution(staging, archive_path, root_name="demo")
 
-    stub = tmp_path / "stub"
-    stub.write_bytes(b"\x7fELF-FAKE-STUB")
+    launcher = tmp_path / "launcher"
+    launcher.write_bytes(b"\x7fELF-FAKE-LAUNCHER")
 
     cfg = LaunchConfig(app_name="demo", python_module="demo.cli", python_minor="3.13")
     binary = tmp_path / "demo-bin"
-    assemble_onefile(archive_path, binary, cfg, stub_path=stub, target="x86_64-unknown-linux-gnu")
+    assemble_onefile(archive_path, binary, cfg, launcher_path=launcher, target="x86_64-unknown-linux-gnu")
 
     info = verify_onefile_trailer(binary)
     assert info.sha256 == archive_sha
-    assert info.stub_size == stub.stat().st_size
+    assert info.launcher_size == launcher.stat().st_size
     assert info.payload_size == archive_path.stat().st_size
     assert info.config.app_name == "demo"
     assert info.config.env_prefix == "DEMO"
@@ -43,14 +43,14 @@ def test_assemble_verify_and_extract_round_trip(tmp_path: Path) -> None:
 def test_verify_rejects_corrupted_payload(tmp_path: Path) -> None:
     payload = tmp_path / "payload.tar.gz"
     payload.write_bytes(b"original-payload-bytes")
-    stub = tmp_path / "stub"
-    stub.write_bytes(b"STUB")
+    launcher = tmp_path / "launcher"
+    launcher.write_bytes(b"LNCH")
     binary = tmp_path / "app"
     assemble_onefile(
         payload,
         binary,
         LaunchConfig(app_name="app", python_module="app"),
-        stub_path=stub,
+        launcher_path=launcher,
         target="x86_64-unknown-linux-gnu",
     )
     data = bytearray(binary.read_bytes())

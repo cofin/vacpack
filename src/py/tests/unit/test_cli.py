@@ -31,7 +31,8 @@ def test_vacpack_errors_module_removed() -> None:
 def test_python_m_vacpack_help() -> None:
     result = subprocess.run([sys.executable, "-m", "vacpack", "--help"], check=False, capture_output=True, text=True)
     assert result.returncode == 0
-    assert "Hermetic standalone Python packager" in result.stdout
+    assert "Build standalone Python executables and relocatable archives" in result.stdout
+    assert "build-stub" not in result.stdout
 
 
 def test_cli_pack_verify_and_extract_roundtrip(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -53,7 +54,7 @@ def test_cli_pack_verify_and_extract_roundtrip(tmp_path: Path, capsys: pytest.Ca
         "demo.cli",
         "--target",
         "x86_64-unknown-linux-gnu",
-        "--stub",
+        "--launcher",
         str(stub),
         "--archive-output",
         str(archive_out),
@@ -96,20 +97,29 @@ def test_cli_runtime_status_and_prune(
     assert (cache_dir / stale_hash).exists()
 
 
-def test_cli_build_stub_missing_go_and_invalid_verify_return_exit_one(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+def test_cli_invalid_verify_and_missing_launcher_return_exit_one(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setenv("PATH", "")
-    rc_stub = main([
-        "build-stub",
-        "--launcher-dir",
-        str(tmp_path),
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    rc_pack = main([
+        "pack",
+        "--staging-dir",
+        str(staging),
+        "--app-name",
+        "demo",
+        "--module",
+        "demo.cli",
         "--target",
         "x86_64-unknown-linux-gnu",
+        "--launcher",
+        str(tmp_path / "missing-launcher"),
+        "--archive-output",
+        str(tmp_path / "demo.tar.gz"),
         "--output",
-        str(tmp_path / "stub"),
+        str(tmp_path / "demo"),
     ])
-    assert rc_stub == 1
+    assert rc_pack == 1
     assert "vacpack error:" in capsys.readouterr().err
 
     rc_verify = main(["verify", str(tmp_path / "missing-binary")])

@@ -8,7 +8,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Optional
 
-from vacpack.bundler import archive_distribution, assemble_onefile, check_staged_glibc, compile_go_launcher
+from vacpack.bundler import archive_distribution, assemble_onefile, check_staged_glibc
 from vacpack.exceptions import VacpackError
 from vacpack.runtime_cache import inspect_runtime_environment, prune_runtime_cache
 from vacpack.targets import resolve_target
@@ -18,35 +18,38 @@ __all__ = ("main",)
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="vacpack", description="Hermetic standalone Python packager.")
+    parser = argparse.ArgumentParser(
+        prog="vacpack", description="Build standalone Python executables and relocatable archives."
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    pack = sub.add_parser("pack", help="Pack a staged directory into an archive and optional onefile executable.")
-    pack.add_argument("--staging-dir", type=Path, required=True, help="Directory to archive.")
-    pack.add_argument("--app-name", required=True, help="Application directory and default cache name.")
-    pack.add_argument("--module", required=True, help="Python module executed with -m.")
+    pack = sub.add_parser(
+        "pack", help="Bundle a staged Python runtime into a relocatable archive and optional standalone executable."
+    )
+    pack.add_argument("--staging-dir", type=Path, required=True, help="Staged Python runtime directory to bundle.")
+    pack.add_argument("--app-name", required=True, help="Application name used for the archive root and runtime cache.")
+    pack.add_argument("--module", required=True, help="Python module executed via -m at startup.")
     pack.add_argument("--python-minor", default="3.13", help="Bundled CPython major.minor version.")
     pack.add_argument("--env-prefix", default="", help="Environment variable prefix (defaults to uppercased app name).")
-    pack.add_argument("--target", default=None, help="Target triple (defaults to active host).")
-    pack.add_argument("--stub", type=Path, default=None, help="Explicit path to a prebuilt Go launcher stub.")
-    pack.add_argument("--archive-output", type=Path, required=True, help="Output .tar.gz path.")
-    pack.add_argument("--output", type=Path, default=None, help="Output onefile executable path.")
-    pack.add_argument("--skip-glibc-check", action="store_true", help="Skip ELF glibc symbol ceiling inspection.")
+    pack.add_argument("--target", default=None, help="Target platform triple (defaults to active host).")
+    pack.add_argument("--launcher", type=Path, default=None, help="Path to a custom prebuilt native launcher binary.")
+    pack.add_argument("--archive-output", type=Path, required=True, help="Output .tar.gz archive path.")
+    pack.add_argument("--output", type=Path, default=None, help="Output standalone executable path.")
+    pack.add_argument("--skip-glibc-check", action="store_true", help="Skip ELF glibc compatibility check.")
 
-    verify = sub.add_parser("verify", help="Verify a vacpack onefile executable trailer and SHA-256.")
-    verify.add_argument("binary", type=Path, help="Path to the onefile executable.")
-    verify.add_argument("--extract-archive", type=Path, default=None, help="Extract embedded .tar.gz to this path.")
+    verify = sub.add_parser(
+        "verify", help="Verify a standalone executable's integrity and metadata, or extract its archive."
+    )
+    verify.add_argument("binary", type=Path, help="Path to the standalone executable.")
+    verify.add_argument(
+        "--extract-archive", type=Path, default=None, help="Write the embedded .tar.gz archive to this path."
+    )
 
-    stub = sub.add_parser("build-stub", help="Compile a static Go launcher stub for a target triple.")
-    stub.add_argument("--launcher-dir", type=Path, required=True, help="Directory containing go.mod and main.go.")
-    stub.add_argument("--target", required=True, help="Target triple (e.g. x86_64-unknown-linux-gnu).")
-    stub.add_argument("--output", type=Path, required=True, help="Destination path for the stub binary.")
-
-    runtime = sub.add_parser("runtime", help="Inspect or prune vacpack runtime caches.")
+    runtime = sub.add_parser("runtime", help="Inspect or prune extracted runtime caches.")
     runtime.add_argument("action", choices=("status", "prune"))
-    runtime.add_argument("--app-name", required=True, help="Application name owning the cache.")
-    runtime.add_argument("--env-prefix", default=None, help="Optional environment prefix override.")
-    runtime.add_argument("--dry-run", action="store_true", help="Preview prune deletions without removing files.")
+    runtime.add_argument("--app-name", required=True, help="Application name owning the runtime cache.")
+    runtime.add_argument("--env-prefix", default=None, help="Override the environment variable prefix.")
+    runtime.add_argument("--dry-run", action="store_true", help="Preview cache deletions without removing files.")
 
     return parser
 
@@ -67,7 +70,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     python_minor=args.python_minor,
                     env_prefix=args.env_prefix,
                 )
-                assemble_onefile(archive_path, args.output, launch, stub_path=args.stub, target=spec)
+                assemble_onefile(archive_path, args.output, launch, launcher_path=args.launcher, target=spec)
             return 0
 
         if args.command == "verify":
@@ -77,11 +80,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 else verify_onefile_trailer(args.binary)
             )
             print(json.dumps(asdict(info), indent=2))
-            return 0
-
-        if args.command == "build-stub":
-            spec = resolve_target(args.target)
-            compile_go_launcher(args.launcher_dir, args.output, spec)
             return 0
 
         if args.command == "runtime":

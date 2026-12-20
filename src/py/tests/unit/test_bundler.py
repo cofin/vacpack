@@ -1,11 +1,11 @@
-"""Unit tests for staging archives, checksum verification, glibc checks, and stub resolution."""
+"""Unit tests for staging archives, checksum verification, glibc checks, and launcher resolution."""
 
 from pathlib import Path
 
 import pytest
 
 from tests.conftest import build_synthetic_elf64_verneed
-from vacpack.bundler import archive_distribution, check_staged_glibc, resolve_stub_binary, verify_file_sha256
+from vacpack.bundler import archive_distribution, check_staged_glibc, resolve_launcher_binary, verify_file_sha256
 from vacpack.exceptions import VacpackError, VacpackIntegrityError
 from vacpack.targets import resolve_target
 
@@ -60,15 +60,15 @@ def test_check_staged_glibc_compliant_and_violating(tmp_path: Path) -> None:
         check_staged_glibc(violating_dir, "x86_64-unknown-linux-gnu")
 
 
-def test_resolve_stub_binary_explicit_and_missing(tmp_path: Path) -> None:
+def test_resolve_launcher_binary_explicit_and_missing(tmp_path: Path) -> None:
     spec = resolve_target("x86_64-unknown-linux-gnu")
-    explicit = tmp_path / "custom-stub"
-    explicit.write_bytes(b"\x7fELF-STUB")
+    explicit = tmp_path / "custom-launcher"
+    explicit.write_bytes(b"\x7fELF-LAUNCHER")
 
-    assert resolve_stub_binary(spec, explicit_stub=explicit) == explicit
+    assert resolve_launcher_binary(spec, explicit_launcher=explicit) == explicit
 
-    with pytest.raises(VacpackError, match="Launcher stub not found"):
-        resolve_stub_binary(spec, explicit_stub=tmp_path / "missing-stub")
+    with pytest.raises(VacpackError, match="Launcher binary not found"):
+        resolve_launcher_binary(spec, explicit_launcher=tmp_path / "missing-launcher")
 
-    with pytest.raises(VacpackError, match="No prebuilt stub found"):
-        resolve_stub_binary(spec)
+    with pytest.raises(VacpackError, match="No prebuilt launcher found"):
+        resolve_launcher_binary(spec)

@@ -20,7 +20,7 @@ __all__ = (
 )
 
 RUNTIME_HASH_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{64}$")
-RuntimeMode = Literal["go-onefile", "relocatable-archive", "venv-or-system"]
+RuntimeMode = Literal["onefile", "relocatable-archive", "venv-or-system"]
 RuntimeEntryKind = Literal["runtime-cas", "lock", "other"]
 
 
@@ -132,8 +132,8 @@ def inspect_runtime_environment(
     if raw_mode == "relocatable-archive":
         mode: RuntimeMode = "relocatable-archive"
         active_hash = None
-    elif raw_mode == "go-onefile" or (active_hash is not None and RUNTIME_HASH_RE.fullmatch(active_hash)):
-        mode = "go-onefile"
+    elif raw_mode == "onefile" or (active_hash is not None and RUNTIME_HASH_RE.fullmatch(active_hash)):
+        mode = "onefile"
     else:
         mode = "venv-or-system"
 

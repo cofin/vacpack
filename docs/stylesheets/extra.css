@@ -3,6 +3,87 @@
   --md-accent-fg-color: #6366f1;
 }
 
+.md-header__button.md-logo {
+  padding: 0.25rem;
+}
+
+.md-header__button.md-logo img,
+.md-header__button.md-logo svg {
+  display: block;
+  height: 1.65rem;
+  width: 1.65rem;
+  fill: none;
+}
+
+.vacpack-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.vacpack-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 0.75rem 0 1.5rem;
+  margin-bottom: 1.25rem;
+  border-bottom: 1px solid var(--md-default-fg-color--lightest);
+}
+
+.vacpack-hero-lockup {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1.25rem;
+  margin: 1rem 0 1.25rem;
+}
+
+.vacpack-hero-logo {
+  width: 68px;
+  height: 68px;
+  flex-shrink: 0;
+}
+
+.vacpack-hero-divider {
+  width: 2px;
+  height: 52px;
+  border-radius: 1px;
+  background-color: #d4d4d8;
+}
+
+[data-md-color-scheme="slate"] .vacpack-hero-divider {
+  background-color: #52525b;
+}
+
+.vacpack-brand-text {
+  font-family: var(--md-text-font-family);
+  font-size: 2.35rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #18181b;
+  line-height: 1;
+}
+
+[data-md-color-scheme="slate"] .vacpack-brand-text {
+  color: #fafafa;
+}
+
+.vacpack-hero-lead {
+  max-width: 40rem;
+  margin: 0 auto;
+  font-size: 1rem;
+  font-weight: 500;
+  color: var(--md-default-fg-color--light);
+}
+
 .md-typeset pre > code {
   font-size: 0.85em;
 }

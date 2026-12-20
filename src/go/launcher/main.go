@@ -649,7 +649,7 @@ func buildPythonEnv(cfg launchConfig, baseEnv []string, targetDir, baseDir, hexH
 
 	result = append(
 		result,
-		modeKey+"=go-onefile",
+		modeKey+"=onefile",
 		hashKey+"="+hexHash,
 		baseKey+"="+baseDir,
 		binaryKey+"="+exePath,

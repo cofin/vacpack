@@ -35,15 +35,15 @@ def test_verify_wheel_accepts_valid_wheel_and_rejects_leaks_or_deps(tmp_path: Pa
     }
     valid_wheel = _write_wheel(tmp_path / "vacpack-0.1.0-py3-none-any.whl", valid_entries)
     assert verify_wheel(valid_wheel) == []
-    assert len(verify_wheel(valid_wheel, require_stubs=True)) == 2
+    assert len(verify_wheel(valid_wheel, require_launchers=True)) == 2
 
-    with_stubs = {
+    with_launchers = {
         **valid_entries,
-        "vacpack/_stubs/vacpack-stub-linux-amd64": b"stub-amd64",
-        "vacpack/_stubs/vacpack-stub-linux-arm64": b"stub-arm64",
+        "vacpack/_launchers/vacpack-launcher-linux-amd64": b"launcher-amd64",
+        "vacpack/_launchers/vacpack-launcher-linux-arm64": b"launcher-arm64",
     }
-    stub_wheel = _write_wheel(tmp_path / "vacpack-stubs.whl", with_stubs)
-    assert verify_wheel(stub_wheel, require_stubs=True) == []
+    launcher_wheel = _write_wheel(tmp_path / "vacpack-launchers.whl", with_launchers)
+    assert verify_wheel(launcher_wheel, require_launchers=True) == []
 
     bad_wheel = _write_wheel(
         tmp_path / "vacpack-bad.whl",

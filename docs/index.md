@@ -1,15 +1,28 @@
-# vacpack
+---
+title: vacpack
+---
 
-**Hermetic standalone Python executables and relocatable archives.**
+<h1 id="vacpack" class="vacpack-sr-only">vacpack</h1>
 
-`vacpack` pairs a zero-dependency Python packager (`src/py/vacpack/`) with a single reusable static Go launcher stub (`CGO_ENABLED=0`) so one stub binary per OS/architecture can launch any Python application without recompiling Go at package time.
+<div class="vacpack-hero">
+  <div class="vacpack-hero-lockup">
+    <img class="vacpack-hero-logo" src="assets/logo.svg" alt="vacpack Logo" width="68" height="68" />
+    <div class="vacpack-hero-divider" aria-hidden="true"></div>
+    <span class="vacpack-brand-text">VACPACK</span>
+  </div>
+  <p class="vacpack-hero-lead">
+    Hermetic standalone Python executables and relocatable archives.
+  </p>
+</div>
+
+`vacpack` bundles a staged Python runtime, locked dependencies, and application code into one reproducible `.tar.gz` archive and optionally seals that exact payload into a single-file executable.
 
 ## Key Capabilities
 
-- **One payload, two formats**: Ship the same deterministic `.tar.gz` both as a relocatable archive and embedded inside a single-file binary.
+- **One payload, two formats**: Ship the same deterministic `.tar.gz` both as a relocatable archive and embedded inside a single-file executable.
 - **Self-describing `VACPCK01` trailer**: Embeds compact JSON launch configuration (`app_name`, `python_module`, `env_prefix`, `python_minor`) alongside a raw 32-byte SHA-256 digest.
 - **Pure-Python ELF64 GLIBC verification**: Enforces `manylinux_2_28` (`GLIBC <= 2.28`) ceilings before packaging with zero external dependencies.
-- **Content-addressed runtime cache**: Extracts once into `<PREFIX>_RUNTIME_HOME/<sha256>` with `flock` locking, confined tar extraction, and `.complete` atomic swap.
+- **Content-addressed runtime cache**: Extracts once into `<PREFIX>_RUNTIME_HOME/<sha256>` with exclusive locking, confined extraction, and `.complete` atomic swap.
 
 ## Next Steps
 

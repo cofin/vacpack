@@ -36,7 +36,9 @@ def _run(cmd: list[str]) -> None:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Build distributions, verify wheel contents, and smoke-test offline wheel install."""
     parser = argparse.ArgumentParser(description="Run isolated offline release smoke test for vacpack.")
-    parser.add_argument("--require-stubs", action="store_true", help="Require prebuilt Go stubs in the wheel.")
+    parser.add_argument(
+        "--require-launchers", action="store_true", help="Require prebuilt native launchers in the wheel."
+    )
     args = parser.parse_args(argv)
 
     with tempfile.TemporaryDirectory(prefix="vacpack-release-smoke-") as tmp_str:
@@ -51,7 +53,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             sys.stderr.write(f"Expected 1 wheel and 1 sdist in {dist_dir}, found {len(wheels)} and {len(sdists)}\n")
             return 1
 
-        issues = verify_wheel(wheels[0], require_stubs=args.require_stubs)
+        issues = verify_wheel(wheels[0], require_launchers=args.require_launchers)
         if issues:
             for issue in issues:
                 sys.stderr.write(f"Wheel issue: {issue}\n")

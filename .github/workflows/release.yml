@@ -10,8 +10,8 @@ permissions:
   contents: read
 
 jobs:
-  build-stubs:
-    name: Build static Go stubs
+  build-launchers:
+    name: Build static native launchers
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -23,27 +23,27 @@ jobs:
       - name: Install Go toolchain
         uses: ./.github/actions/setup-go
 
-      - name: Cross-compile static stubs
-        run: make build-stubs
+      - name: Cross-compile static launchers
+        run: make build-launchers
 
-      - name: Generate stub checksums
-        working-directory: src/py/vacpack/_stubs
-        run: sha256sum vacpack-stub-* > SHA256SUMS
+      - name: Generate launcher checksums
+        working-directory: src/py/vacpack/_launchers
+        run: sha256sum vacpack-launcher-* > SHA256SUMS
 
-      - name: Upload stub artifacts
+      - name: Upload launcher artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: vacpack-stubs
+          name: vacpack-launchers
           path: |
-            src/py/vacpack/_stubs/vacpack-stub-*
-            src/py/vacpack/_stubs/SHA256SUMS
+            src/py/vacpack/_launchers/vacpack-launcher-*
+            src/py/vacpack/_launchers/SHA256SUMS
           if-no-files-found: error
 
   build-wheel:
     name: Build and verify Python wheel and sdist
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    needs: [build-stubs]
+    needs: [build-launchers]
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -74,19 +74,19 @@ jobs:
           assert meta.__version__ == tag_ver, f'__metadata__ {meta.__version__} != tag {tag_ver}'
           "
 
-      - name: Download stub artifacts
+      - name: Download launcher artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: vacpack-stubs
-          path: src/py/vacpack/_stubs
+          name: vacpack-launchers
+          path: src/py/vacpack/_launchers
 
       - name: Build Python wheel and sdist
         run: make build-wheel
 
       - name: Verify wheel, smoke-test install, and twine check
         run: |
-          uv run --no-sync python tools/scripts/verify_wheels.py --require-stubs dist/*.whl
-          uv run --no-sync python -m tools.scripts.check_release --require-stubs
+          uv run --no-sync python tools/scripts/verify_wheels.py --require-launchers dist/*.whl
+          uv run --no-sync python -m tools.scripts.check_release --require-launchers
           uv run --no-sync twine check --strict dist/*
 
       - name: Upload Python distributions
@@ -100,15 +100,15 @@ jobs:
     name: Create GitHub Release
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    needs: [build-stubs, build-wheel]
+    needs: [build-launchers, build-wheel]
     if: startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: write
     steps:
-      - name: Download stub artifacts
+      - name: Download launcher artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: vacpack-stubs
+          name: vacpack-launchers
           path: release-assets
 
       - name: Download Python distributions

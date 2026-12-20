@@ -1,4 +1,4 @@
-"""Inspect built vacpack wheel archives for metadata, typing markers, and optional stubs."""
+"""Inspect built vacpack wheel archives for metadata, typing markers, and optional launchers."""
 
 import argparse
 import sys
@@ -10,7 +10,10 @@ from typing import Optional
 __all__ = ("main", "verify_wheel")
 
 _REQUIRED_FILES = ("vacpack/py.typed", "vacpack/__metadata__.py")
-_REQUIRED_STUBS = ("vacpack/_stubs/vacpack-stub-linux-amd64", "vacpack/_stubs/vacpack-stub-linux-arm64")
+_REQUIRED_LAUNCHERS = (
+    "vacpack/_launchers/vacpack-launcher-linux-amd64",
+    "vacpack/_launchers/vacpack-launcher-linux-arm64",
+)
 _FORBIDDEN_PREFIXES = ("tests/", "src/py/tests/", ".agents/")
 
 
@@ -34,7 +37,7 @@ def _check_metadata(zf: zipfile.ZipFile, names: set[str]) -> list[str]:
     return violations
 
 
-def verify_wheel(wheel_path: Path, *, require_stubs: bool = False) -> list[str]:
+def verify_wheel(wheel_path: Path, *, require_launchers: bool = False) -> list[str]:
     """Return a list of packaging violations found in ``wheel_path``."""
     if not wheel_path.is_file():
         return [f"Wheel not found: {wheel_path}"]
@@ -43,8 +46,12 @@ def verify_wheel(wheel_path: Path, *, require_stubs: bool = False) -> list[str]:
     with zipfile.ZipFile(wheel_path, "r") as zf:
         names = set(zf.namelist())
         violations.extend(f"Missing required wheel entry: {req}" for req in _REQUIRED_FILES if req not in names)
-        if require_stubs:
-            violations.extend(f"Missing required stub binary: {stub}" for stub in _REQUIRED_STUBS if stub not in names)
+        if require_launchers:
+            violations.extend(
+                f"Missing required launcher binary: {launcher}"
+                for launcher in _REQUIRED_LAUNCHERS
+                if launcher not in names
+            )
         violations.extend(
             f"Forbidden path leaked into wheel: {entry}"
             for entry in sorted(names)
@@ -58,12 +65,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     """CLI entrypoint for validating one or more wheel archives."""
     parser = argparse.ArgumentParser(description="Verify vacpack wheel contents and zero runtime dependencies.")
     parser.add_argument("wheels", nargs="+", type=Path, help="Wheel archive path(s) to inspect.")
-    parser.add_argument("--require-stubs", action="store_true", help="Require prebuilt Linux amd64/arm64 Go stubs.")
+    parser.add_argument(
+        "--require-launchers", action="store_true", help="Require prebuilt Linux amd64/arm64 native launchers."
+    )
     args = parser.parse_args(argv)
 
     failed = False
     for wheel in args.wheels:
-        issues = verify_wheel(wheel, require_stubs=args.require_stubs)
+        issues = verify_wheel(wheel, require_launchers=args.require_launchers)
         if issues:
             failed = True
             sys.stderr.write(f"Wheel verification failed for {wheel}:\n")

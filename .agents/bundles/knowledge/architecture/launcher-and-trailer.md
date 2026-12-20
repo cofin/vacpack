@@ -61,7 +61,7 @@ flowchart LR
 | Module | Public Interface | Hidden Implementation | Dependency Category |
 | --- | --- | --- | --- |
 | Trailer Codec | `encode_trailer`, `verify_onefile_trailer`, `extract_payload_archive`; Go `readTrailer`[^py_trailer][^go_main] | `<8sQ32s` + `<I` framing, JSON validation, unsigned bounds checks | In-process |
-| Bundler & Stub Assembly | `archive_distribution`, `assemble_onefile`, `compile_go_launcher`, `resolve_stub_binary`, `check_staged_glibc`[^py_bundler] | Reproducible gzip/tar normalization, `.<name>.tmp` atomic replace, `go build` subprocess | Local filesystem + external `go` binary |
+| Bundler & Onefile Assembly | `archive_distribution`, `assemble_onefile`, `resolve_launcher_binary`, `check_staged_glibc`[^py_bundler] | Reproducible gzip/tar normalization, `.<name>.tmp` atomic replace | Local filesystem |
 | ELF GLIBC Inspector | `extract_elf_glibc_versions`, `verify_elf_glibc_ceiling`[^py_elf] | Pure-Python ELF64 `SHT_GNU_VERNEED` section parsing | In-process |
 | Runtime Cache | `inspect_runtime_environment`, `prune_runtime_cache`[^py_cache] | CAS hash classification, recursive byte sizing, stale entry removal | Local filesystem + env vars |
 | Static Go Launcher | `run`, `ensureExtracted`, `extractTarSafely`, `buildPythonEnv`; `withExclusiveLock`, `execProcess`[^go_extract][^go_lock] | `os.OpenRoot` file writes, two-pass symlink checks, Unix `flock` / `syscall.Exec` adapter | Local OS adapter (`lock_unix.go`) |

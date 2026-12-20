@@ -19,11 +19,11 @@ def test_inspect_and_prune_runtime_cache(tmp_path: Path, monkeypatch: pytest.Mon
     (base / f"{_STALE}.lock").write_text("", encoding="utf-8")
     (base / ".extract-orphan").mkdir()
 
-    monkeypatch.setenv("DEMO_RUNTIME_MODE", "go-onefile")
+    monkeypatch.setenv("DEMO_RUNTIME_MODE", "onefile")
     monkeypatch.setenv("DEMO_RUNTIME_HASH", _ACTIVE)
 
     report = inspect_runtime_environment("demo", runtime_base=base)
-    assert report.runtime_mode == "go-onefile"
+    assert report.runtime_mode == "onefile"
     assert report.active_hash == _ACTIVE
     assert len(report.cache_entries) == 4
 
