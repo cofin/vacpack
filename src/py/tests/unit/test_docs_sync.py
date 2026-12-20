@@ -12,8 +12,14 @@ _REPO_ROOT = Path(__file__).resolve().parents[4]
 def test_cli_reference_markdown_is_up_to_date() -> None:
     cli_md = _REPO_ROOT / "docs" / "reference" / "cli.md"
     assert cli_md.read_text(encoding="utf-8") == render_cli_markdown()
-    assert "build-stub" not in cli_md.read_text(encoding="utf-8")
-    assert "build-stub" not in (_REPO_ROOT / "README.md").read_text(encoding="utf-8")
+
+
+def test_user_docs_have_no_retired_terms() -> None:
+    doc_files = [_REPO_ROOT / "README.md", *sorted((_REPO_ROOT / "docs").rglob("*.md"))]
+    for path in doc_files:
+        text = path.read_text(encoding="utf-8")
+        assert "build-stub" not in text, f"Retired 'build-stub' found in {path}"
+        assert "~/.<app_name>/runtime" not in text, f"Stale cache path found in {path}"
 
 
 def test_pack_and_verify_example_runs_cleanly() -> None:

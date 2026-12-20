@@ -1,14 +1,15 @@
 # Security Model
 
-`vacpack` enforces defense-in-depth invariants across both build time (Python) and launch time (Go):
+`vacpack` enforces defense-in-depth invariants across both build time (Python) and launch time (native launcher):
 
 ```mermaid
 flowchart LR
-    Build["Build: ELF64 GLIBC <= 2.28 & SHA-256"] --> Trailer["Wire: Overflow-Safe Trailer Verification"]
+    Build["Build: ELF/Mach-O/PE Checks & SHA-256"] --> Trailer["Wire: Overflow-Safe Trailer & Signing"]
     Trailer --> Extract["Extract: Confined Tar + Symlink Checks"]
     Extract --> Exec["Exec: Env Scrubbing & Isolated Mode"]
 ```
 
-- **Overflow-safe framing**: Both `vacpack.trailer` and `src/go/launcher/main.go` guard every offset subtraction and size bound before reading.
-- **Confined extraction**: The Go extractor rejects path traversal (`..`), absolute paths, escaping symlinks/hardlinks, and special device/FIFO entries, extracting into a temporary sibling directory before atomic `os.Rename` and `.complete` creation.
-- **Environment scrubbing**: Before `execve`, the launcher removes host Python environment keys (`PYTHONPATH`, `PYTHONHOME`, `PYTHONSTARTUP`, `PYTHONINSPECT`, `PYTHONUSERBASE`, `PYTHONEXECUTABLE`, `PYTHONPLATLIBDIR`, `PYTHONOPTIMIZE`, `PYTHONBREAKPOINT`) plus internal `<PREFIX>_RUNTIME_*` keys, launches Python with `-P -s`, and exports fresh `<PREFIX>_RUNTIME_*` metadata.
+- **Build-time binary compatibility**: Pure-Python checks validate ELF64 architecture/glibc ceiling/musl interpreter and `RUNPATH` leaks, Mach-O architecture/min-macOS/relocatable dylibs, and Windows PE32+ machine types before archiving.
+- **Overflow-safe framing & native signing**: Both `vacpack.trailer` and the native launcher guard every unsigned `uint64` size bound before signed offset arithmetic. macOS binaries carry valid `LC_CODE_SIGNATURE` headers, Windows binaries preserve Authenticode `DataDirectory[4]` signatures, and Linux binaries support detached `cosign`/`gpg` signatures.
+- **Confined extraction**: The extractor rejects path traversal (`..`), absolute paths, UNC paths, Windows drive letters, Windows reserved device names (`CON`..`LPT9`), trailing dots/spaces, escaping symlinks/hardlinks (two-pass resolution with 40-hop cap), and special device/FIFO entries, extracting into a temporary sibling directory via `os.OpenRoot` before atomic promotion and `.complete` creation.
+- **Environment scrubbing**: Before process launch, the launcher strips host Python environment keys (`PYTHONPATH`, `PYTHONHOME`, `PYTHONSTARTUP`, `PYTHONINSPECT`, `PYTHONUSERBASE`, `PYTHONEXECUTABLE`, `PYTHONPLATLIBDIR`, `PYTHONOPTIMIZE`, `PYTHONBREAKPOINT`), `VIRTUAL_ENV`, `LD_*`, `DYLD_*`, and internal `<PREFIX>_RUNTIME_*` keys (case-insensitively on Windows), launches Python with `-P -s` (Python 3.11+) and `PYTHONDONTWRITEBYTECODE=1`, and exports fresh `<PREFIX>_RUNTIME_*` metadata.
