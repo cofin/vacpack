@@ -21,6 +21,7 @@ description: "OKF v0.3 bundle covering vacpack product definition, launcher arch
   - [Binary & Runtime Gotchas](knowledge/gotchas/binary-and-runtime.md)
   - [ADR-001: Parameterized Trailer and Static Stub](knowledge/decisions/adr-001-parameterized-trailer-and-static-stub.md)
   - [ADR-002: Zero-Dependency Python 3.9–3.15 Runtime & Split Zuban](knowledge/decisions/adr-002-python-39-runtime-and-zuban-split.md)
+  - [ADR-003: Native Binary Container Framing, Signing & Lazy Build Extensions](knowledge/decisions/adr-003-native-containers-and-signing.md)
 - [Research](research/index.md) — Open research briefs
 - [Specs](specs/index.md) — Active and planned Flow specifications
 - [Lifecycle Log](log.md) — ISO-dated bundle events

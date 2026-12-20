@@ -18,8 +18,8 @@ planning_degraded_reason: null
 plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 current_task: null
-last_verified_checkpoint: "69b413a76decb57de6ef1c6c9477b2749cc569df"
-last_reviewed_commit: "81e8e3afd6c4a5a6a1366743b990d9aeb0186b5d"
+last_verified_checkpoint: "5769e74c8cb17dd6c367a5489a15df9b61634391"
+last_reviewed_commit: "5769e74c8cb17dd6c367a5489a15df9b61634391"
 generated:
   by: "agent:flow-spec"
   at: "2026-12-20T20:22:00Z"
@@ -154,7 +154,7 @@ uv run --no-sync ruff check src/py tools && uv run --no-sync pytest src/py/tests
 
 ## 6. Current State & Remaining Plan Snapshot
 
-All 4 chapters (`ch01`–`ch04`) and all 15 tasks are complete and verified at commit `69b413a76decb57de6ef1c6c9477b2749cc569df` (`[18/18 files documented]`).
+All 4 chapters (`ch01`–`ch04`) and all 15 tasks are complete, independently reviewed, and verified at commit `5769e74c8cb17dd6c367a5489a15df9b61634391` (`[18/18 files documented]`).
 
 [^pyproject]: `pyproject.toml`
 [^targets]: `src/py/vacpack/targets.py::TARGET_SPECS`

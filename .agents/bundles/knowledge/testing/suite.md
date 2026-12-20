@@ -47,7 +47,7 @@ sources:
 
 <!-- truth: start -->
 - All tests exercise real files and archives in `tmp_path` or `t.TempDir()` without mocking filesystem I/O.
-- Python unit tests live under `src/py/tests/unit/` (17 test modules); integration tests live in `src/py/tests/integration/test_onefile_roundtrip.py`; Go tests live in `src/go/launcher/{main,env,tar_extract,trailer_format}_test.go`.
+- Python unit tests live under `src/py/tests/unit/` (18 test modules mirroring `src/py/vacpack/`, including `extensions/test_hatch.py`); integration tests live in `src/py/tests/integration/test_onefile_roundtrip.py`; Go tests live alongside package sources in `src/go/launcher/{main,lock,tar_extract,trailer_format}_test.go`.
 - Use `monkeypatch.setenv` for environment-variable isolation in Python cache and target tests.
 <!-- truth: end -->
 
@@ -56,7 +56,7 @@ sources:
 | Source Module | Canonical Test File | Coverage Notes |
 | --- | --- | --- |
 | `targets.py`, `runtime_cache.py` | `test_targets.py`[^test_targets], `test_runtime_cache.py`[^test_cache] | All 8 targets, aliases, native host detection, OS cache paths, inspect/prune |
-| `config.py`, `plugins.py`, `packer.py`, `extensions/hatch.py` | `test_config.py`[^test_config], `test_plugins.py`, `test_packer.py`, `test_hatch_extension.py` | `[tool.vacpack]`, `TomlReader`, plugin lifecycle, Hatch `pluggy` discovery |
+| `config.py`, `plugins.py`, `packer.py`, `extensions/hatch.py` | `test_config.py`[^test_config], `test_plugins.py`, `test_packer.py`, `extensions/test_hatch.py` | `[tool.vacpack]`, `TomlReader`, plugin lifecycle, Hatch `pluggy` discovery |
 | `distro.py`, `assets.py`, `runtimes.py` | `test_distro.py`[^test_distro], `test_assets.py`, `test_runtimes.py` | PBS `20260807` pins, confined tar/zip, `uv` commands, assets, `bun`/`node` pins |
 | `elf.py`, `compat.py`, `macho.py`, `pe.py`, `signing.py` | `test_elf.py`, `test_compat.py`[^test_compat], `test_macho.py`[^test_macho], `test_pe.py`[^test_pe], `test_signing.py` | ELF/Mach-O/PE checks, `__VACPACK` injection, ad-hoc signing, PE `0x00` pad probe |
 | `trailer.py`, `bundler.py`, `cli.py`, `tools/` | `test_trailer.py`[^test_trailer], `test_bundler.py`, `test_cli.py`, `test_tools.py`, `test_docs_sync.py` | Trailer v1/v1-ext, deterministic archiving, CLI, 6-launcher wheels, docs sync |

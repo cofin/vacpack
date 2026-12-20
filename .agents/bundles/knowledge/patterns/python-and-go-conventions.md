@@ -8,9 +8,9 @@ generated:
   by: "flow/setup"
   at: "2026-12-20T18:45:00Z"
 verified:
-  - by: "agent:flow-setup"
-    at: "2026-12-20T18:45:00Z"
-    commit: "9305321"
+  - by: "agent:flow-learn"
+    at: "2026-12-20T21:55:00Z"
+    commit: "5769e74"
 sources:
   - id: pyproject
     resource: "repo:pyproject.toml"
@@ -52,6 +52,8 @@ sources:
   - Anti-pattern: Default `tarfile.open(..., "w:gz")`. Reason: Embeds host timestamps and UIDs, breaking deterministic SHA-256 digests.
 - **Cross-language trailer parity**: Python packs `<I` config length and `<8sQ32s` trailer (`encode_trailer`), while Go checks `configSize` and `PayloadSize` as `uint64` against remaining file bytes before signed `int64` subtraction (`readTrailer`).[^py_trailer][^go_trailer]
   - Anti-pattern: Casting untrusted `uint64` trailer sizes straight to `int64`. Reason: Crafted sizes with bit 63 set turn negative and bypass naive bounds checks.
+- **Class-first architecture & lazy extensions**: Organize domain subsystems as slotted classes (`OnefileBundler`, `TrailerCodec`, `RuntimeCache`, `TomlReader`, `Packer`, `MachOBinary`, `PEBinary`, `ArtifactSigner`) with thin top-level function delegates and `*Config` frozen dataclasses (`PackConfig`, `PythonConfig`, `AssetConfig`, `RuntimeConfig`, `SignConfig`). Keep optional build-tool integrations under `vacpack.extensions.*` (`vacpack.extensions.hatch` with `pluggy` `hatch_impl` marker) and load `tomllib` (3.11+) / optional `tomli` (`vacpack[toml]`) lazily inside `TomlReader`.[^pyproject]
+- **Mirrored test placement**: Place Go `*_test.go` files beside their `.go` package files (`main_test.go`, `lock_test.go`, `tar_extract_test.go`, `trailer_format_test.go`) per Go convention; mirror `src/py/vacpack/` 1:1 under `src/py/tests/unit/` (including `unit/extensions/test_hatch.py`).[^pyproject]
 - **Python 3.9 ceiling & clean prose**: Follow PEP 585 generic builtins (`list[str]`, `tuple[int, int]`), `Optional[T]` / `Union[A, B]` from `typing` (zero `from __future__ import annotations`), string forward references (`"LaunchConfig"`), Google docstrings, and zero inline `#` comments under Ruff `ALL`, `slotscheck`, and strict `zuban`.[^pyproject][^py_trailer]
   - Anti-pattern: PEP 604 `X | Y` or `"X | Y"` union annotations, `dataclass(slots=True)`, PEP 695 `type` aliases, or third-party runtime imports. Reason: Breaks Python 3.9 runtime or `typing.get_type_hints()` evaluation or zero-dependency packaging.
 

@@ -39,7 +39,7 @@ sources:
 
 ## Canonical Commands
 
-All targets live in the root `Makefile`[^makefile]; CI mirrors Python checks and runs Ubuntu, macOS, and Windows Go launcher + integration suites in `.github/workflows/ci.yml`[^ci].
+- **CI/CD**: `.github/workflows/ci.yml` runs path-gated Linux quality (`ruff`, `zuban`, `slotscheck`, `codespell`, `zizmor`), a fast Python 3.13 + Go launcher + 6-target cross-compile canary, a boundary Python matrix on PRs (full 3.9–3.15 on `main`), docs verification, and 6-launcher wheel smoke tests; opt-in `.github/workflows/ci-full.yml` (`workflow_dispatch` or `full-ci`/`macos`/`windows` PR labels) runs native `macos-15` (`codesign --verify`), `windows-latest`, and full Python 3.9–3.15/3.14t matrices; `.github/workflows/cache-cleanup.yml` prunes PR-scoped caches on PR close.[^ci]
 
 ```bash
 make install         # setup-env + uv sync --all-groups
