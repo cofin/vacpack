@@ -33,6 +33,9 @@ sources:
   - id: py_prune
     resource: "repo:src/py/vacpack/runtime_cache.py::prune_runtime_cache"
     title: "Cache prune retention rules"
+  - id: pyproject
+    resource: "repo:pyproject.toml"
+    title: "uv_build source-exclude and wheel-exclude configuration"
 ---
 
 # Binary & Runtime Gotchas
@@ -43,6 +46,7 @@ sources:
 - `src/py/vacpack/_stubs/` is gitignored; local `assemble_onefile()` calls require `make build-stubs` or an explicit `stub_path`.
 - `extractTarSafely` validates symlinks both on creation and again after extraction finishes to block chained relative escapes.
 - `resolveDefaultSSLCertFile` falls back to bundled `certifi/cacert.pem` only when `SSL_CERT_FILE` is unset/empty and no system CA path exists.
+- Anchor `uv_build` root `source-exclude` globs with `/` (`/.cache/**`, `/.agents/**`) and keep `**/SHA256SUMS` in `wheel-exclude`; unanchored `.cache/**` matches `~/.cache/uv/sdists-v11/` and produces an empty wheel from sdist.
 <!-- truth: end -->
 
 ## Footguns & Mitigations
@@ -53,6 +57,7 @@ sources:
 - **Multi-hop relative symlink escapes**: A relative symlink created early in a tar stream can point through a later symlink outside the staging root. `extractTarSafely` runs `verifySymlinkWithin` immediately on creation and again in a post-loop pass over `createdSymlinks` (capped at 40 hops).[^go_extract]
 - **TLS CA bundle precedence**: `buildPythonEnv` preserves a non-empty caller `SSL_CERT_FILE`. Otherwise `resolveDefaultSSLCertFile` probes five Linux system CA paths first and falls back to bundled `certifi/cacert.pem` only if none exist.[^go_ssl]
 - **Cache pruning preserves unknown entries**: `prune_runtime_cache` removes inactive `runtime-cas` directories, inactive `.lock` files, and `.extract-*` orphan directories, while leaving unrecognized (`other`) entries intact.[^py_prune]
+- **`uv_build` unanchored `source-exclude` produces empty wheels from sdist**: When `uv build` unpacks an sdist into `~/.cache/uv/sdists-v11/`, an unanchored `source-exclude` pattern such as `.cache/**` matches the temp build root and drops every module from the wheel. Always anchor root-only excludes with a leading slash (`/.cache/**`, `/.agents/**`, `/.github/**`, `/docs/**`, `/tools/**`, `/site/**`), and keep `**/SHA256SUMS` in `wheel-exclude` so stub checksum files downloaded in `release.yml` never leak into the wheel.[^pyproject]
 
 [^readme]: `README.md`
 [^py_compile]: `src/py/vacpack/bundler.py::compile_go_launcher`
@@ -61,3 +66,4 @@ sources:
 [^go_extract]: `src/go/launcher/main.go::extractTarSafely`
 [^go_ssl]: `src/go/launcher/main.go::resolveDefaultSSLCertFile`
 [^py_prune]: `src/py/vacpack/runtime_cache.py::prune_runtime_cache`
+[^pyproject]: `pyproject.toml`

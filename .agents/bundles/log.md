@@ -2,6 +2,7 @@
 
 ## 2026-12-20
 
+- Finished `project-structure-alignment` (`fa1dd2c`): Full Release Check (`make check`, `make verify-wheels`, `make release-smoke`, `make docs`, `make zizmor`, `no_future_annotations.py`) passed, recorded `knowledge/decisions/adr-002-python-39-runtime-and-zuban-split.md`, captured the `uv_build` root-anchored `source-exclude` and `SHA256SUMS` gotchas in `knowledge/gotchas/binary-and-runtime.md`, and synced `chapters/index.md`.
 - Completed `project-structure-alignment:ch03-docs-and-ci` (`2a26a2f`, `5265f59`, `72f3867`, `977d9fd`, `de5e833`): added Zensical docs site and `tools/docs/` verifiers, extended zero-dependency runtime support to Python 3.9–3.15 (verified on CPython 3.9.6), hardened `.github/` workflows (`zizmor` clean), and synced `AGENTS.md`, `.agents/` OKF knowledge/skills/subagents, and Codex pointers.
 - Completed `project-structure-alignment:ch02-tooling-and-quality` (`6c2b7b9`, `e1f7703`, `4bf2435`, `2f00458`): upgraded `pyproject.toml` to `zuban`/`Ruff ALL`/`slotscheck`/`codespell`/`prek`/`zizmor`/`twine`/`zensical`, added `tools/{hooks,scripts}/` and Rodete `Makefile`, fixed root-anchored `uv_build` excludes, and verified `make lint-py`, `make test-unit` (`24 passed`), `make verify-wheels`, and `make release-smoke`.
 - Completed `project-structure-alignment:ch01-package-and-tests` (`f7bf367`, `b211f86`, `e19290f`, `34214a2`): renamed `errors.py` to `exceptions.py`, exported `check_staged_glibc`, added `py.typed`/`__metadata__.py`/`__main__.py`, and organized unit (`22 passed`) + integration tests.
