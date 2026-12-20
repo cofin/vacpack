@@ -5,7 +5,7 @@ chapter_id: ch01-package-and-tests
 title: "Rename errors.py to exceptions.py, update imports, and fix bundler.__all__"
 description: "Replace src/py/vacpack/errors.py with exceptions.py, update all internal and test imports, and export check_staged_glibc in bundler.__all__."
 status: stable
-state: pending
+state: completed
 priority: P1
 verification_strategy: behavior_tdd
 worksheet_format: full
@@ -37,7 +37,7 @@ plan_revision: 2
 plan_commit: "9305321"
 claimed_by: null
 claimed_at: null
-commit: null
+commit: f7bf367
 sources:
   - id: pkg_errors
     resource: "repo:src/py/vacpack/errors.py"
@@ -46,6 +46,8 @@ sources:
     resource: "repo:src/py/vacpack/bundler.py::check_staged_glibc"
     title: "Bundler module exports"
 tags: [exceptions, refactor, exports]
+last_verified_at: "2026-12-20T19:10:53.384Z"
+last_verified_commit: f7bf367
 ---
 
 # Task: Rename `errors.py` to `exceptions.py`, Update Imports, and Fix `bundler.__all__`

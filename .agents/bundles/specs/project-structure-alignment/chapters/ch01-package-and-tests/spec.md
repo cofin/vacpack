@@ -5,7 +5,7 @@ chapter_id: ch01-package-and-tests
 title: "Chapter 01: Python Package Hygiene & Canonical Test Layout"
 description: "Rename errors.py to exceptions.py, add py.typed, __metadata__.py, and __main__.py, fix bundler.__all__, and split tests into unit/ and integration/."
 status: stable
-state: planned
+state: completed
 planning_quality: standard
 planning_degraded_reason: null
 planning_status: complete
@@ -13,7 +13,7 @@ depends_on_chapters: []
 replan_trigger: null
 plan_revision: 2
 plan_commit: "9305321"
-current_task: "project-structure-alignment:ch01:t01"
+current_task: null
 last_verified_checkpoint: null
 last_reviewed_commit: null
 generated:
@@ -85,10 +85,10 @@ Chapter 1 modifies Python source and tests only; user docs and `.agents/` OKF kn
 
 ## 5. Implementation Plan
 
-- [ ] `project-structure-alignment:ch01:t01` — Rename `errors.py` to `exceptions.py`, update imports, and fix `bundler.__all__` (tasks/t01-exceptions-rename-and-imports.md)
-- [ ] `project-structure-alignment:ch01:t02` — Add `py.typed`, `__metadata__.py`, and `__main__.py` (tasks/t02-package-markers-and-main.md)
-- [ ] `project-structure-alignment:ch01:t03` — Migrate flat tests into `src/py/tests/unit/` and add `bundler`/`elf`/`cli` tests (tasks/t03-unit-test-layout-and-coverage.md)
-- [ ] `project-structure-alignment:ch01:t04` — Add `src/py/tests/integration/test_onefile_roundtrip.py` (tasks/t04-integration-roundtrip-suite.md)
+- [x] [f7bf367] `project-structure-alignment:ch01:t01` — Rename `errors.py` to `exceptions.py`, update imports, and fix `bundler.__all__` (tasks/t01-exceptions-rename-and-imports.md)
+- [x] [b211f86] `project-structure-alignment:ch01:t02` — Add `py.typed`, `__metadata__.py`, and `__main__.py` (tasks/t02-package-markers-and-main.md)
+- [x] [e19290f] `project-structure-alignment:ch01:t03` — Migrate flat tests into `src/py/tests/unit/` and add `bundler`/`elf`/`cli` tests (tasks/t03-unit-test-layout-and-coverage.md)
+- [x] [34214a2] `project-structure-alignment:ch01:t04` — Add `src/py/tests/integration/test_onefile_roundtrip.py` (tasks/t04-integration-roundtrip-suite.md)
 
 ### Chapter / Phase Recovery Checkpoint
 

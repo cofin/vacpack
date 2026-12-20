@@ -5,7 +5,7 @@ chapter_id: ch01-package-and-tests
 title: "Add py.typed, __metadata__.py, and __main__.py"
 description: "Add PEP 561 py.typed marker, __metadata__.py version module, and __main__.py module entrypoint."
 status: stable
-state: pending
+state: completed
 priority: P1
 verification_strategy: behavior_tdd
 worksheet_format: compact
@@ -26,7 +26,7 @@ plan_revision: 2
 plan_commit: "9305321"
 claimed_by: null
 claimed_at: null
-commit: null
+commit: b211f86
 sources:
   - id: pkg_init
     resource: "repo:src/py/vacpack/__init__.py"
@@ -35,6 +35,8 @@ sources:
     resource: "repo:src/py/vacpack/cli.py::main"
     title: "CLI entrypoint"
 tags: [metadata, typing, cli]
+last_verified_at: "2026-12-20T19:11:21.884Z"
+last_verified_commit: b211f86
 ---
 
 # Task: Add `py.typed`, `__metadata__.py`, and `__main__.py`

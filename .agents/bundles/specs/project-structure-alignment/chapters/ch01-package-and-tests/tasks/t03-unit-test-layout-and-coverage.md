@@ -5,7 +5,7 @@ chapter_id: ch01-package-and-tests
 title: "Migrate flat tests into src/py/tests/unit/ and add bundler/elf/cli coverage"
 description: "Create canonical unit test layout with conftest.py and real-file tests covering bundler, ELF64 glibc checks, CLI, and package metadata."
 status: stable
-state: pending
+state: completed
 priority: P1
 verification_strategy: behavior_tdd
 worksheet_format: compact
@@ -39,7 +39,7 @@ plan_revision: 2
 plan_commit: "9305321"
 claimed_by: null
 claimed_at: null
-commit: null
+commit: e19290f
 sources:
   - id: test_trailer
     resource: "repo:src/py/tests/test_trailer.py"
@@ -51,6 +51,8 @@ sources:
     resource: "repo:src/py/vacpack/cli.py::main"
     title: "CLI entrypoint"
 tags: [testing, unit-tests, elf, cli]
+last_verified_at: "2026-12-20T19:12:35.528Z"
+last_verified_commit: e19290f
 ---
 
 # Task: Migrate Flat Tests into `src/py/tests/unit/` and Add `bundler`/`elf`/`cli` Coverage

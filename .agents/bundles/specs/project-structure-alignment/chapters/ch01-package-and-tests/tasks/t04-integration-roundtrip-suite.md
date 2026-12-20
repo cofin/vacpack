@@ -5,7 +5,7 @@ chapter_id: ch01-package-and-tests
 title: "Add integration round-trip test for Go stub and onefile assembly"
 description: "Create src/py/tests/integration/test_onefile_roundtrip.py exercising real Go stub compilation and onefile assembly when Go is installed."
 status: stable
-state: pending
+state: completed
 priority: P1
 verification_strategy: integration_acceptance
 worksheet_format: compact
@@ -24,7 +24,7 @@ plan_revision: 2
 plan_commit: "9305321"
 claimed_by: null
 claimed_at: null
-commit: null
+commit: 34214a2
 sources:
   - id: pkg_compile
     resource: "repo:src/py/vacpack/bundler.py::compile_go_launcher"
@@ -33,6 +33,8 @@ sources:
     resource: "repo:src/go/launcher/go.mod"
     title: "Go launcher module root"
 tags: [testing, integration, go-launcher]
+last_verified_at: "2026-12-20T19:12:36.160Z"
+last_verified_commit: 34214a2
 ---
 
 # Task: Add Integration Round-Trip Test for Go Stub and Onefile Assembly

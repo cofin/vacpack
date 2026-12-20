@@ -4,7 +4,7 @@ flow_id: project-structure-alignment
 title: "Project Structure, Naming, Zuban Quality Stack, Docs & CI Alignment"
 description: "Align vacpack package modules, test layout, zuban/Ruff ALL/prek/zizmor quality gates, Makefile, Zensical docs, and GitHub Actions with Cody's cross-project conventions."
 status: stable
-state: planned
+state: active
 planning_quality: standard
 planning_degraded_reason: null
 has_chapters: true
@@ -12,8 +12,8 @@ chapters:
   - ch01-package-and-tests
   - ch02-tooling-and-quality
   - ch03-docs-and-ci
-current_chapter: ch01-package-and-tests
-current_task: "project-structure-alignment:ch01:t01"
+current_chapter: ch02-tooling-and-quality
+current_task: "project-structure-alignment:ch02:t01"
 parent_flow: null
 chapter_id: null
 planning_status: complete
@@ -221,7 +221,7 @@ Progress: `[0/15 files documented]`
 
 ## 5. Implementation Plan
 
-- [ ] `ch01-package-and-tests` — Python Package Hygiene & Canonical Test Layout (chapters/ch01-package-and-tests/spec.md)
+- [x] `ch01-package-and-tests` — Python Package Hygiene & Canonical Test Layout (chapters/ch01-package-and-tests/spec.md)
   - Fast Chapter Check: `uv run --no-sync ruff check src/py && uv run --no-sync pytest src/py/tests/unit -q --tb=short`
 - [ ] `ch02-tooling-and-quality` — Zuban Quality Stack, Tools & Rodete Makefile (chapters/ch02-tooling-and-quality/spec.md)
   - Fast Chapter Check: `uv run --no-sync ruff check src/py tools && uv run --no-sync zuban check src/py/vacpack tools && uv run --no-sync slotscheck -m vacpack && uv run --no-sync pytest src/py/tests/unit -q --tb=short`
