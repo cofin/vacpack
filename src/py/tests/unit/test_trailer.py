@@ -71,3 +71,29 @@ def test_verify_rejects_missing_magic(tmp_path: Path) -> None:
 def test_launch_config_rejects_invalid_app_name() -> None:
     with pytest.raises(VacpackIntegrityError, match="Invalid app_name"):
         LaunchConfig(app_name="bad/name", python_module="app").normalized()
+
+
+def test_launch_config_v1_ext_fields_and_legacy_compat() -> None:
+    legacy_json = (
+        b'{"app_name":"demo","env_prefix":"DEMO","extension_subdir":"python/share/demo/extensions",'
+        b'"python_minor":"3.13","python_module":"demo.cli","python_relpath":"python/bin/python3"}'
+    )
+    decoded = LaunchConfig.from_json_bytes(legacy_json)
+    assert decoded.path_prepend == ()
+    assert decoded.extra_env == ()
+    assert decoded.to_json_bytes() == legacy_json
+
+    extended = LaunchConfig(
+        app_name="demo",
+        python_module="demo.cli",
+        path_prepend=("runtimes/bun",),
+        extra_env=(("APP_ENV", "prod"),),
+        working_dir="app",
+    )
+    roundtripped = LaunchConfig.from_json_bytes(extended.to_json_bytes())
+    assert roundtripped.path_prepend == ("runtimes/bun",)
+    assert roundtripped.extra_env == (("APP_ENV", "prod"),)
+    assert roundtripped.working_dir == "app"
+
+    with pytest.raises(VacpackIntegrityError, match="escapes bundle root"):
+        LaunchConfig(app_name="demo", python_module="demo.cli", path_prepend=("../bad",)).normalized()

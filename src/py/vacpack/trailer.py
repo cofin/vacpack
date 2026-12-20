@@ -3,9 +3,10 @@
 import hashlib
 import json
 import struct
-from dataclasses import asdict, dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import Any, Final, Optional
 
 from vacpack.exceptions import VacpackIntegrityError
 
@@ -35,28 +36,63 @@ _HASH_CHUNK_SIZE: Final[int] = 1024 * 1024
 _SHA256_DIGEST_SIZE: Final[int] = 32
 
 
+def _validate_rel_posix(value: str, field_name: str) -> str:
+    if not value:
+        return ""
+    if value.startswith("/") or "\\" in value or "\x00" in value:
+        msg = f"Invalid {field_name} path (must be relative POSIX): {value!r}"
+        raise VacpackIntegrityError(msg)
+    parts = [part for part in value.split("/") if part not in {"", "."}]
+    if not parts or any(part == ".." for part in parts):
+        msg = f"Invalid {field_name} path (escapes bundle root): {value!r}"
+        raise VacpackIntegrityError(msg)
+    return "/".join(parts)
+
+
 @dataclass(frozen=True)
 class LaunchConfig:
     """Launch metadata embedded alongside the payload so one prebuilt launcher serves any app."""
 
     app_name: str
-    python_module: str
+    python_module: str = ""
     python_minor: str = "3.13"
     env_prefix: str = ""
     python_relpath: str = DEFAULT_PYTHON_RELPATH
     extension_subdir: str = ""
+    path_prepend: tuple[str, ...] = ()
+    extra_env: tuple[tuple[str, str], ...] = ()
+    python_script: str = ""
+    exec_relpath: str = ""
+    working_dir: str = ""
+    python_path: tuple[str, ...] = ()
 
     def normalized(self) -> "LaunchConfig":
         """Validate required fields and return a copy with defaulted env and extension paths."""
-        if not self.app_name or any(ch in self.app_name for ch in "/\\ \t\r\n"):
+        if not self.app_name or self.app_name in {".", ".."} or any(ch in self.app_name for ch in "/\\ \t\r\n"):
             msg = f"Invalid app_name: {self.app_name!r}"
             raise VacpackIntegrityError(msg)
-        if not self.python_module or any(ch in self.python_module for ch in " \t\r\n"):
+        if not self.python_module and not self.python_script and not self.exec_relpath:
+            msg = "LaunchConfig requires at least one of python_module, python_script, or exec_relpath"
+            raise VacpackIntegrityError(msg)
+        if self.python_module and any(ch in self.python_module for ch in " \t\r\n"):
             msg = f"Invalid python_module: {self.python_module!r}"
             raise VacpackIntegrityError(msg)
         if not self.python_minor:
             msg = "python_minor must be non-empty"
             raise VacpackIntegrityError(msg)
+
+        norm_prepend = tuple(_validate_rel_posix(item, "path_prepend") for item in self.path_prepend)
+        norm_pypath = tuple(_validate_rel_posix(item, "python_path") for item in self.python_path)
+        norm_script = _validate_rel_posix(self.python_script, "python_script")
+        norm_exec = _validate_rel_posix(self.exec_relpath, "exec_relpath")
+        norm_workdir = _validate_rel_posix(self.working_dir, "working_dir")
+        norm_env: list[tuple[str, str]] = []
+        for key, val in self.extra_env:
+            if not key or "=" in key or "\x00" in key:
+                msg = f"Invalid extra_env key: {key!r}"
+                raise VacpackIntegrityError(msg)
+            norm_env.append((key, val))
+
         env_prefix = self.env_prefix or self.app_name.replace("-", "_").upper()
         extension_subdir = self.extension_subdir or f"python/share/{self.app_name}/extensions"
         return LaunchConfig(
@@ -66,11 +102,38 @@ class LaunchConfig:
             env_prefix=env_prefix,
             python_relpath=self.python_relpath or DEFAULT_PYTHON_RELPATH,
             extension_subdir=extension_subdir,
+            path_prepend=norm_prepend,
+            extra_env=tuple(norm_env),
+            python_script=norm_script,
+            exec_relpath=norm_exec,
+            working_dir=norm_workdir,
+            python_path=norm_pypath,
         )
 
     def to_json_bytes(self) -> bytes:
-        """Serialize normalized config as compact UTF-8 JSON bytes."""
-        encoded = json.dumps(asdict(self.normalized()), separators=(",", ":"), sort_keys=True).encode("utf-8")
+        """Serialize normalized config as compact UTF-8 JSON bytes (omitting empty v1-ext fields)."""
+        norm = self.normalized()
+        payload: dict[str, Any] = {
+            "app_name": norm.app_name,
+            "env_prefix": norm.env_prefix,
+            "extension_subdir": norm.extension_subdir,
+            "python_minor": norm.python_minor,
+            "python_module": norm.python_module,
+            "python_relpath": norm.python_relpath,
+        }
+        if norm.path_prepend:
+            payload["path_prepend"] = list(norm.path_prepend)
+        if norm.extra_env:
+            payload["env"] = dict(norm.extra_env)
+        if norm.python_script:
+            payload["python_script"] = norm.python_script
+        if norm.exec_relpath:
+            payload["exec_relpath"] = norm.exec_relpath
+        if norm.working_dir:
+            payload["working_dir"] = norm.working_dir
+        if norm.python_path:
+            payload["python_path"] = list(norm.python_path)
+        encoded = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
         if len(encoded) > MAX_CONFIG_SIZE:
             msg = f"Encoded launch config exceeds {MAX_CONFIG_SIZE} bytes ({len(encoded)})"
             raise VacpackIntegrityError(msg)
@@ -87,14 +150,41 @@ class LaunchConfig:
         if not isinstance(data, dict):
             msg = "Launch config JSON must be an object"
             raise VacpackIntegrityError(msg)
+        raw_env = data.get("env")
+        extra_env: tuple[tuple[str, str], ...] = ()
+        if raw_env is not None:
+            if not isinstance(raw_env, Mapping):
+                msg = "Launch config 'env' field must be an object"
+                raise VacpackIntegrityError(msg)
+            extra_env = tuple((str(k), str(v)) for k, v in sorted(raw_env.items()))
+        raw_prepend: Optional[object] = data.get("path_prepend")
+        path_prepend: tuple[str, ...] = ()
+        if raw_prepend is not None:
+            if not isinstance(raw_prepend, list):
+                msg = "Launch config 'path_prepend' field must be a list"
+                raise VacpackIntegrityError(msg)
+            path_prepend = tuple(str(item) for item in raw_prepend)
+        raw_pypath: Optional[object] = data.get("python_path")
+        python_path: tuple[str, ...] = ()
+        if raw_pypath is not None:
+            if not isinstance(raw_pypath, list):
+                msg = "Launch config 'python_path' field must be a list"
+                raise VacpackIntegrityError(msg)
+            python_path = tuple(str(item) for item in raw_pypath)
         try:
             cfg = cls(
                 app_name=str(data["app_name"]),
-                python_module=str(data["python_module"]),
+                python_module=str(data.get("python_module", "")),
                 python_minor=str(data["python_minor"]),
                 env_prefix=str(data.get("env_prefix", "")),
                 python_relpath=str(data.get("python_relpath", DEFAULT_PYTHON_RELPATH)),
                 extension_subdir=str(data.get("extension_subdir", "")),
+                path_prepend=path_prepend,
+                extra_env=extra_env,
+                python_script=str(data.get("python_script", "")),
+                exec_relpath=str(data.get("exec_relpath", "")),
+                working_dir=str(data.get("working_dir", "")),
+                python_path=python_path,
             )
         except KeyError as exc:
             msg = f"Missing required launch config field: {exc}"

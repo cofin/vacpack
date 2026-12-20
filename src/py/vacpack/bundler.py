@@ -27,6 +27,9 @@ __all__ = (
 
 _LAUNCHER_DIR: Final[Path] = Path(__file__).with_name("_launchers")
 _HASH_CHUNK_SIZE: Final[int] = 1024 * 1024
+_BIN_PARTS: Final[int] = 2
+_PYTHON_BIN_PARTS: Final[int] = 3
+_RUNTIME_BIN_PARTS: Final[int] = 4
 
 
 @dataclass(frozen=True)
@@ -87,20 +90,60 @@ class OnefileBundler:
         info.mtime = int(raw_epoch) if raw_epoch.isdigit() else 0
         return info
 
+    @staticmethod
+    def _is_posix_exec_relpath(rel_posix: str) -> bool:
+        parts = rel_posix.split("/")
+        if len(parts) == _BIN_PARTS and parts[0] == "bin":
+            return True
+        if len(parts) == _PYTHON_BIN_PARTS and parts[0] == "python" and parts[1] == "bin":
+            return True
+        return len(parts) == _RUNTIME_BIN_PARTS and parts[0] == "runtimes" and parts[2] == "bin"
+
     @classmethod
-    def archive(cls, staging_dir: Path, archive_path: Path, *, root_name: Optional[str] = None) -> tuple[Path, str]:
+    def archive(
+        cls,
+        staging_dir: Path,
+        archive_path: Path,
+        *,
+        root_name: Optional[str] = None,
+        target: Optional[TargetSpec] = None,
+    ) -> tuple[Path, str]:
         """Pack ``staging_dir`` into a reproducible gzip-compressed tarball and return its SHA-256."""
         if not staging_dir.is_dir():
             msg = f"Staging directory not found: {staging_dir}"
             raise VacpackError(msg)
+        resolved_staging = staging_dir.resolve()
         out = archive_path.resolve()
         out.parent.mkdir(parents=True, exist_ok=True)
-        arc_root = root_name or staging_dir.name
+        arc_root = (root_name or resolved_staging.name).replace("\\", "/")
+        is_windows_target = target is not None and target.os_name == "windows"
+        is_posix_target = target is None or target.os_name != "windows"
+
+        entries = sorted(resolved_staging.rglob("*"), key=lambda p: p.relative_to(resolved_staging).as_posix())
+        if is_windows_target:
+            for item in entries:
+                if item.is_symlink():
+                    rel = item.relative_to(resolved_staging).as_posix()
+                    msg = f"Symlinks are not supported when targeting Windows: {rel}"
+                    raise VacpackError(msg)
+
         with contextlib.ExitStack() as stack:
             raw_out = stack.enter_context(out.open("wb"))
             gz_out = stack.enter_context(gzip.GzipFile(filename="", mode="wb", fileobj=raw_out, mtime=0))
             tar = stack.enter_context(tarfile.open(fileobj=gz_out, mode="w"))
-            tar.add(staging_dir, arcname=arc_root, filter=cls._normalize_tarinfo)
+            root_info = tar.gettarinfo(str(resolved_staging), arcname=arc_root)
+            tar.addfile(cls._normalize_tarinfo(root_info))
+            for item in entries:
+                rel_posix = item.relative_to(resolved_staging).as_posix()
+                arcname = f"{arc_root}/{rel_posix}"
+                info = cls._normalize_tarinfo(tar.gettarinfo(str(item), arcname=arcname))
+                if is_posix_target and info.isfile() and cls._is_posix_exec_relpath(rel_posix):
+                    info.mode = 0o755
+                if info.isfile():
+                    with item.open("rb") as src_file:
+                        tar.addfile(info, src_file)
+                else:
+                    tar.addfile(info)
         return out, cls.sha256_bytes(out).hex()
 
     def resolve_launcher(self, explicit_launcher: Optional[Path] = None) -> Path:
@@ -172,9 +215,11 @@ def verify_file_sha256(path: Path, expected_sha256: str) -> str:
     return OnefileBundler.verify_sha256(path, expected_sha256)
 
 
-def archive_distribution(staging_dir: Path, archive_path: Path, *, root_name: Optional[str] = None) -> tuple[Path, str]:
+def archive_distribution(
+    staging_dir: Path, archive_path: Path, *, root_name: Optional[str] = None, target: Optional[TargetSpec] = None
+) -> tuple[Path, str]:
     """Pack ``staging_dir`` into a reproducible gzip-compressed tarball and return its SHA-256."""
-    return OnefileBundler.archive(staging_dir, archive_path, root_name=root_name)
+    return OnefileBundler.archive(staging_dir, archive_path, root_name=root_name, target=target)
 
 
 def resolve_launcher_binary(target: TargetSpec, explicit_launcher: Optional[Path] = None) -> Path:

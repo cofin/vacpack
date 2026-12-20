@@ -2,98 +2,276 @@
 
 import argparse
 import json
+import shlex
 import sys
 from collections.abc import Sequence
 from dataclasses import asdict
 from pathlib import Path
-from typing import Optional
+from typing import Optional, cast
 
-from vacpack.bundler import archive_distribution, assemble_onefile, check_staged_glibc
+from vacpack.config import AssetSpec, BytecodeMode, PackSpec, PythonDistSpec, RuntimeSpec, parse_glibc_version
 from vacpack.exceptions import VacpackError
-from vacpack.runtime_cache import inspect_runtime_environment, prune_runtime_cache
-from vacpack.targets import resolve_target
-from vacpack.trailer import LaunchConfig, extract_payload_archive, verify_onefile_trailer
+from vacpack.packer import Packer
+from vacpack.runtime_cache import RuntimeCache
+from vacpack.trailer import TrailerCodec
 
-__all__ = ("main",)
+__all__ = ("CliApp", "main")
+
+
+class CliApp:
+    """Argument parser and command dispatcher for the ``vacpack`` CLI."""
+
+    __slots__ = ()
+
+    @staticmethod
+    def build_parser() -> argparse.ArgumentParser:
+        """Construct the top-level ``vacpack`` argument parser."""
+        parser = argparse.ArgumentParser(
+            prog="vacpack", description="Build standalone Python executables and relocatable archives."
+        )
+        sub = parser.add_subparsers(dest="command", required=True)
+
+        pack_cmd = sub.add_parser(
+            "pack",
+            help="Build a standalone executable, relocatable archive, or staged directory from a project or runtime.",
+        )
+        pack_cmd.add_argument("--config", type=Path, default=None, help="Path to pyproject.toml or project directory.")
+        pack_cmd.add_argument("--staging-dir", type=Path, default=None, help="Pre-staged runtime directory to bundle.")
+        pack_cmd.add_argument("--project", type=Path, default=None, help="Python project directory to build and stage.")
+        pack_cmd.add_argument("--wheel", type=Path, default=None, help="Prebuilt wheel to install into the bundle.")
+        pack_cmd.add_argument("--requirements", type=Path, default=None, help="Requirements file to install via uv.")
+        pack_cmd.add_argument("--app-name", default=None, help="Application name for outputs and runtime cache.")
+        pack_cmd.add_argument("--module", default=None, help="Python module executed via -m at startup.")
+        pack_cmd.add_argument(
+            "--python",
+            "--python-minor",
+            dest="python_version",
+            default=None,
+            help="Bundled CPython version (for example 3.13 or 3.14t).",
+        )
+        pack_cmd.add_argument(
+            "--python-dist", type=Path, default=None, help="Local Python distribution directory or archive."
+        )
+        pack_cmd.add_argument("--python-url", default=None, help="Custom HTTPS URL for a Python distribution archive.")
+        pack_cmd.add_argument(
+            "--python-sha256", default=None, help="Expected SHA-256 for --python-dist or --python-url."
+        )
+        pack_cmd.add_argument("--env-prefix", default=None, help="Environment variable prefix.")
+        pack_cmd.add_argument("--target", default=None, help="Target triple or alias (defaults to active host).")
+        pack_cmd.add_argument("--platform", dest="uv_platform", default=None, help="Override uv wheel platform tag.")
+        pack_cmd.add_argument("--max-glibc", default=None, help="Override Linux glibc ceiling (for example 2.34).")
+        pack_cmd.add_argument("--launcher", type=Path, default=None, help="Custom prebuilt native launcher binary.")
+        pack_cmd.add_argument("--dir-output", type=Path, default=None, help="Write the staged runtime directory here.")
+        pack_cmd.add_argument("--archive-output", type=Path, default=None, help="Output .tar.gz archive path.")
+        pack_cmd.add_argument(
+            "--output", "--onefile", dest="output", type=Path, default=None, help="Output standalone executable path."
+        )
+        pack_cmd.add_argument(
+            "--tauri-sidecar", action="store_true", help="Format default standalone filename as a Tauri externalBin."
+        )
+        pack_cmd.add_argument(
+            "--assets-cmd", action="append", default=[], help="Frontend asset build command (repeatable)."
+        )
+        pack_cmd.add_argument(
+            "--assets-mount", action="append", default=[], help="Static asset mount in SRC:DEST form (repeatable)."
+        )
+        pack_cmd.add_argument(
+            "--runtime", action="append", default=[], help="Companion runtime to bundle (for example bun or node)."
+        )
+        pack_cmd.add_argument(
+            "--runtime-dist",
+            action="append",
+            default=[],
+            help="Local companion runtime in NAME=PATH form (repeatable).",
+        )
+        pack_cmd.add_argument(
+            "--find-links", action="append", type=Path, default=[], help="Local wheelhouse directory (repeatable)."
+        )
+        pack_cmd.add_argument("--offline", action="store_true", help="Pass --offline to uv when installing wheels.")
+        pack_cmd.add_argument("--no-index", action="store_true", help="Disable PyPI index lookups in uv.")
+        pack_cmd.add_argument("--require-hashes", action="store_true", help="Require hashes for requirements installs.")
+        pack_cmd.add_argument(
+            "--compile-bytecode",
+            choices=("none", "checked-hash", "unchecked-hash"),
+            default=None,
+            help="Optional .pyc precompilation mode.",
+        )
+        pack_cmd.add_argument(
+            "--skip-compat-check",
+            "--skip-glibc-check",
+            dest="skip_compat_check",
+            action="store_true",
+            help="Skip binary architecture and ABI compatibility checks.",
+        )
+
+        verify_cmd = sub.add_parser(
+            "verify", help="Verify a standalone executable's integrity and metadata, or extract its archive."
+        )
+        verify_cmd.add_argument("binary", type=Path, help="Path to the standalone executable.")
+        verify_cmd.add_argument(
+            "--extract-archive", type=Path, default=None, help="Write the embedded .tar.gz archive to this path."
+        )
+
+        runtime_cmd = sub.add_parser("runtime", help="Inspect or prune extracted runtime caches.")
+        runtime_cmd.add_argument("action", choices=("status", "prune"))
+        runtime_cmd.add_argument("--app-name", required=True, help="Application name owning the runtime cache.")
+        runtime_cmd.add_argument("--env-prefix", default=None, help="Override the environment variable prefix.")
+        runtime_cmd.add_argument(
+            "--dry-run", action="store_true", help="Preview cache deletions without removing files."
+        )
+
+        return parser
+
+    @staticmethod
+    def _parse_runtimes(names: list[str], dists: list[str]) -> tuple[RuntimeSpec, ...]:
+        specs: dict[str, RuntimeSpec] = {}
+        for name in names:
+            specs[name] = RuntimeSpec(name=name)
+        for item in dists:
+            if "=" not in item:
+                msg = f"Invalid --runtime-dist value {item!r} (expected NAME=PATH)"
+                raise VacpackError(msg)
+            rt_name, rt_path = item.split("=", 1)
+            specs[rt_name.strip()] = RuntimeSpec(name=rt_name.strip(), local_path=Path(rt_path.strip()))
+        return tuple(specs.values())
+
+    @staticmethod
+    def _parse_assets(cmds: list[str], mounts: list[str], base: Optional[AssetSpec]) -> Optional[AssetSpec]:
+        if not cmds and not mounts:
+            return base
+        parsed_cmds = tuple(tuple(shlex.split(cmd)) for cmd in cmds)
+        parsed_mounts: list[tuple[Path, str]] = []
+        for entry in mounts:
+            if ":" not in entry:
+                msg = f"Invalid --assets-mount value {entry!r} (expected SRC:DEST)"
+                raise VacpackError(msg)
+            src_str, dst_str = entry.split(":", 1)
+            parsed_mounts.append((Path(src_str), dst_str))
+        return AssetSpec(
+            build_commands=(base.build_commands if base else ()) + parsed_cmds,
+            cwd=base.cwd if base else None,
+            mounts=(base.mounts if base else ()) + tuple(parsed_mounts),
+            exclude_patterns=base.exclude_patterns if base else ("*.map", "hot", ".vite/hot"),
+        )
+
+    @classmethod
+    def _spec_from_pack_args(cls, args: argparse.Namespace) -> PackSpec:
+        base_spec = PackSpec.from_pyproject(args.config) if args.config is not None else None
+        app_name = args.app_name or (base_spec.app_name if base_spec else "")
+        module = args.module if args.module is not None else (base_spec.module if base_spec else "")
+        base_py = base_spec.python if base_spec else PythonDistSpec()
+        py_spec = PythonDistSpec(
+            version=args.python_version or base_py.version,
+            local_path=args.python_dist if args.python_dist is not None else base_py.local_path,
+            url=args.python_url if args.python_url is not None else base_py.url,
+            sha256=args.python_sha256 if args.python_sha256 is not None else base_py.sha256,
+            cache_dir=base_py.cache_dir,
+            refresh=base_py.refresh,
+        )
+        cli_runtimes = cls._parse_runtimes(args.runtime, args.runtime_dist)
+        merged_runtimes = cli_runtimes or (base_spec.runtimes if base_spec else ())
+        merged_assets = cls._parse_assets(args.assets_cmd, args.assets_mount, base_spec.assets if base_spec else None)
+        max_glibc = (
+            parse_glibc_version(args.max_glibc) if args.max_glibc else (base_spec.max_glibc if base_spec else None)
+        )
+        bytecode = cast(
+            "BytecodeMode",
+            args.compile_bytecode
+            if args.compile_bytecode is not None
+            else (base_spec.compile_bytecode if base_spec else "none"),
+        )
+        if base_spec is not None:
+            return base_spec.with_overrides(
+                app_name=app_name,
+                module=module,
+                target=args.target if args.target is not None else base_spec.target,
+                staging_dir=args.staging_dir if args.staging_dir is not None else base_spec.staging_dir,
+                project_dir=args.project if args.project is not None else base_spec.project_dir,
+                wheel=args.wheel if args.wheel is not None else base_spec.wheel,
+                requirements=args.requirements if args.requirements is not None else base_spec.requirements,
+                python=py_spec,
+                assets=merged_assets,
+                runtimes=merged_runtimes,
+                dir_output=args.dir_output if args.dir_output is not None else base_spec.dir_output,
+                archive_output=args.archive_output if args.archive_output is not None else base_spec.archive_output,
+                onefile_output=args.output if args.output is not None else base_spec.onefile_output,
+                launcher_path=args.launcher if args.launcher is not None else base_spec.launcher_path,
+                env_prefix=args.env_prefix if args.env_prefix is not None else base_spec.env_prefix,
+                verify_compat=not args.skip_compat_check if args.skip_compat_check else base_spec.verify_compat,
+                tauri_sidecar=args.tauri_sidecar or base_spec.tauri_sidecar,
+                find_links=tuple(args.find_links) if args.find_links else base_spec.find_links,
+                offline=args.offline or base_spec.offline,
+                no_index=args.no_index or base_spec.no_index,
+                require_hashes=args.require_hashes or base_spec.require_hashes,
+                compile_bytecode=bytecode,
+                uv_platform=args.uv_platform if args.uv_platform is not None else base_spec.uv_platform,
+                max_glibc=max_glibc,
+            )
+
+        if not app_name:
+            msg = "Missing --app-name (or provide --config pyproject.toml)"
+            raise VacpackError(msg)
+        return PackSpec(
+            app_name=app_name,
+            module=module,
+            target=args.target,
+            staging_dir=args.staging_dir,
+            project_dir=args.project,
+            wheel=args.wheel,
+            requirements=args.requirements,
+            python=py_spec,
+            assets=merged_assets,
+            runtimes=merged_runtimes,
+            dir_output=args.dir_output,
+            archive_output=args.archive_output,
+            onefile_output=args.output,
+            launcher_path=args.launcher,
+            env_prefix=args.env_prefix or "",
+            verify_compat=not args.skip_compat_check,
+            tauri_sidecar=args.tauri_sidecar,
+            find_links=tuple(args.find_links),
+            offline=args.offline,
+            no_index=args.no_index,
+            require_hashes=args.require_hashes,
+            compile_bytecode=bytecode,
+            uv_platform=args.uv_platform,
+            max_glibc=max_glibc,
+        ).validated()
+
+    @classmethod
+    def run(cls, argv: Optional[Sequence[str]] = None) -> int:
+        """Parse CLI arguments, dispatch the subcommand, and return an exit status code."""
+        args = cls.build_parser().parse_args(argv)
+        try:
+            if args.command == "pack":
+                Packer(cls._spec_from_pack_args(args)).run()
+                return 0
+            if args.command == "verify":
+                info = (
+                    TrailerCodec.extract_archive(args.binary, args.extract_archive)
+                    if args.extract_archive is not None
+                    else TrailerCodec.verify(args.binary)
+                )
+                print(json.dumps(asdict(info), indent=2))
+                return 0
+            if args.command == "runtime":
+                cache = RuntimeCache(args.app_name, env_prefix=args.env_prefix)
+                report = cache.inspect() if args.action == "status" else cache.prune(dry_run=args.dry_run)
+                print(json.dumps(asdict(report), indent=2))
+                return 0
+        except VacpackError as exc:
+            print(f"vacpack error: {exc}", file=sys.stderr)
+            return 1
+        return 0
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="vacpack", description="Build standalone Python executables and relocatable archives."
-    )
-    sub = parser.add_subparsers(dest="command", required=True)
-
-    pack = sub.add_parser(
-        "pack", help="Bundle a staged Python runtime into a relocatable archive and optional standalone executable."
-    )
-    pack.add_argument("--staging-dir", type=Path, required=True, help="Staged Python runtime directory to bundle.")
-    pack.add_argument("--app-name", required=True, help="Application name used for the archive root and runtime cache.")
-    pack.add_argument("--module", required=True, help="Python module executed via -m at startup.")
-    pack.add_argument("--python-minor", default="3.13", help="Bundled CPython major.minor version.")
-    pack.add_argument("--env-prefix", default="", help="Environment variable prefix (defaults to uppercased app name).")
-    pack.add_argument("--target", default=None, help="Target platform triple (defaults to active host).")
-    pack.add_argument("--launcher", type=Path, default=None, help="Path to a custom prebuilt native launcher binary.")
-    pack.add_argument("--archive-output", type=Path, required=True, help="Output .tar.gz archive path.")
-    pack.add_argument("--output", type=Path, default=None, help="Output standalone executable path.")
-    pack.add_argument("--skip-glibc-check", action="store_true", help="Skip ELF glibc compatibility check.")
-
-    verify = sub.add_parser(
-        "verify", help="Verify a standalone executable's integrity and metadata, or extract its archive."
-    )
-    verify.add_argument("binary", type=Path, help="Path to the standalone executable.")
-    verify.add_argument(
-        "--extract-archive", type=Path, default=None, help="Write the embedded .tar.gz archive to this path."
-    )
-
-    runtime = sub.add_parser("runtime", help="Inspect or prune extracted runtime caches.")
-    runtime.add_argument("action", choices=("status", "prune"))
-    runtime.add_argument("--app-name", required=True, help="Application name owning the runtime cache.")
-    runtime.add_argument("--env-prefix", default=None, help="Override the environment variable prefix.")
-    runtime.add_argument("--dry-run", action="store_true", help="Preview cache deletions without removing files.")
-
-    return parser
+    return CliApp.build_parser()
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Run the vacpack CLI and return an exit status code."""
-    args = _build_parser().parse_args(argv)
-    try:
-        if args.command == "pack":
-            spec = resolve_target(args.target)
-            if not args.skip_glibc_check:
-                check_staged_glibc(args.staging_dir, spec)
-            archive_path, _ = archive_distribution(args.staging_dir, args.archive_output, root_name=args.app_name)
-            if args.output is not None:
-                launch = LaunchConfig(
-                    app_name=args.app_name,
-                    python_module=args.module,
-                    python_minor=args.python_minor,
-                    env_prefix=args.env_prefix,
-                )
-                assemble_onefile(archive_path, args.output, launch, launcher_path=args.launcher, target=spec)
-            return 0
-
-        if args.command == "verify":
-            info = (
-                extract_payload_archive(args.binary, args.extract_archive)
-                if args.extract_archive is not None
-                else verify_onefile_trailer(args.binary)
-            )
-            print(json.dumps(asdict(info), indent=2))
-            return 0
-
-        if args.command == "runtime":
-            if args.action == "status":
-                report = inspect_runtime_environment(args.app_name, env_prefix=args.env_prefix)
-                print(json.dumps(asdict(report), indent=2))
-            else:
-                prune_report = prune_runtime_cache(args.app_name, env_prefix=args.env_prefix, dry_run=args.dry_run)
-                print(json.dumps(asdict(prune_report), indent=2))
-            return 0
-    except VacpackError as exc:
-        print(f"vacpack error: {exc}", file=sys.stderr)
-        return 1
-    return 0
+    return CliApp.run(argv)
 
 
 if __name__ == "__main__":

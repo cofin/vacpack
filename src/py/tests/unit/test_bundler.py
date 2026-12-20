@@ -1,5 +1,6 @@
 """Unit tests for staging archives, checksum verification, glibc checks, and launcher resolution."""
 
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -72,3 +73,22 @@ def test_resolve_launcher_binary_explicit_and_missing(tmp_path: Path) -> None:
 
     with pytest.raises(VacpackError, match="No prebuilt launcher found"):
         resolve_launcher_binary(spec)
+
+
+def test_archive_distribution_rejects_windows_symlinks_and_preserves_posix_exec_bits(tmp_path: Path) -> None:
+    staging = tmp_path / "staging"
+    (staging / "python" / "bin").mkdir(parents=True)
+    py_bin = staging / "python" / "bin" / "python3"
+    py_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    py_bin.chmod(0o644)
+
+    archive_path, _ = archive_distribution(
+        staging, tmp_path / "posix.tar.gz", root_name="demo", target=resolve_target("linux-x64")
+    )
+    with tarfile.open(archive_path, "r:gz") as tar:
+        member = tar.getmember("demo/python/bin/python3")
+        assert member.mode & 0o777 == 0o755
+
+    (staging / "link").symlink_to(py_bin)
+    with pytest.raises(VacpackError, match="Symlinks are not supported when targeting Windows"):
+        archive_distribution(staging, tmp_path / "win.tar.gz", root_name="demo", target=resolve_target("windows-x64"))

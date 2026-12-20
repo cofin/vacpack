@@ -7,15 +7,27 @@ from typing import Final, Optional
 
 from vacpack.exceptions import VacpackError
 
-__all__ = ("ElfInspector", "extract_elf_glibc_versions", "verify_elf_glibc_ceiling")
+__all__ = (
+    "ElfInspector",
+    "extract_elf_glibc_versions",
+    "extract_elf_interp",
+    "extract_elf_machine",
+    "extract_elf_runpaths",
+    "verify_elf_glibc_ceiling",
+)
 
 _ELF_MAGIC: Final[bytes] = b"\x7fELF"
 _ELF_CLASS_64: Final[int] = 2
 _ELF_DATA_LSB: Final[int] = 1
 _ELF_DATA_MSB: Final[int] = 2
 _ELF64_HEADER_SIZE: Final[int] = 64
+_ELF64_PHDR_MIN_SIZE: Final[int] = 56
 _ELF64_SHDR_MIN_SIZE: Final[int] = 64
+_PT_INTERP: Final[int] = 3
+_SHT_DYNAMIC: Final[int] = 6
 _SHT_GNU_VERNEED: Final[int] = 0x6FFFFFFE
+_DT_RPATH: Final[int] = 15
+_DT_RUNPATH: Final[int] = 29
 _GLIBC_VERSION_RE: Final[re.Pattern[str]] = re.compile(r"^GLIBC_(\d+)\.(\d+)(?:\.\d+)?$")
 
 
@@ -87,6 +99,67 @@ class ElfInspector:
         return versions
 
     @classmethod
+    def extract_machine(cls, path: Path) -> Optional[int]:
+        """Return the ELF64 ``e_machine`` field (``0x3E`` x86_64, ``0xB7`` aarch64) or ``None``."""
+        with path.open("rb") as stream:
+            header = stream.read(_ELF64_HEADER_SIZE)
+        endian = cls._detect_endian(header)
+        if endian is None:
+            return None
+        return int(struct.unpack_from(f"{endian}H", header, 18)[0])
+
+    @classmethod
+    def extract_interp(cls, path: Path) -> Optional[str]:
+        """Return the ELF64 ``PT_INTERP`` loader path (for example musl vs glibc) or ``None``."""
+        data = path.read_bytes()
+        endian = cls._detect_endian(data)
+        if endian is None:
+            return None
+        e_phoff: int = struct.unpack_from(f"{endian}Q", data, 32)[0]
+        e_phentsize, e_phnum = struct.unpack_from(f"{endian}HH", data, 54)
+        if e_phoff == 0 or e_phentsize < _ELF64_PHDR_MIN_SIZE or e_phnum == 0:
+            return None
+        for idx in range(e_phnum):
+            off = e_phoff + idx * e_phentsize
+            if off + _ELF64_PHDR_MIN_SIZE > len(data):
+                break
+            p_type: int = struct.unpack_from(f"{endian}I", data, off)[0]
+            if p_type != _PT_INTERP:
+                continue
+            p_offset: int = struct.unpack_from(f"{endian}Q", data, off + 8)[0]
+            p_filesz: int = struct.unpack_from(f"{endian}Q", data, off + 32)[0]
+            raw = data[p_offset : p_offset + p_filesz]
+            return raw.split(b"\x00", 1)[0].decode("ascii", errors="ignore")
+        return None
+
+    @classmethod
+    def extract_runpaths(cls, path: Path) -> list[str]:
+        """Return ``DT_RUNPATH`` and ``DT_RPATH`` entries from an ELF64 binary."""
+        data = path.read_bytes()
+        endian = cls._detect_endian(data)
+        if endian is None:
+            return []
+        sections = cls._parse_sections(data, endian)
+        runpaths: list[str] = []
+        for sh_type, sh_offset, sh_size, sh_link, _ in sections:
+            if sh_type != _SHT_DYNAMIC or sh_link >= len(sections):
+                continue
+            _, str_off, str_size, _, _ = sections[sh_link]
+            strtab = data[str_off : str_off + str_size]
+            pos = sh_offset
+            end = min(sh_offset + sh_size, len(data))
+            while pos + 16 <= end:
+                d_tag, d_val = struct.unpack_from(f"{endian}qQ", data, pos)
+                pos += 16
+                if d_tag == 0:
+                    break
+                if d_tag in {_DT_RPATH, _DT_RUNPATH}:
+                    value = cls._read_c_string(strtab, d_val)
+                    if value:
+                        runpaths.extend(part for part in value.split(":") if part)
+        return runpaths
+
+    @classmethod
     def extract_glibc_versions(cls, path: Path) -> set[tuple[int, int]]:
         """Return all ``GLIBC_(major, minor)`` symbol versions referenced by an ELF64 binary."""
         data = path.read_bytes()
@@ -122,6 +195,21 @@ class ElfInspector:
             msg = f"ELF glibc ceiling exceeded:\n{details}"
             raise VacpackError(msg)
         return violations
+
+
+def extract_elf_machine(path: Path) -> Optional[int]:
+    """Return the ELF64 ``e_machine`` field or ``None`` for non-ELF64 files."""
+    return ElfInspector.extract_machine(path)
+
+
+def extract_elf_interp(path: Path) -> Optional[str]:
+    """Return the ELF64 ``PT_INTERP`` loader path or ``None``."""
+    return ElfInspector.extract_interp(path)
+
+
+def extract_elf_runpaths(path: Path) -> list[str]:
+    """Return ``DT_RUNPATH`` and ``DT_RPATH`` entries from an ELF64 binary."""
+    return ElfInspector.extract_runpaths(path)
 
 
 def extract_elf_glibc_versions(path: Path) -> set[tuple[int, int]]:

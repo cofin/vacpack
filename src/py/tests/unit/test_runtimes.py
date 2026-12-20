@@ -1,0 +1,54 @@
+"""Unit tests for opt-in bun/node/custom companion runtime staging."""
+
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from vacpack.config import RuntimeSpec
+from vacpack.exceptions import VacpackError
+from vacpack.runtimes import SUPPORTED_JS_RUNTIMES, resolve_runtime_pin, stage_companion_runtimes
+from vacpack.targets import TARGET_SPECS, TargetSpec
+
+
+def test_resolve_runtime_pin_covers_bun_and_node_and_rejects_deno() -> None:
+    assert SUPPORTED_JS_RUNTIMES == ("bun", "node")
+
+    for target in TARGET_SPECS.values():
+        bun_pin = resolve_runtime_pin("bun", target)
+        assert len(bun_pin.sha256) == 64
+        assert "oven-sh/bun" in bun_pin.url
+
+        if target.abi == "musl":
+            with pytest.raises(VacpackError, match=r"Official Node\.js binaries"):
+                resolve_runtime_pin("node", target)
+        else:
+            node_pin = resolve_runtime_pin("node", target)
+            assert len(node_pin.sha256) == 64
+            assert "nodejs.org/dist" in node_pin.url
+
+    with pytest.raises(VacpackError, match="Deno is not a built-in"):
+        resolve_runtime_pin("deno", TargetSpec.resolve("linux-x64"))
+
+    with pytest.raises(VacpackError, match="requires an explicit sha256"):
+        resolve_runtime_pin("bun", TargetSpec.resolve("linux-x64"), version="9.9.9")
+
+
+def test_stage_companion_runtimes_from_local_archive_and_binary(tmp_path: Path) -> None:
+    linux_target = TargetSpec.resolve("linux-x64")
+    bun_zip = tmp_path / "bun-linux-x64.zip"
+    with zipfile.ZipFile(bun_zip, "w") as zf:
+        zf.writestr("bun-linux-x64/bun", b"#!/bin/sh\necho bun\n")
+
+    custom_bin = tmp_path / "mytool"
+    custom_bin.write_text("#!/bin/sh\necho custom\n", encoding="utf-8")
+
+    staging = tmp_path / "staging"
+    prepends = stage_companion_runtimes(
+        [RuntimeSpec(name="bun", local_path=bun_zip), RuntimeSpec(name="mytool", local_path=custom_bin)],
+        linux_target,
+        staging,
+    )
+    assert prepends == ["runtimes/bun", "runtimes/mytool/bin"]
+    assert (staging / "runtimes" / "bun" / "bun").is_file()
+    assert (staging / "runtimes" / "mytool" / "bin" / "mytool").is_file()

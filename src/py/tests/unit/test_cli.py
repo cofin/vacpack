@@ -125,3 +125,22 @@ def test_cli_invalid_verify_and_missing_launcher_return_exit_one(
     rc_verify = main(["verify", str(tmp_path / "missing-binary")])
     assert rc_verify == 1
     assert "vacpack error:" in capsys.readouterr().err
+
+
+def test_cli_pack_from_pyproject_config_and_local_python_dist(tmp_path: Path) -> None:
+    py_dist = tmp_path / "py-dist"
+    (py_dist / "bin").mkdir(parents=True)
+    (py_dist / "bin" / "python3").write_text("#!/bin/sh\n", encoding="utf-8")
+    launcher = tmp_path / "launcher"
+    launcher.write_bytes(b"\x7fELF" + b"\x00" * 64)
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "cfg-demo"\n'
+        '[tool.vacpack]\nmodule = "cfg_demo.cli"\ntarget = "linux-x64"\n'
+        'launcher_path = "launcher"\ndiscover_plugins = false\n'
+        '[tool.vacpack.python]\nlocal_path = "py-dist"\n',
+        encoding="utf-8",
+    )
+    onefile_out = tmp_path / "dist" / "cfg-demo"
+    rc = main(["pack", "--config", str(tmp_path), "--onefile", str(onefile_out)])
+    assert rc == 0
+    assert onefile_out.is_file()

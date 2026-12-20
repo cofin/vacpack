@@ -7,7 +7,7 @@ _SHT_STRTAB = 3
 _SHT_GNU_VERNEED = 0x6FFFFFFE
 
 
-def build_synthetic_elf64_verneed(symbols: Sequence[str]) -> bytes:
+def build_synthetic_elf64_verneed(symbols: Sequence[str], *, e_machine: int = 0x3E) -> bytes:
     """Build a minimal little-endian ELF64 binary carrying ``SHT_GNU_VERNEED`` entries."""
     strtab = bytearray(b"\x00")
     offsets: list[int] = []
@@ -25,6 +25,7 @@ def build_synthetic_elf64_verneed(symbols: Sequence[str]) -> bytes:
     ehdr[0:4] = b"\x7fELF"
     ehdr[4] = 2
     ehdr[5] = 1
+    struct.pack_into("<H", ehdr, 18, e_machine)
     struct.pack_into("<Q", ehdr, 40, 64)
     struct.pack_into("<HH", ehdr, 58, 64, 2)
 

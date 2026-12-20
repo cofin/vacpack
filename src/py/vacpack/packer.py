@@ -6,10 +6,14 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Optional
 
+from vacpack.assets import AssetStager
 from vacpack.bundler import OnefileBundler
+from vacpack.compat import CompatibilityChecker
 from vacpack.config import PackResult, PackSpec
+from vacpack.distro import DistributionStager
 from vacpack.exceptions import VacpackError
 from vacpack.plugins import PackContext, PluginRegistry, VacpackPlugin
+from vacpack.runtimes import RuntimeStager
 from vacpack.targets import TargetSpec
 from vacpack.trailer import LaunchConfig
 
@@ -89,7 +93,9 @@ class Packer:
         built_archive = ctx.work_dir / f"{spec.app_name}-{target.target_triple}.tar.gz"
         if spec.archive_output is not None or onefile_target is not None:
             archive_dest = spec.archive_output or built_archive
-            built_archive, built_sha = bundler.archive(ctx.staging_dir, archive_dest, root_name=spec.app_name)
+            built_archive, built_sha = bundler.archive(
+                ctx.staging_dir, archive_dest, root_name=spec.app_name, target=target
+            )
             if spec.archive_output is not None:
                 archive_path = built_archive
                 archive_sha256 = built_sha
@@ -99,10 +105,16 @@ class Packer:
         if onefile_target is not None:
             launch = ctx.launch_config or LaunchConfig(
                 app_name=spec.app_name,
-                python_module=spec.module or "__main__",
+                python_module=spec.module,
                 python_minor=spec.python.version,
                 env_prefix=spec.env_prefix,
                 python_relpath=target.python_relpath,
+                path_prepend=tuple(ctx.path_prepend),
+                extra_env=tuple(sorted(ctx.extra_env.items())),
+                python_script=spec.python_script,
+                exec_relpath=spec.exec_relpath,
+                working_dir=spec.working_dir,
+                python_path=spec.python_path,
             )
             ctx.launch_config = launch
             onefile_path, onefile_sha256 = bundler.assemble(built_archive, onefile_target, launch)
@@ -119,10 +131,44 @@ class Packer:
             signed=False,
         )
 
+    @staticmethod
+    def _should_stage_python(spec: PackSpec) -> bool:
+        return spec.staging_dir is None and (
+            spec.python.local_path is not None
+            or spec.python.url is not None
+            or spec.project_dir is not None
+            or spec.wheel is not None
+            or spec.requirements is not None
+        )
+
+    def _stage_bundle(self, ctx: PackContext, effective_uv_platform: str) -> None:
+        spec = ctx.spec
+        target = ctx.target
+        if spec.assets is not None:
+            project_root = (spec.project_dir or Path.cwd()).resolve()
+            AssetStager.run(spec.assets, ctx.staging_dir, project_root=project_root)
+
+        if self._should_stage_python(spec):
+            python_root, site_packages = DistributionStager.stage_python(spec.python, target, ctx.staging_dir)
+            ctx.site_packages = site_packages
+            python_exe = ctx.staging_dir / target.python_relpath
+            DistributionStager.install_dependencies(
+                site_packages, target, spec, uv_platform=effective_uv_platform, python_executable=python_exe
+            )
+            if spec.compile_bytecode != "none":
+                DistributionStager.compile_bytecode(python_exe, python_root, mode=spec.compile_bytecode)
+
+        if spec.runtimes:
+            runtime_paths = RuntimeStager.stage_all(spec.runtimes, target, ctx.staging_dir)
+            for rel_dir in runtime_paths:
+                if rel_dir not in ctx.path_prepend:
+                    ctx.path_prepend.append(rel_dir)
+
     def run(self) -> PackResult:
         """Execute the configured packaging pipeline and return a ``PackResult``."""
         spec = self._configure_spec()
         target = spec.target if isinstance(spec.target, TargetSpec) else TargetSpec.resolve(spec.target)
+        effective_uv_platform, effective_max_glibc = spec.effective_target_settings(target)
         bundler = OnefileBundler(target, launcher_path=spec.launcher_path)
         work_dir = Path(tempfile.mkdtemp(prefix=f"vacpack-{spec.app_name}-"))
         try:
@@ -141,6 +187,8 @@ class Packer:
             for plugin in self._plugins:
                 plugin.before_stage(ctx)
 
+            self._stage_bundle(ctx, effective_uv_platform)
+
             if spec.staging_dir is None and not any(ctx.staging_dir.iterdir()):
                 msg = (
                     "No staged runtime directory found. Provide staging_dir, a base Python distribution, "
@@ -152,8 +200,7 @@ class Packer:
                 plugin.after_stage(ctx)
 
             if spec.verify_compat:
-                _, effective_max_glibc = spec.effective_target_settings(target)
-                bundler.check_glibc(ctx.staging_dir, max_glibc=effective_max_glibc)
+                CompatibilityChecker.verify_staged(ctx.staging_dir, target, max_glibc=effective_max_glibc)
 
             result = self._emit_outputs(ctx, bundler)
             for plugin in self._plugins:

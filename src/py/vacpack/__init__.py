@@ -1,6 +1,7 @@
 """vacpack: Hermetic standalone Python executables and relocatable archives."""
 
 from vacpack.__metadata__ import __project__, __version__
+from vacpack.assets import AssetStager, run_asset_stage
 from vacpack.bundler import (
     OnefileBundler,
     PackConfig,
@@ -10,6 +11,7 @@ from vacpack.bundler import (
     resolve_launcher_binary,
     verify_file_sha256,
 )
+from vacpack.compat import CompatibilityChecker, extract_macho_info, extract_pe_machine, verify_staged_compat
 from vacpack.config import (
     AssetSpec,
     PackResult,
@@ -24,7 +26,25 @@ from vacpack.config import (
     load_toml_file,
     parse_glibc_version,
 )
-from vacpack.elf import ElfInspector, extract_elf_glibc_versions, verify_elf_glibc_ceiling
+from vacpack.distro import (
+    PBS_SUPPORTED_VERSIONS,
+    ArchiveExtractor,
+    DistributionStager,
+    compile_staged_bytecode,
+    find_site_packages,
+    install_dependencies,
+    resolve_pbs_pin,
+    safe_extract_archive,
+    stage_python_distribution,
+)
+from vacpack.elf import (
+    ElfInspector,
+    extract_elf_glibc_versions,
+    extract_elf_interp,
+    extract_elf_machine,
+    extract_elf_runpaths,
+    verify_elf_glibc_ceiling,
+)
 from vacpack.exceptions import VacpackError, VacpackIntegrityError
 from vacpack.packer import Packer, pack
 from vacpack.plugins import (
@@ -43,6 +63,14 @@ from vacpack.runtime_cache import (
     default_runtime_base,
     inspect_runtime_environment,
     prune_runtime_cache,
+)
+from vacpack.runtimes import (
+    BUN_DEFAULT_VERSION,
+    NODE_DEFAULT_VERSION,
+    SUPPORTED_JS_RUNTIMES,
+    RuntimeStager,
+    resolve_runtime_pin,
+    stage_companion_runtimes,
 )
 from vacpack.targets import (
     PBS_CPYTHON_VERSION,
@@ -71,21 +99,29 @@ from vacpack.trailer import (
 )
 
 __all__ = (
+    "BUN_DEFAULT_VERSION",
     "CONFIG_LEN_STRUCT",
     "DEFAULT_PYTHON_RELPATH",
     "MAX_CONFIG_SIZE",
+    "NODE_DEFAULT_VERSION",
     "PBS_CPYTHON_VERSION",
     "PBS_RELEASE_TAG",
+    "PBS_SUPPORTED_VERSIONS",
     "PLUGIN_ENTRYPOINT_GROUP",
     "PYTHON_MINOR",
+    "SUPPORTED_JS_RUNTIMES",
     "TARGET_ALIASES",
     "TARGET_SPECS",
     "TRAILER_MAGIC",
     "TRAILER_SIZE",
     "TRAILER_STRUCT",
+    "ArchiveExtractor",
     "ArtifactPin",
     "AssetSpec",
+    "AssetStager",
     "BaseVacpackPlugin",
+    "CompatibilityChecker",
+    "DistributionStager",
     "ElfInspector",
     "LaunchConfig",
     "OnefileBundler",
@@ -101,6 +137,7 @@ __all__ = (
     "RuntimeEnvironmentReport",
     "RuntimePruneReport",
     "RuntimeSpec",
+    "RuntimeStager",
     "SignConfig",
     "TargetOverride",
     "TargetSpec",
@@ -115,22 +152,37 @@ __all__ = (
     "archive_distribution",
     "assemble_onefile",
     "check_staged_glibc",
+    "compile_staged_bytecode",
     "default_runtime_base",
     "discover_plugins",
     "encode_trailer",
     "extract_elf_glibc_versions",
+    "extract_elf_interp",
+    "extract_elf_machine",
+    "extract_elf_runpaths",
+    "extract_macho_info",
     "extract_payload_archive",
+    "extract_pe_machine",
+    "find_site_packages",
     "format_tauri_sidecar_name",
     "guess_target",
     "inspect_runtime_environment",
+    "install_dependencies",
     "load_pack_spec",
     "load_toml_file",
     "pack",
     "parse_glibc_version",
     "prune_runtime_cache",
     "resolve_launcher_binary",
+    "resolve_pbs_pin",
+    "resolve_runtime_pin",
     "resolve_target",
+    "run_asset_stage",
+    "safe_extract_archive",
+    "stage_companion_runtimes",
+    "stage_python_distribution",
     "verify_elf_glibc_ceiling",
     "verify_file_sha256",
     "verify_onefile_trailer",
+    "verify_staged_compat",
 )
