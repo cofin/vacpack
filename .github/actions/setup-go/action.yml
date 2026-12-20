@@ -1,0 +1,58 @@
+name: "Setup Go Toolchain"
+description: "Install a SHA-256-pinned Go toolchain for building vacpack launcher stubs"
+
+inputs:
+  go-version:
+    description: "Go release to install"
+    required: false
+    default: "1.27.5"
+  sha256-amd64:
+    description: "SHA-256 of go<version>.linux-amd64.tar.gz"
+    required: false
+    default: "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91"
+  sha256-arm64:
+    description: "SHA-256 of go<version>.linux-arm64.tar.gz"
+    required: false
+    default: "6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Cache Go toolchain
+      id: cache-go
+      uses: actions/cache@v6
+      with:
+        path: ~/.local/go-${{ inputs.go-version }}
+        key: go-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ inputs.go-version }}
+
+    - name: Install Go
+      if: steps.cache-go.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        GO_VERSION: ${{ inputs.go-version }}
+        GO_SHA256_AMD64: ${{ inputs.sha256-amd64 }}
+        GO_SHA256_ARM64: ${{ inputs.sha256-arm64 }}
+      run: |
+        set -euo pipefail
+        case "$(uname -m)" in
+          x86_64|amd64) GO_ARCH="amd64"; GO_SHA256="${GO_SHA256_AMD64}" ;;
+          aarch64|arm64) GO_ARCH="arm64"; GO_SHA256="${GO_SHA256_ARM64}" ;;
+          *) echo "Unsupported runner architecture: $(uname -m)" >&2; exit 1 ;;
+        esac
+        ARCHIVE="go${GO_VERSION}.linux-${GO_ARCH}.tar.gz"
+        INSTALL_DIR="${HOME}/.local/go-${GO_VERSION}"
+        TMP_DIR="$(mktemp -d)"
+        trap 'rm -rf "${TMP_DIR}"' EXIT
+        curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "${TMP_DIR}/${ARCHIVE}" "https://go.dev/dl/${ARCHIVE}"
+        echo "${GO_SHA256}  ${TMP_DIR}/${ARCHIVE}" | sha256sum -c -
+        rm -rf "${INSTALL_DIR}"
+        mkdir -p "${INSTALL_DIR}"
+        tar -xzf "${TMP_DIR}/${ARCHIVE}" -C "${INSTALL_DIR}" --strip-components=1
+
+    - name: Add Go to PATH
+      shell: bash
+      env:
+        GO_VERSION: ${{ inputs.go-version }}
+      run: |
+        echo "${HOME}/.local/go-${GO_VERSION}/bin" >> "$GITHUB_PATH"
+        "${HOME}/.local/go-${GO_VERSION}/bin/go" version

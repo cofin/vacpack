@@ -1,0 +1,73 @@
+[project]
+name = "vacpack"
+version = "0.1.0"
+description = "Hermetic standalone Python executables and relocatable archives."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Vacpack Contributors" }]
+keywords = [
+    "packaging",
+    "standalone",
+    "onefile",
+    "hermetic",
+    "go",
+    "python-build-standalone",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+]
+dependencies = []
+
+[project.scripts]
+vacpack = "vacpack.cli:main"
+
+[dependency-groups]
+dev = [
+    "mypy>=1.14",
+    "pytest>=8.3",
+    "ruff>=0.9",
+]
+
+[build-system]
+requires = ["uv_build>=0.11.0,<0.15.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = "src/py"
+module-name = "vacpack"
+source-exclude = [
+    "**/.DS_Store",
+    "**/__pycache__",
+]
+wheel-exclude = [
+    "**/.DS_Store",
+    "**/.gitkeep",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["src/py"]
+testpaths = ["src/py/tests"]
+
+[tool.ruff]
+line-length = 120
+src = ["src/py"]
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.11"
+mypy_path = "src/py"
+strict = true
+warn_unused_ignores = true
