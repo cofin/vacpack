@@ -21,9 +21,9 @@ depends_on_chapters: []
 replan_trigger: null
 plan_revision: 2
 plan_commit: "9305321"
-last_verified_checkpoint: "de5e833"
-last_reviewed_chapter: null
-last_reviewed_commit: null
+last_verified_checkpoint: "d86cd43"
+last_reviewed_chapter: ch03-docs-and-ci
+last_reviewed_commit: "d86cd43"
 research:
   - research/project-structure-and-naming_20261220.md
 generated:
@@ -225,15 +225,15 @@ Progress: `[15/15 files documented]`
   - Fast Chapter Check: `uv run --no-sync ruff check src/py && uv run --no-sync pytest src/py/tests/unit -q --tb=short`
 - [x] [ed92e1a] `ch02-tooling-and-quality` — Zuban Quality Stack, Tools & Rodete Makefile (chapters/ch02-tooling-and-quality/spec.md)
   - Fast Chapter Check: `uv run --no-sync ruff check src/py tools && uv run --no-sync zuban check src/py/vacpack tools && uv run --no-sync slotscheck -m vacpack && uv run --no-sync pytest src/py/tests/unit -q --tb=short`
-- [x] `ch03-docs-and-ci` — Zensical Docs, Hardened CI & OKF Knowledge Sync (chapters/ch03-docs-and-ci/spec.md)
+- [x] [d86cd43] `ch03-docs-and-ci` — Zensical Docs, Hardened CI & OKF Knowledge Sync (chapters/ch03-docs-and-ci/spec.md)
   - Fast Chapter Check: `uv run --no-sync python tools/docs/scan_public_docstrings.py && uv run --no-sync python tools/docs/generate_cli_docs.py --check && uv run --no-sync zensical build --clean && uv run --no-sync python tools/docs/postbuild.py && uv run --no-sync python tools/docs/verify_docs_artifacts.py --site-dir site && uv run --no-sync zizmor .github/workflows .github/actions && flow okf validate --json`
 
 ## 6. Current State & Remaining Plan Snapshot
 
-- **State**: `active` (`status: stable`, `plan_revision: 2`, anchored at `9305321`).
-- **Completed Chapters**: `3/3` (`ch01-package-and-tests`, `ch02-tooling-and-quality`, `ch03-docs-and-ci`), plus Python 3.9–3.15 zero-dependency runtime extension (`72f3867`).
-- **Remaining Chapters**: None (awaiting `ch03-docs-and-ci` independent review and final closeout).
-- **Next Action**: Run independent Chapter 3 review, stamp `last_reviewed_commit`, and mark `project-structure-alignment` complete.
+- **State**: `completed` (`status: stable`, `plan_revision: 2`, anchored at `9305321`, reviewed through `d86cd43`).
+- **Completed Chapters**: `3/3` (`ch01-package-and-tests` `[c3af897]`, `ch02-tooling-and-quality` `[ed92e1a]`, `ch03-docs-and-ci` `[d86cd43]`), plus zero-dependency Python 3.9–3.15 runtime extension (`72f3867`).
+- **Remaining Chapters**: None.
+- **Next Action**: Ready for `/flow finish project-structure-alignment` or PR creation on `feat/scaffolding`.
 
 [^pyproject]: `pyproject.toml`
 [^makefile]: `Makefile`

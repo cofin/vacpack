@@ -16,7 +16,7 @@ plan_revision: 2
 plan_commit: "9305321"
 current_task: null
 last_verified_checkpoint: "de5e833"
-last_reviewed_commit: null
+last_reviewed_commit: d86cd43
 generated:
   by: "flow/spec"
   at: "2026-12-20T19:00:00Z"
