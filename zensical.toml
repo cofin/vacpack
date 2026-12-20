@@ -1,9 +1,9 @@
 [project]
 site_name = "vacpack"
 site_description = "Hermetic standalone Python executables and relocatable archives."
-site_url = "https://calderous.github.io/vacpack/"
-repo_url = "https://github.com/calderous/vacpack"
-repo_name = "calderous/vacpack"
+site_url = "https://cofin.github.io/vacpack/"
+repo_url = "https://github.com/cofin/vacpack"
+repo_name = "cofin/vacpack"
 docs_dir = "docs"
 site_dir = "site"
 use_directory_urls = true

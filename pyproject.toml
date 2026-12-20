@@ -35,11 +35,11 @@ hatch = ["hatchling>=1.26.0"]
 toml = ["tomli>=2.0.1; python_version < '3.11'"]
 
 [project.urls]
-Homepage = "https://github.com/calderous/vacpack"
-Documentation = "https://calderous.github.io/vacpack/"
-Source = "https://github.com/calderous/vacpack"
-Issues = "https://github.com/calderous/vacpack/issues"
-Changelog = "https://github.com/calderous/vacpack/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/cofin/vacpack"
+Documentation = "https://cofin.github.io/vacpack/"
+Source = "https://github.com/cofin/vacpack"
+Issues = "https://github.com/cofin/vacpack/issues"
+Changelog = "https://github.com/cofin/vacpack/blob/main/CHANGELOG.md"
 
 [project.scripts]
 vacpack = "vacpack.cli:main"

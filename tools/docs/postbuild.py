@@ -27,7 +27,7 @@ def render_llms_txt(config_path: Path) -> str:
     project = data.get("project", {})
     site_name = str(project.get("site_name", "vacpack"))
     description = str(project.get("site_description", ""))
-    site_url = str(project.get("site_url", "https://calderous.github.io/vacpack/")).rstrip("/") + "/"
+    site_url = str(project.get("site_url", "https://cofin.github.io/vacpack/")).rstrip("/") + "/"
     nav = project.get("nav", [])
 
     lines = [f"# {site_name}", "", f"> {description}", ""]

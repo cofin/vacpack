@@ -1,3 +1,3 @@
-module github.com/calderous/vacpack/launcher
+module github.com/cofin/vacpack/launcher
 
 go 1.24

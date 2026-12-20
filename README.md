@@ -55,4 +55,4 @@ vacpack sign dist/myapp --mode sign --identity "Developer ID Application: Exampl
 - **Self-verifying single-file executables**: Seals the archive, launch config JSON, and 48-byte `VACPCK01` SHA-256 trailer into native ELF, Mach-O (`__VACPACK`/`__payload`), or Authenticode-safe PE containers.
 - **OS-standard runtime cache**: Extracts once per digest into the OS cache directory (`~/.cache`, `~/Library/Caches`, `%LOCALAPPDATA%`) with `vacpack runtime status` and `vacpack runtime prune`.
 
-[Documentation](https://calderous.github.io/vacpack/) · [Quickstart](https://calderous.github.io/vacpack/getting-started/quickstart/) · [CLI](https://calderous.github.io/vacpack/getting-started/cli/) · [License](LICENSE)
+[Documentation](https://cofin.github.io/vacpack/) · [Quickstart](https://cofin.github.io/vacpack/getting-started/quickstart/) · [CLI](https://cofin.github.io/vacpack/getting-started/cli/) · [License](LICENSE)
