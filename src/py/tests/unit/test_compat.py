@@ -102,6 +102,9 @@ def test_compat_checks_darwin_macho_and_host_dylib_leaks(tmp_path: Path) -> None
     fat_dir = tmp_path / "fat_darwin"
     fat_dir.mkdir()
     (fat_dir / "universal2.so").write_bytes(fat_bytes)
+    template_dir = fat_dir / "python" / "lib" / "python3.13" / "site-packages" / "pip" / "_vendor" / "distlib"
+    template_dir.mkdir(parents=True)
+    (template_dir / "t64.exe").write_bytes(_build_synthetic_pe(0x8664))
     assert verify_staged_compat(fat_dir, TargetSpec.resolve("darwin-x64")) == []
     assert verify_staged_compat(fat_dir, darwin_arm64) == []
 

@@ -503,8 +503,8 @@ class DistributionStager:
         uv_platform: Optional[str] = None,
         python_executable: Optional[Path] = None,
     ) -> None:
-        """Install project, wheel, or requirements dependencies into ``site_packages`` using ``uv``."""
-        if spec.project_dir is None and spec.wheel is None and spec.requirements is None:
+        """Install project, wheel, package, or requirements dependencies into ``site_packages`` using ``uv``."""
+        if spec.project_dir is None and spec.wheel is None and spec.requirements is None and not spec.packages:
             return
         uv_bin = shutil.which("uv")
         if uv_bin is None:
@@ -539,6 +539,8 @@ class DistributionStager:
             )
             if wheel_to_install is not None:
                 install_cmd.append(str(wheel_to_install))
+            if spec.packages:
+                install_cmd.extend(spec.packages)
             cls._run_uv(install_cmd)
         finally:
             if tmp_wheel_dir is not None:

@@ -11,7 +11,7 @@ import pytest
 
 import vacpack
 from vacpack import __metadata__
-from vacpack.cli import main
+from vacpack.cli import CliApp, main
 
 
 def test_metadata_and_py_typed_exports() -> None:
@@ -62,6 +62,7 @@ def test_cli_pack_verify_and_extract_roundtrip(tmp_path: Path, capsys: pytest.Ca
         str(binary_out),
     ])
     assert rc == 0
+    assert "Packed demo ->" in capsys.readouterr().out
     assert archive_out.is_file()
     assert binary_out.is_file()
 
@@ -144,3 +145,82 @@ def test_cli_pack_from_pyproject_config_and_local_python_dist(tmp_path: Path) ->
     rc = main(["pack", "--config", str(tmp_path), "--onefile", str(onefile_out)])
     assert rc == 0
     assert onefile_out.is_file()
+
+
+def test_cli_infers_app_name_and_module_from_package_and_project(tmp_path: Path) -> None:
+    pkg_args = CliApp.build_parser().parse_args([
+        "pack",
+        "--package",
+        "pyfiglet>=1.0",
+        "--output",
+        str(tmp_path / "pf"),
+    ])
+    pkg_cfg = CliApp._spec_from_pack_args(pkg_args)
+    assert pkg_cfg.app_name == "pyfiglet"
+    assert pkg_cfg.module == "pyfiglet"
+    assert pkg_cfg.packages == ("pyfiglet>=1.0",)
+
+    proj_dir = tmp_path / "myproj"
+    proj_dir.mkdir()
+    (proj_dir / "pyproject.toml").write_text('[project]\nname = "cool-app"\n', encoding="utf-8")
+    proj_args = CliApp.build_parser().parse_args(["pack", "--project", str(proj_dir), "--module", "cool_app.cli"])
+    proj_cfg = CliApp._spec_from_pack_args(proj_args)
+    assert proj_cfg.app_name == "cool-app"
+    assert proj_cfg.module == "cool_app.cli"
+
+
+def test_cli_tty_formatting_no_color_and_json_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    staging = tmp_path / "staging"
+    (staging / "python" / "bin").mkdir(parents=True)
+    (staging / "python" / "bin" / "python3").write_text("#!/bin/sh\n", encoding="utf-8")
+    stub = tmp_path / "stub"
+    stub.write_bytes(b"\x7fELF-FAKE-STUB")
+    binary_out = tmp_path / "dist" / "tty-demo"
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+
+    assert CliApp._display_path(binary_out) == "./dist/tty-demo"
+    assert CliApp._display_path(tmp_path) == "."
+    assert CliApp._display_path(None) == ""
+
+    rc = main([
+        "pack",
+        "--staging-dir",
+        str(staging),
+        "--app-name",
+        "tty-demo",
+        "--module",
+        "tty_demo.cli",
+        "--target",
+        "x86_64-unknown-linux-gnu",
+        "--launcher",
+        str(stub),
+        "--output",
+        str(binary_out),
+    ])
+    assert rc == 0
+    tty_pack_out = capsys.readouterr().out
+    assert "Sealed tty-demo" in tty_pack_out
+    assert "./dist/tty-demo" in tty_pack_out
+    assert "x86_64-unknown-linux-gnu" in tty_pack_out
+
+    assert main(["verify", "--check-signature", str(binary_out)]) == 0
+    tty_verify_out = capsys.readouterr().out
+    assert "Verified ./dist/tty-demo" in tty_verify_out
+    assert "-m tty_demo.cli" in tty_verify_out
+    assert "signed" in tty_verify_out
+
+    assert main(["verify", "--json", "--check-signature", str(binary_out)]) == 0
+    json_payload = json.loads(capsys.readouterr().out)
+    assert json_payload["config"]["app_name"] == "tty-demo"
+    assert "signature" in json_payload
+
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert main(["verify", str(binary_out)]) == 0
+    no_color_payload = json.loads(capsys.readouterr().out)
+    assert no_color_payload["config"]["app_name"] == "tty-demo"

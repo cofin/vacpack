@@ -28,5 +28,7 @@ title: vacpack
 ## Next Steps
 
 - [Getting Started](getting-started/index.md) — Install `vacpack` and pack your first bundle.
+- [Custom Python & Build Provenance](usage/custom-python-and-provenance.md) — Build your own CPython runtime and launcher from source for full build provenance.
 - [Binary Layout](architecture/binary-layout.md) — Understand the `VACPCK01` trailer and native container layout.
+- [Prior Art & Inspiration](architecture/prior-art.md) — See how `vacpack` builds on PyApp, Nuitka, PyInstaller, and `uv`.
 - [API & CLI Reference](reference/index.md) — Explore every public Python API and CLI subcommand.

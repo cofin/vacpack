@@ -24,6 +24,10 @@ def _extract_subparsers(parser: argparse.ArgumentParser) -> dict[str, argparse.A
     }
 
 
+def _format_help(parser: argparse.ArgumentParser) -> str:
+    return parser.format_help().rstrip().replace("\noptional arguments:\n", "\noptions:\n")
+
+
 def render_cli_markdown() -> str:
     """Render deterministic Markdown reference documentation for the vacpack CLI."""
     prev_columns = os.environ.get("COLUMNS")
@@ -42,11 +46,11 @@ def render_cli_markdown() -> str:
             "## `vacpack`",
             "",
             "```text",
-            parser.format_help().rstrip(),
+            _format_help(parser),
             "```",
         ]
         for name, subparser in _extract_subparsers(parser).items():
-            lines.extend(["", f"## `vacpack {name}`", "", "```text", subparser.format_help().rstrip(), "```"])
+            lines.extend(["", f"## `vacpack {name}`", "", "```text", _format_help(subparser), "```"])
         lines.append("")
         return "\n".join(lines)
     finally:

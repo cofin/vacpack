@@ -30,15 +30,15 @@ options:
 
 ```text
 usage: vacpack pack [-h] [--config CONFIG] [--staging-dir STAGING_DIR] [--project PROJECT]
-                    [--wheel WHEEL] [--requirements REQUIREMENTS] [--app-name APP_NAME]
-                    [--module MODULE] [--python PYTHON_VERSION] [--python-dist PYTHON_DIST]
-                    [--python-url PYTHON_URL] [--python-sha256 PYTHON_SHA256]
-                    [--env-prefix ENV_PREFIX] [--target TARGET] [--platform UV_PLATFORM]
-                    [--max-glibc MAX_GLIBC] [--launcher LAUNCHER] [--dir-output DIR_OUTPUT]
-                    [--archive-output ARCHIVE_OUTPUT] [--output OUTPUT] [--tauri-sidecar]
-                    [--assets-cmd ASSETS_CMD] [--assets-mount ASSETS_MOUNT] [--runtime RUNTIME]
-                    [--runtime-dist RUNTIME_DIST] [--find-links FIND_LINKS] [--offline]
-                    [--no-index] [--require-hashes]
+                    [--wheel WHEEL] [--package PACKAGE] [--requirements REQUIREMENTS]
+                    [--app-name APP_NAME] [--module MODULE] [--python PYTHON_VERSION]
+                    [--python-dist PYTHON_DIST] [--python-url PYTHON_URL]
+                    [--python-sha256 PYTHON_SHA256] [--env-prefix ENV_PREFIX] [--target TARGET]
+                    [--platform UV_PLATFORM] [--max-glibc MAX_GLIBC] [--launcher LAUNCHER]
+                    [--dir-output DIR_OUTPUT] [--archive-output ARCHIVE_OUTPUT] [--output OUTPUT]
+                    [--tauri-sidecar] [--assets-cmd ASSETS_CMD] [--assets-mount ASSETS_MOUNT]
+                    [--runtime RUNTIME] [--runtime-dist RUNTIME_DIST] [--find-links FIND_LINKS]
+                    [--offline] [--no-index] [--require-hashes]
                     [--compile-bytecode {none,checked-hash,unchecked-hash}] [--skip-compat-check]
 
 options:
@@ -48,6 +48,7 @@ options:
                         Pre-staged runtime directory to bundle.
   --project PROJECT     Python project directory to build and stage.
   --wheel WHEEL         Prebuilt wheel to install into the bundle.
+  --package PACKAGE     PyPI package specification to install via uv (repeatable).
   --requirements REQUIREMENTS
                         Requirements file to install via uv.
   --app-name APP_NAME   Application name for outputs and runtime cache.
@@ -96,7 +97,7 @@ options:
 ## `vacpack verify`
 
 ```text
-usage: vacpack verify [-h] [--extract-archive EXTRACT_ARCHIVE] [--check-signature] binary
+usage: vacpack verify [-h] [--extract-archive EXTRACT_ARCHIVE] [--check-signature] [--json] binary
 
 positional arguments:
   binary                Path to the standalone executable.
@@ -106,6 +107,7 @@ options:
   --extract-archive EXTRACT_ARCHIVE
                         Write the embedded .tar.gz archive to this path.
   --check-signature     Also verify the native or detached signature.
+  --json                Emit machine-readable JSON output.
 ```
 
 ## `vacpack sign`

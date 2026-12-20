@@ -17,23 +17,22 @@ Ship Python apps without worrying what Python is installed in any environment. `
 
 ## Pack
 
-Add a `[tool.vacpack]` table to `pyproject.toml`:
-
-```toml
-[tool.vacpack]
-app_name = "myapp"
-module = "myapp.cli"
-project_dir = "."
-onefile_output = "dist/myapp"
-```
-
-Build your executable with `uvx`:
+Pack any local project or PyPI package straight from the CLI with `uvx`:
 
 ```bash
-uvx vacpack pack --config pyproject.toml
+# Pack your current project
+uvx vacpack pack --project . --module myapp.cli --output dist/myapp
+
+# Or try it immediately with any package
+uvx vacpack pack --package pyfiglet --output ./pyfiglet
+./pyfiglet -f ansi_shadow -c blue "vacpack"
 ```
 
-Prefer Hatch, a project dependency, or Python directly? Use `hatch build -t onefile`, `vacpack.pack()`, or see [Installation](https://cofin.github.io/vacpack/getting-started/installation/) and [Configuration & Plugins](https://cofin.github.io/vacpack/usage/configuration-and-plugins/).
+<p align="center">
+  <img alt="Packing and running a standalone pyfiglet executable with vacpack" src="docs/assets/demos/pack-demo.gif" width="840">
+</p>
+
+Prefer declarative `[tool.vacpack]` config, Hatch, or Python directly? Use `hatch build -t onefile`, `vacpack.pack()`, or see [Installation](https://cofin.github.io/vacpack/getting-started/installation/) and [Configuration & Plugins](https://cofin.github.io/vacpack/usage/configuration-and-plugins/).
 
 ## Built to ship
 
@@ -42,4 +41,4 @@ Prefer Hatch, a project dependency, or Python directly? Use `hatch build -t onef
 - **Drop-in project integration** — Build hooks for static assets, `VacpackPlugin` entry points, Hatch build targets, and Tauri sidecar naming.
 - **Fast, isolated runs** — Self-verifying SHA-256 extraction cached once per build in the OS cache directory with a scrubbed environment.
 
-[Documentation](https://cofin.github.io/vacpack/) · [Signing](https://cofin.github.io/vacpack/usage/signing/) · [Runtime Cache](https://cofin.github.io/vacpack/usage/runtime-cache/) · [License](LICENSE)
+[Documentation](https://cofin.github.io/vacpack/) · [Signing](https://cofin.github.io/vacpack/usage/signing/) · [Prior Art](https://cofin.github.io/vacpack/architecture/prior-art/) · [License](LICENSE)

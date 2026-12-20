@@ -101,6 +101,11 @@ def test_pack_spec_validation_and_tauri_reserved_names(tmp_path: Path) -> None:
     ).validated()
     assert direct.effective_target_settings(TargetSpec.resolve("linux-x64")) == ("x86_64-manylinux_2_17", (2, 17))
 
+    pkg_cfg = PackConfig.from_mapping(
+        {"app_name": "demo", "module": "demo", "packages": ["pyfiglet>=1.0", "rich"]}, base_dir=tmp_path
+    )
+    assert pkg_cfg.packages == ("pyfiglet>=1.0", "rich")
+
 
 def test_toml_reader_errors_and_unknown_keys(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / "pyproject.toml").write_text(

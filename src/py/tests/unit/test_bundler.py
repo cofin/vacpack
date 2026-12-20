@@ -61,7 +61,7 @@ def test_check_staged_glibc_compliant_and_violating(tmp_path: Path) -> None:
         check_staged_glibc(violating_dir, "x86_64-unknown-linux-gnu")
 
 
-def test_resolve_launcher_binary_explicit_and_missing(tmp_path: Path) -> None:
+def test_resolve_launcher_binary_explicit_and_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     spec = resolve_target("x86_64-unknown-linux-gnu")
     explicit = tmp_path / "custom-launcher"
     explicit.write_bytes(b"\x7fELF-LAUNCHER")
@@ -71,6 +71,7 @@ def test_resolve_launcher_binary_explicit_and_missing(tmp_path: Path) -> None:
     with pytest.raises(VacpackError, match="Launcher binary not found"):
         resolve_launcher_binary(spec, explicit_launcher=tmp_path / "missing-launcher")
 
+    monkeypatch.setattr("vacpack.bundler._LAUNCHER_DIR", tmp_path / "empty_launchers")
     with pytest.raises(VacpackError, match="No prebuilt launcher found"):
         resolve_launcher_binary(spec)
 

@@ -166,6 +166,7 @@ split-on-trailing-comma = false
 "src/py/vacpack/signing.py" = ["S603"]
 "src/py/tests/**" = ["S101", "PLR2004", "SLF001", "D", "ANN", "S603", "S607"]
 "tools/**" = ["T201", "S603", "S607", "D", "INP001"]
+"tools/scripts/sync_upstream_releases.py" = ["S310"]
 
 [tool.slotscheck]
 strict-imports = true

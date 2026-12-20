@@ -331,6 +331,7 @@ class PackConfig:
         "no_index",
         "offline",
         "onefile_output",
+        "packages",
         "path_prepend",
         "project_dir",
         "python",
@@ -357,6 +358,7 @@ class PackConfig:
     project_dir: Optional[Path] = None
     wheel: Optional[Path] = None
     requirements: Optional[Path] = None
+    packages: tuple[str, ...] = ()
     python: PythonConfig = PythonConfig()
     assets: Optional[AssetConfig] = None
     runtimes: tuple[RuntimeConfig, ...] = ()
@@ -471,6 +473,12 @@ class PackConfig:
             raise VacpackError(msg)
         sign_cfg = SignConfig.from_mapping(raw_sign, base_dir=base_dir) if raw_sign else SignConfig()
 
+        raw_packages = data.get("packages", ())
+        if not isinstance(raw_packages, (list, tuple)):
+            msg = "[tool.vacpack].packages must be a list of package specifications"
+            raise VacpackError(msg)
+        packages = tuple(str(pkg).strip() for pkg in raw_packages if str(pkg).strip())
+
         target_overrides = cls._parse_target_overrides(data.get("targets"))
         extra_env = cls._parse_extra_env(data.get("extra_env", {}))
         find_links = tuple(
@@ -486,6 +494,7 @@ class PackConfig:
             project_dir=_resolve_opt_path(data.get("project_dir"), base_dir),
             wheel=_resolve_opt_path(data.get("wheel"), base_dir),
             requirements=_resolve_opt_path(data.get("requirements"), base_dir),
+            packages=packages,
             python=python_spec,
             assets=asset_spec,
             runtimes=runtimes,

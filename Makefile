@@ -226,6 +226,23 @@ docs-clean: ## Remove built documentation output
 docs-linkcheck: ## Verify built documentation links and artifacts
 	@$(UV) run --no-sync python tools/docs/verify_docs_artifacts.py --site-dir site
 
+.PHONY: docs-demos
+docs-demos: ## Generate terminal demo GIFs using VHS (requires: brew install vhs ttyd)
+	@if ! command -v vhs >/dev/null 2>&1; then \
+		echo "$(ERROR) VHS not found. Install with: brew install vhs ttyd"; \
+		exit 1; \
+	fi
+	@if ! command -v ttyd >/dev/null 2>&1; then \
+		echo "$(ERROR) ttyd not found. Install with: brew install ttyd"; \
+		exit 1; \
+	fi
+	@mkdir -p docs/assets/demos
+	@for tape in docs/_tapes/*.tape; do \
+		echo "$(INFO) Recording $$tape..."; \
+		vhs "$$tape"; \
+	done
+	@echo "$(OK) Terminal demo GIFs generated"
+
 ##@ Aggregate
 
 .PHONY: check

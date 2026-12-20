@@ -134,6 +134,7 @@ def test_install_dependencies_constructs_uv_command_and_checks_cross_target(
         module="demo.cli",
         requirements=req_file,
         wheel=wheel_file,
+        packages=("pyfiglet>=1.0",),
         find_links=(tmp_path / "wheelhouse",),
         offline=True,
         no_index=True,
@@ -149,6 +150,7 @@ def test_install_dependencies_constructs_uv_command_and_checks_cross_target(
     assert "--no-index" in cmd
     assert "--require-hashes" in cmd
     assert "--find-links" in cmd
+    assert "pyfiglet>=1.0" in cmd
 
     with pytest.raises(VacpackError, match="allow_source=True is not supported when cross-targeting"):
         install_dependencies(site_packages, target, spec.with_overrides(allow_source=True))

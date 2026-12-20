@@ -149,6 +149,7 @@ class Packer:
             or spec.project_dir is not None
             or spec.wheel is not None
             or spec.requirements is not None
+            or bool(spec.packages)
         )
 
     def _stage_bundle(self, ctx: PackContext, effective_uv_platform: str) -> None:

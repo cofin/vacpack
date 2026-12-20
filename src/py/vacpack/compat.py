@@ -37,6 +37,7 @@ _LC_BUILD_MIN_SIZE: Final[int] = 24
 _PE_DOS_MIN_SIZE: Final[int] = 64
 _PE_COFF_MIN_SIZE: Final[int] = 24
 _HOST_LEAK_PREFIXES: Final[tuple[str, ...]] = ("/Users/", "/home/", "/opt/homebrew/", "/usr/local/Cellar/")
+_PACKAGING_TEMPLATE_DIRS: Final[tuple[str, ...]] = ("/pip/_vendor/distlib/", "/distlib/", "/setuptools/")
 
 
 class CompatibilityChecker:
@@ -242,7 +243,10 @@ class CompatibilityChecker:
         for path in sorted(staging_dir.rglob("*")):
             if not path.is_file() or path.is_symlink():
                 continue
-            cls._check_file(path, path.relative_to(staging_dir).as_posix(), target, ceiling, violations)
+            rel = path.relative_to(staging_dir).as_posix()
+            if rel.endswith(".exe") and any(marker in f"/{rel}" for marker in _PACKAGING_TEMPLATE_DIRS):
+                continue
+            cls._check_file(path, rel, target, ceiling, violations)
 
         if violations:
             details = "\n".join(violations)

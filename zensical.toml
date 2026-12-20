@@ -9,6 +9,7 @@ site_dir = "site"
 use_directory_urls = true
 exclude_docs = """
 examples/*.py
+_tapes/*
 """
 extra_css = ["stylesheets/extra.css"]
 
@@ -26,6 +27,7 @@ nav = [
     { "Single-File Executables" = "usage/onefile.md" },
     { "Configuration & Plugins" = "usage/configuration-and-plugins.md" },
     { "Targets & Compatibility" = "usage/targets-and-glibc.md" },
+    { "Custom Python & Provenance" = "usage/custom-python-and-provenance.md" },
     { "Binary Signing" = "usage/signing.md" },
     { "Runtime Cache" = "usage/runtime-cache.md" },
   ] },
@@ -33,6 +35,7 @@ nav = [
     { "Binary Layout" = "architecture/binary-layout.md" },
     { "Native Launcher" = "architecture/go-launcher.md" },
     { "Security Model" = "architecture/security-model.md" },
+    { "Prior Art & Inspiration" = "architecture/prior-art.md" },
   ] },
   { "Reference" = [
     { "Overview" = "reference/index.md" },

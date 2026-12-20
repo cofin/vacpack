@@ -32,3 +32,13 @@ max_glibc = "2.31"
 [tool.vacpack.targets."x86_64-unknown-linux-gnu"]
 uv_platform = "x86_64-manylinux_2_31"
 ```
+
+## Upstream Release & Linux Compatibility Monitoring
+
+`vacpack` includes an automated weekly workflow (`.github/workflows/update-runtimes.yml`) backed by `tools/scripts/sync_upstream_releases.py` and `.github/upstream-watch.json`:
+
+- **Pinned runtime sync**: Monitors `astral-sh/python-build-standalone` (plus optional `oven-sh/bun` and `nodejs/node` LTS companion runtimes), verifies 100% of SHA-256 digests from official `SHA256SUMS` / `SHASUMS256.txt` manifests before modifying any file, runs `ruff` and unit tests, and opens or updates a pull request automatically.
+- **Linux LTS & `manylinux` watch**: Tracks `pypa/manylinux` releases and major enterprise Linux cycles (`ubuntu`, `debian`, `rhel`, `alpine`) against the current `max_glibc` (`2.28`) baseline so new Linux milestones surface as reviewable PR advisories.
+- **Local check**: Preview pending updates locally with `uv run --no-sync python tools/scripts/sync_upstream_releases.py --check`.
+
+Need to compile your own CPython runtime and prove the entire build chain from source? See [Custom Python & Build Provenance](custom-python-and-provenance.md).
