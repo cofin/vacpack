@@ -221,7 +221,7 @@ Progress: `[0/15 files documented]`
 
 ## 5. Implementation Plan
 
-- [x] `ch01-package-and-tests` — Python Package Hygiene & Canonical Test Layout (chapters/ch01-package-and-tests/spec.md)
+- [x] [c3af897] `ch01-package-and-tests` — Python Package Hygiene & Canonical Test Layout (chapters/ch01-package-and-tests/spec.md)
   - Fast Chapter Check: `uv run --no-sync ruff check src/py && uv run --no-sync pytest src/py/tests/unit -q --tb=short`
 - [ ] `ch02-tooling-and-quality` — Zuban Quality Stack, Tools & Rodete Makefile (chapters/ch02-tooling-and-quality/spec.md)
   - Fast Chapter Check: `uv run --no-sync ruff check src/py tools && uv run --no-sync zuban check src/py/vacpack tools && uv run --no-sync slotscheck -m vacpack && uv run --no-sync pytest src/py/tests/unit -q --tb=short`
