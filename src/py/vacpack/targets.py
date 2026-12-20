@@ -136,10 +136,11 @@ class TargetSpec:
     @classmethod
     def resolve(cls, target: Optional[str] = None) -> "TargetSpec":
         """Resolve a target triple, friendly alias, or host default into a ``TargetSpec``."""
-        if not target or target in {"host", "native"}:
+        cleaned = target.strip().lower() if target else ""
+        if not cleaned or cleaned in {"host", "native"}:
             triple = cls.detect_host()
         else:
-            triple = TARGET_ALIASES.get(target.strip().lower(), target.strip())
+            triple = TARGET_ALIASES.get(cleaned, target.strip() if target else "")
         spec = TARGET_SPECS.get(triple)
         if spec is None:
             supported = ", ".join(sorted(TARGET_SPECS))

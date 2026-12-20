@@ -120,10 +120,11 @@ class OnefileBundler:
         )
         raise VacpackError(msg)
 
-    def check_glibc(self, staging_dir: Path) -> None:
-        """Verify staged ELF64 binaries do not exceed ``self.target.max_glibc``."""
-        if self._target.max_glibc is not None:
-            ElfInspector.verify_glibc_ceiling(staging_dir, self._target.max_glibc)
+    def check_glibc(self, staging_dir: Path, *, max_glibc: Optional[tuple[int, int]] = None) -> None:
+        """Verify staged ELF64 binaries do not exceed ``max_glibc`` or ``self.target.max_glibc``."""
+        ceiling = max_glibc if max_glibc is not None else self._target.max_glibc
+        if ceiling is not None:
+            ElfInspector.verify_glibc_ceiling(staging_dir, ceiling)
 
     def assemble(
         self,
@@ -196,6 +197,8 @@ def assemble_onefile(
     )
 
 
-def check_staged_glibc(staging_dir: Path, target: Optional[Union[str, TargetSpec]] = None) -> None:
+def check_staged_glibc(
+    staging_dir: Path, target: Optional[Union[str, TargetSpec]] = None, *, max_glibc: Optional[tuple[int, int]] = None
+) -> None:
     """Verify staged ELF64 binaries do not exceed the target glibc ceiling."""
-    OnefileBundler(target).check_glibc(staging_dir)
+    OnefileBundler(target).check_glibc(staging_dir, max_glibc=max_glibc)

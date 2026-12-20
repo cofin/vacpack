@@ -116,7 +116,11 @@ def parse_glibc_version(value: object) -> tuple[int, int]:
         parts = value.strip().split(".")
         if len(parts) == _VERSION_PAIR_LEN and all(part.isdigit() for part in parts):
             return (int(parts[0]), int(parts[1]))
-    if isinstance(value, (list, tuple)) and len(value) == _VERSION_PAIR_LEN and all(isinstance(x, int) for x in value):
+    if (
+        isinstance(value, (list, tuple))
+        and len(value) == _VERSION_PAIR_LEN
+        and all(isinstance(x, int) and not isinstance(x, bool) and x >= 0 for x in value)
+    ):
         return (int(value[0]), int(value[1]))
     msg = f"Invalid max_glibc value: {value!r} (expected 'MAJOR.MINOR' such as '2.28')"
     raise VacpackError(msg)
@@ -214,6 +218,9 @@ class AssetSpec:
                 else:
                     msg = f"Invalid mount entry in [tool.vacpack.assets]: {item!r}"
                     raise VacpackError(msg)
+        else:
+            msg = f"Invalid mounts value in [tool.vacpack.assets]: {type(raw_mounts).__name__}"
+            raise VacpackError(msg)
 
         excludes = tuple(str(p) for p in data.get("exclude_patterns", ("*.map", "hot", ".vite/hot")))
         return cls(
@@ -381,6 +388,39 @@ class PackSpec:
     target_overrides: tuple[tuple[str, TargetOverride], ...] = ()
 
     @staticmethod
+    def _parse_extra_env(raw_env: object) -> tuple[tuple[str, str], ...]:
+        if isinstance(raw_env, Mapping):
+            return tuple((str(k), str(v)) for k, v in sorted(raw_env.items()))
+        if isinstance(raw_env, (list, tuple)):
+            pairs: list[tuple[str, str]] = []
+            for item in raw_env:
+                if not isinstance(item, (list, tuple)) or len(item) != _VERSION_PAIR_LEN:
+                    msg = f"Invalid extra_env entry in [tool.vacpack]: {item!r}"
+                    raise VacpackError(msg)
+                pairs.append((str(item[0]), str(item[1])))
+            return tuple(pairs)
+        msg = f"Invalid extra_env value in [tool.vacpack]: {type(raw_env).__name__}"
+        raise VacpackError(msg)
+
+    @staticmethod
+    def _parse_target_overrides(raw_targets: object) -> tuple[tuple[str, TargetOverride], ...]:
+        if raw_targets is None:
+            return ()
+        if not isinstance(raw_targets, Mapping):
+            msg = "[tool.vacpack.targets] must be a table mapping target triples to overrides"
+            raise VacpackError(msg)
+        overrides: list[tuple[str, TargetOverride]] = []
+        for triple, cfg in sorted(raw_targets.items()):
+            if not isinstance(cfg, Mapping):
+                msg = f"[tool.vacpack.targets.{triple}] must be a table"
+                raise VacpackError(msg)
+            overrides.append((
+                str(triple),
+                TargetOverride.from_mapping(cfg, section=f"[tool.vacpack.targets.{triple}]"),
+            ))
+        return tuple(overrides)
+
+    @staticmethod
     def _infer_project_module(project_table: Mapping[str, Any], app_name: str) -> str:
         scripts = project_table.get("scripts")
         if isinstance(scripts, Mapping):
@@ -431,26 +471,8 @@ class PackSpec:
             raise VacpackError(msg)
         sign_cfg = SignConfig.from_mapping(raw_sign, base_dir=base_dir) if raw_sign else SignConfig()
 
-        raw_targets = data.get("targets")
-        if raw_targets is not None and not isinstance(raw_targets, Mapping):
-            msg = "[tool.vacpack.targets] must be a table mapping target triples to overrides"
-            raise VacpackError(msg)
-        target_overrides: list[tuple[str, TargetOverride]] = []
-        for triple, cfg in sorted((raw_targets or {}).items()):
-            if not isinstance(cfg, Mapping):
-                msg = f"[tool.vacpack.targets.{triple}] must be a table"
-                raise VacpackError(msg)
-            target_overrides.append((
-                str(triple),
-                TargetOverride.from_mapping(cfg, section=f"[tool.vacpack.targets.{triple}]"),
-            ))
-
-        raw_env = data.get("extra_env", {})
-        extra_env = (
-            tuple((str(k), str(v)) for k, v in sorted(raw_env.items()))
-            if isinstance(raw_env, Mapping)
-            else tuple((str(k), str(v)) for k, v in raw_env)
-        )
+        target_overrides = cls._parse_target_overrides(data.get("targets"))
+        extra_env = cls._parse_extra_env(data.get("extra_env", {}))
         find_links = tuple(
             p if p.is_absolute() else (base_dir / p) for p in (Path(str(x)) for x in data.get("find_links", ()))
         )
@@ -520,7 +542,7 @@ class PackSpec:
 
     def validated(self) -> "PackSpec":
         """Validate required fields and mutually exclusive input modes."""
-        if not self.app_name or any(ch in self.app_name for ch in "/\\ \t\r\n"):
+        if not self.app_name or self.app_name in {".", ".."} or any(ch in self.app_name for ch in "/\\ \t\r\n"):
             msg = f"Invalid app_name: {self.app_name!r}"
             raise VacpackError(msg)
         if not self.module and not self.python_script and not self.exec_relpath:

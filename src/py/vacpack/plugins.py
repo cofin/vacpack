@@ -98,7 +98,12 @@ class PluginRegistry:
 
     @staticmethod
     def _instantiate(ep_name: str, loaded: object) -> VacpackPlugin:
-        candidate = loaded() if callable(loaded) and not isinstance(loaded, VacpackPlugin) else loaded
+        if isinstance(loaded, type):
+            candidate: object = loaded()
+        elif callable(loaded) and not isinstance(loaded, VacpackPlugin):
+            candidate = loaded()
+        else:
+            candidate = loaded
         if not isinstance(candidate, VacpackPlugin):
             msg = f"Entry point {ep_name!r} in group {PLUGIN_ENTRYPOINT_GROUP!r} does not implement VacpackPlugin"
             raise VacpackError(msg)
@@ -115,10 +120,12 @@ class PluginRegistry:
             ep_name = str(getattr(ep, "name", "<unknown>"))
             try:
                 loaded = ep.load()
+                plugins.append(cls._instantiate(ep_name, loaded))
+            except VacpackError:
+                raise
             except Exception as exc:
                 msg = f"Failed to load vacpack plugin entry point {ep_name!r}: {exc}"
                 raise VacpackError(msg) from exc
-            plugins.append(cls._instantiate(ep_name, loaded))
         return tuple(plugins)
 
     @classmethod

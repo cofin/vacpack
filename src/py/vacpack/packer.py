@@ -37,18 +37,32 @@ class Packer:
 
     @staticmethod
     def _publish_dir_atomically(staging_dir: Path, destination: Path) -> Path:
-        resolved = destination.resolve()
-        resolved.parent.mkdir(parents=True, exist_ok=True)
-        tmp_dir = Path(tempfile.mkdtemp(prefix=f".{resolved.name}.tmp-", dir=str(resolved.parent)))
+        parent = destination.parent.resolve()
+        parent.mkdir(parents=True, exist_ok=True)
+        target_dir = parent / destination.name
+        if target_dir.is_symlink():
+            msg = f"Refusing to overwrite symlink dir_output: {target_dir}"
+            raise VacpackError(msg)
+        tmp_dir = Path(tempfile.mkdtemp(prefix=f".{target_dir.name}.tmp-", dir=str(parent)))
+        backup_dir: Optional[Path] = None
         try:
             shutil.copytree(staging_dir, tmp_dir, dirs_exist_ok=True, symlinks=True)
-            if resolved.exists():
-                shutil.rmtree(resolved)
-            tmp_dir.replace(resolved)
+            if target_dir.exists():
+                backup_dir = Path(tempfile.mkdtemp(prefix=f".{target_dir.name}.old-", dir=str(parent)))
+                backup_dir.rmdir()
+                target_dir.replace(backup_dir)
+            try:
+                tmp_dir.replace(target_dir)
+            except Exception:
+                if backup_dir is not None and backup_dir.exists() and not target_dir.exists():
+                    backup_dir.replace(target_dir)
+                raise
+            if backup_dir is not None and backup_dir.exists():
+                shutil.rmtree(backup_dir)
         finally:
             if tmp_dir.exists():
                 shutil.rmtree(tmp_dir)
-        return resolved
+        return target_dir
 
     def _configure_spec(self) -> PackSpec:
         spec = self._spec
@@ -138,7 +152,8 @@ class Packer:
                 plugin.after_stage(ctx)
 
             if spec.verify_compat:
-                bundler.check_glibc(ctx.staging_dir)
+                _, effective_max_glibc = spec.effective_target_settings(target)
+                bundler.check_glibc(ctx.staging_dir, max_glibc=effective_max_glibc)
 
             result = self._emit_outputs(ctx, bundler)
             for plugin in self._plugins:

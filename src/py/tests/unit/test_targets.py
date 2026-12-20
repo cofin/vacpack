@@ -55,3 +55,5 @@ def test_guess_target_and_host_aliases(
     assert resolve_target().target_triple == expected
     assert resolve_target("host").target_triple == expected
     assert resolve_target("native").target_triple == expected
+    assert resolve_target("HOST").target_triple == expected
+    assert resolve_target(" native ").target_triple == expected

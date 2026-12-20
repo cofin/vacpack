@@ -1,9 +1,9 @@
-"""Lazy Hatchling builder plugin registering ``vacpack`` and ``onefile`` build targets."""
+"""Lazy Hatchling builder extension registering ``vacpack`` and ``onefile`` build targets."""
 
 import importlib
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import Any, Final, Protocol, cast
 
 from vacpack.config import PackSpec
 from vacpack.exceptions import VacpackError
@@ -11,6 +11,58 @@ from vacpack.packer import pack
 from vacpack.targets import TargetSpec
 
 __all__ = ("HatchBuildRunner", "hatch_register_builder")
+
+_HATCH_TARGET_KEYS: Final[frozenset[str]] = frozenset({
+    "allow-ambiguous-features",
+    "allow-direct-references",
+    "artifacts",
+    "build-targets",
+    "bypass-selection",
+    "core-metadata-version",
+    "dependencies",
+    "dev-mode-dirs",
+    "dev-mode-exact",
+    "directory",
+    "editable-root",
+    "exclude",
+    "extra-metadata",
+    "force-include",
+    "hooks",
+    "ignore-vcs",
+    "include",
+    "macos-max-compat",
+    "only-include",
+    "only-packages",
+    "packages",
+    "reproducible",
+    "require-runtime-dependencies",
+    "require-runtime-features",
+    "shared-data",
+    "shared-scripts",
+    "skip-excluded-dirs",
+    "sources",
+    "strict-naming",
+    "support-legacy",
+    "versions",
+})
+
+
+def _hookimpl(func: Callable[..., Any]) -> Callable[..., Any]:
+    try:
+        plugin_mod = importlib.import_module("hatchling.plugin")
+    except ModuleNotFoundError:
+        hatch_impl_opts: dict[str, object] = {
+            "wrapper": False,
+            "hookwrapper": False,
+            "optionalhook": False,
+            "tryfirst": False,
+            "trylast": False,
+            "specname": None,
+        }
+        cast("Any", func).hatch_impl = hatch_impl_opts
+        return func
+    decorator = cast("Callable[[Callable[..., Any]], Callable[..., Any]]", plugin_mod.hookimpl)
+    return decorator(func)
 
 
 class _HatchBuilderLike(Protocol):
@@ -42,7 +94,7 @@ class HatchBuildRunner:
     def run(root: Path, directory: str, target_config: dict[str, Any], version: str) -> str:
         """Build a vacpack ``onefile`` or ``archive`` artifact into ``directory``."""
         overrides: dict[str, object] = {
-            key: value for key, value in target_config.items() if key not in {"versions", "dependencies", "hooks"}
+            key: value for key, value in target_config.items() if key not in _HATCH_TARGET_KEYS
         }
         spec = PackSpec.from_pyproject(root, overrides=overrides)
         target = spec.target if isinstance(spec.target, TargetSpec) else TargetSpec.resolve(spec.target)
@@ -119,6 +171,7 @@ class HatchBuildRunner:
         return [vacpack_builder, onefile_builder]
 
 
+@_hookimpl
 def hatch_register_builder() -> list[type[Any]]:
     """Register ``vacpack`` and ``onefile`` builders with Hatchling's plugin hook."""
     return HatchBuildRunner.create_builders()

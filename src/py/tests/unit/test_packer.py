@@ -2,7 +2,11 @@
 
 from pathlib import Path
 
-from vacpack.config import PackResult, PackSpec
+import pytest
+
+from tests.conftest import build_synthetic_elf64_verneed
+from vacpack.config import PackResult, PackSpec, TargetOverride
+from vacpack.exceptions import VacpackError
 from vacpack.packer import pack
 from vacpack.plugins import BaseVacpackPlugin, PackContext
 from vacpack.trailer import verify_onefile_trailer
@@ -64,3 +68,42 @@ def test_packer_runs_plugin_lifecycle_and_emits_dir_archive_onefile(tmp_path: Pa
     info = verify_onefile_trailer(result.onefile_path)
     assert info.config.app_name == "demo"
     assert info.sha256 == result.archive_sha256
+
+
+def test_packer_honors_max_glibc_overrides_and_rejects_symlink_dir_output(tmp_path: Path) -> None:
+    staging = tmp_path / "staging"
+    (staging / "python" / "bin").mkdir(parents=True)
+    (staging / "python" / "bin" / "python3").write_text("#!/bin/sh\n", encoding="utf-8")
+    (staging / "ext.so").write_bytes(build_synthetic_elf64_verneed(["GLIBC_2.17", "GLIBC_2.34"]))
+
+    launcher = tmp_path / "fake-launcher"
+    launcher.write_bytes(b"\x7fELF" + b"\x00" * 64)
+
+    default_spec = PackSpec(
+        app_name="demo",
+        module="demo.cli",
+        target="linux-x64",
+        staging_dir=staging,
+        launcher_path=launcher,
+        onefile_output=tmp_path / "out" / "demo-default",
+        discover_plugins=False,
+    )
+    with pytest.raises(VacpackError, match=r"GLIBC 2\.34"):
+        pack(default_spec)
+
+    top_level_override = default_spec.with_overrides(max_glibc=(2, 34), onefile_output=tmp_path / "out" / "demo-top")
+    assert pack(top_level_override).onefile_path is not None
+
+    per_target_override = default_spec.with_overrides(
+        target_overrides=(("x86_64-unknown-linux-gnu", TargetOverride(max_glibc=(2, 34))),),
+        onefile_output=tmp_path / "out" / "demo-per-target",
+    )
+    assert pack(per_target_override).onefile_path is not None
+
+    real_target = tmp_path / "real-out"
+    real_target.mkdir()
+    symlink_dest = tmp_path / "link-out"
+    symlink_dest.symlink_to(real_target)
+    symlink_spec = top_level_override.with_overrides(dir_output=symlink_dest)
+    with pytest.raises(VacpackError, match="symlink dir_output"):
+        pack(symlink_spec)

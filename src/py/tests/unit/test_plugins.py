@@ -45,3 +45,15 @@ def test_discover_plugins_rejects_invalid_or_broken_entry_points(monkeypatch: py
     monkeypatch.setattr("vacpack.plugins.metadata.entry_points", lambda: {PLUGIN_ENTRYPOINT_GROUP: [broken_ep]})
     with pytest.raises(VacpackError, match="Failed to load vacpack plugin"):
         discover_plugins()
+
+    class _ExplodingInitPlugin(BaseVacpackPlugin):
+        name = "exploding"
+
+        def __init__(self) -> None:
+            msg = "init failed"
+            raise RuntimeError(msg)
+
+    init_ep = SimpleNamespace(name="exploding", load=lambda: _ExplodingInitPlugin)
+    monkeypatch.setattr("vacpack.plugins.metadata.entry_points", lambda: {PLUGIN_ENTRYPOINT_GROUP: [init_ep]})
+    with pytest.raises(VacpackError, match="exploding"):
+        discover_plugins()

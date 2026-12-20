@@ -45,7 +45,7 @@ Changelog = "https://github.com/calderous/vacpack/blob/main/CHANGELOG.md"
 vacpack = "vacpack.cli:main"
 
 [project.entry-points.hatch]
-vacpack = "vacpack.integrations.hatch"
+vacpack = "vacpack.extensions.hatch"
 
 [dependency-groups]
 lint = [

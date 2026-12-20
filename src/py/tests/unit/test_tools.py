@@ -50,7 +50,9 @@ def test_verify_wheel_accepts_valid_wheel_and_rejects_leaks_or_deps(tmp_path: Pa
         {
             **valid_entries,
             "vacpack-0.1.0.dist-info/METADATA": (
-                base_metadata + b'Requires-Dist: hatchling>=1.26.0; extra == "hatch"\n'
+                base_metadata
+                + b'Requires-Dist: hatchling>=1.26.0; extra == "hatch"\n'
+                + b"Requires-Dist: tomli>=2.0.1 ; python_full_version < '3.11' and extra == 'toml'\n"
             ),
         },
     )

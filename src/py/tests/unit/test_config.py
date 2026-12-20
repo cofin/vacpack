@@ -111,6 +111,20 @@ def test_toml_reader_errors_and_unknown_keys(tmp_path: Path, monkeypatch: pytest
 
     with pytest.raises(VacpackError, match="Invalid max_glibc"):
         parse_glibc_version("not-a-version")
+    with pytest.raises(VacpackError, match="Invalid max_glibc"):
+        parse_glibc_version([True, False])
+    with pytest.raises(VacpackError, match="Invalid max_glibc"):
+        parse_glibc_version([-1, 28])
+
+    for bad_name in (".", ".."):
+        with pytest.raises(VacpackError, match="Invalid app_name"):
+            PackSpec(app_name=bad_name, module="demo.cli").validated()
+
+    with pytest.raises(VacpackError, match="Invalid mounts value"):
+        PackSpec.from_mapping({"app_name": "demo", "module": "demo.cli", "assets": {"mounts": 123}}, base_dir=tmp_path)
+
+    with pytest.raises(VacpackError, match="Invalid extra_env"):
+        PackSpec.from_mapping({"app_name": "demo", "module": "demo.cli", "extra_env": ["bad"]}, base_dir=tmp_path)
 
     monkeypatch.setitem(sys.modules, "tomllib", None)
     monkeypatch.setitem(sys.modules, "tomli", None)

@@ -1,6 +1,7 @@
 """Inspect built vacpack wheel archives for metadata, typing markers, and optional launchers."""
 
 import argparse
+import re
 import sys
 import zipfile
 from collections.abc import Sequence
@@ -15,6 +16,12 @@ _REQUIRED_LAUNCHERS = (
     "vacpack/_launchers/vacpack-launcher-linux-arm64",
 )
 _FORBIDDEN_PREFIXES = ("tests/", "src/py/tests/", ".agents/")
+_EXTRA_MARKER_RE = re.compile(r"\bextra\s*==")
+
+
+def _is_optional_extra_dep(requires_dist_line: str) -> bool:
+    _, sep, marker = requires_dist_line.partition(";")
+    return bool(sep and _EXTRA_MARKER_RE.search(marker))
 
 
 def _check_metadata(zf: zipfile.ZipFile, names: set[str]) -> list[str]:
@@ -30,7 +37,7 @@ def _check_metadata(zf: zipfile.ZipFile, names: set[str]) -> list[str]:
             break
         if line == "Name: vacpack":
             name_ok = True
-        elif line.startswith("Requires-Dist:") and "; extra ==" not in line:
+        elif line.startswith("Requires-Dist:") and not _is_optional_extra_dep(line):
             violations.append(f"Unexpected runtime dependency in METADATA: {line}")
     if not name_ok:
         violations.append("METADATA missing 'Name: vacpack'")
