@@ -1,0 +1,71 @@
+"""Generate or verify ``docs/reference/cli.md`` from ``vacpack.cli._build_parser()``."""
+
+import argparse
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+from vacpack.cli import _build_parser
+
+__all__ = ("main", "render_cli_markdown")
+
+_DEFAULT_OUTPUT = Path("docs/reference/cli.md")
+
+
+def _extract_subparsers(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentParser]:
+    return {
+        name: sub
+        for action in parser._actions  # noqa: SLF001
+        if isinstance(action, argparse._SubParsersAction)  # noqa: SLF001
+        for name, sub in action.choices.items()
+        if isinstance(sub, argparse.ArgumentParser)
+    }
+
+
+def render_cli_markdown() -> str:
+    """Render deterministic Markdown reference documentation for the vacpack CLI."""
+    parser = _build_parser()
+    lines = [
+        "# CLI Reference",
+        "",
+        "Generated from `vacpack.cli._build_parser()`. Regenerate with:",
+        "",
+        "```bash",
+        "uv run --no-sync python tools/docs/generate_cli_docs.py",
+        "```",
+        "",
+        "## `vacpack`",
+        "",
+        "```text",
+        parser.format_help().rstrip(),
+        "```",
+    ]
+    for name, subparser in _extract_subparsers(parser).items():
+        lines.extend(["", f"## `vacpack {name}`", "", "```text", subparser.format_help().rstrip(), "```"])
+    lines.append("")
+    return "\n".join(lines)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Generate ``docs/reference/cli.md`` or check for drift when ``--check`` is set."""
+    cli = argparse.ArgumentParser(description="Generate or verify CLI reference Markdown.")
+    cli.add_argument("--output", type=Path, default=_DEFAULT_OUTPUT, help="Target CLI reference Markdown path.")
+    cli.add_argument("--check", action="store_true", help="Fail if target file differs from generated output.")
+    args = cli.parse_args(argv)
+
+    rendered = render_cli_markdown()
+    if args.check:
+        if not args.output.is_file() or args.output.read_text(encoding="utf-8") != rendered:
+            sys.stderr.write(f"CLI reference out of date: {args.output}\n")
+            return 1
+        print(f"CLI reference up to date: {args.output}")
+        return 0
+
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(rendered, encoding="utf-8")
+    print(f"Wrote CLI reference: {args.output}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
