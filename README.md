@@ -20,8 +20,8 @@ Ship Python apps without worrying what Python is installed in any environment. `
 Pack any local project or PyPI package straight from the CLI with `uvx`:
 
 ```bash
-# Pack your current project
-uvx vacpack pack --project . --module myapp.cli --output dist/myapp
+# Pack any local Python app (no PyPI publishing required)
+uvx vacpack pack --project . --output dist/myapp
 
 # Or try it immediately with any package
 uvx vacpack pack --package pyfiglet --output ./pyfiglet

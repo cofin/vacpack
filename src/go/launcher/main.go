@@ -56,6 +56,7 @@ var systemCABundles = []string{
 type launchConfig struct {
 	AppName         string            `json:"app_name"`
 	PythonModule    string            `json:"python_module"`
+	EntryPoint      string            `json:"entry_point,omitempty"`
 	PythonMinor     string            `json:"python_minor"`
 	EnvPrefix       string            `json:"env_prefix"`
 	PythonRelpath   string            `json:"python_relpath,omitempty"`
@@ -66,6 +67,47 @@ type launchConfig struct {
 	ExecRelpath     string            `json:"exec_relpath,omitempty"`
 	WorkingDir      string            `json:"working_dir,omitempty"`
 	PythonPath      []string          `json:"python_path,omitempty"`
+}
+
+func isPythonIdentifierPart(seg string) bool {
+	if seg == "" {
+		return false
+	}
+	for i := 0; i < len(seg); i++ {
+		ch := seg[i]
+		isLetter := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_'
+		isDigit := ch >= '0' && ch <= '9'
+		if i == 0 && !isLetter {
+			return false
+		}
+		if i > 0 && !isLetter && !isDigit {
+			return false
+		}
+	}
+	return true
+}
+
+func isDottedPythonPath(raw string) bool {
+	if raw == "" {
+		return false
+	}
+	for _, seg := range strings.Split(raw, ".") {
+		if !isPythonIdentifierPart(seg) {
+			return false
+		}
+	}
+	return true
+}
+
+func validateEntryPoint(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	modName, attrPath, ok := strings.Cut(raw, ":")
+	if !ok || strings.Contains(attrPath, ":") || !isDottedPythonPath(modName) || !isDottedPythonPath(attrPath) {
+		return fmt.Errorf("invalid entry_point %q (expected module.path:callable)", raw)
+	}
+	return nil
 }
 
 func validateRelBundlePath(raw, fieldName string, allowEmpty bool) (string, error) {
@@ -98,11 +140,14 @@ func (c launchConfig) normalize() (launchConfig, error) {
 	if c.AppName == "" || c.AppName == "." || c.AppName == ".." || strings.ContainsAny(c.AppName, "/\\ \t\r\n") {
 		return c, fmt.Errorf("invalid app_name %q", c.AppName)
 	}
-	if c.PythonModule == "" && c.PythonScript == "" && c.ExecRelpath == "" {
-		return c, errors.New("launch config requires at least one of python_module, python_script, or exec_relpath")
+	if c.PythonModule == "" && c.EntryPoint == "" && c.PythonScript == "" && c.ExecRelpath == "" {
+		return c, errors.New("launch config requires at least one of python_module, entry_point, python_script, or exec_relpath")
 	}
 	if c.PythonModule != "" && strings.ContainsAny(c.PythonModule, " \t\r\n") {
 		return c, fmt.Errorf("invalid python_module %q", c.PythonModule)
+	}
+	if err := validateEntryPoint(c.EntryPoint); err != nil {
+		return c, err
 	}
 	if c.PythonMinor == "" {
 		return c, errors.New("missing python_minor in launch config")
@@ -551,7 +596,7 @@ func supportsSafePathFlag(pythonMinor string) bool {
 	return major > 3 || (major == 3 && minor >= 11)
 }
 
-func buildExecCommand(cfg launchConfig, bundleRoot, pythonBin string, userArgs []string) (string, []string) {
+func buildExecCommand(cfg launchConfig, bundleRoot, pythonBin, exePath string, userArgs []string) (string, []string) {
 	if cfg.ExecRelpath != "" {
 		execBin := filepath.Join(bundleRoot, filepath.FromSlash(cfg.ExecRelpath))
 		argv := make([]string, 0, 1+len(userArgs))
@@ -560,7 +605,7 @@ func buildExecCommand(cfg launchConfig, bundleRoot, pythonBin string, userArgs [
 		return execBin, argv
 	}
 
-	argv := make([]string, 0, 5+len(userArgs))
+	argv := make([]string, 0, 6+len(userArgs))
 	argv = append(argv, pythonBin)
 	if supportsSafePathFlag(cfg.PythonMinor) {
 		argv = append(argv, "-P")
@@ -568,6 +613,14 @@ func buildExecCommand(cfg launchConfig, bundleRoot, pythonBin string, userArgs [
 	argv = append(argv, "-s")
 	if cfg.PythonScript != "" {
 		argv = append(argv, filepath.Join(bundleRoot, filepath.FromSlash(cfg.PythonScript)))
+	} else if cfg.EntryPoint != "" {
+		modName, attrPath, _ := strings.Cut(cfg.EntryPoint, ":")
+		bootstrap := fmt.Sprintf(
+			"import importlib, sys\nsys.argv = sys.argv[1:]\nobj = importlib.import_module(%q)\nfor _a in %q.split('.'):\n    obj = getattr(obj, _a)\nsys.exit(obj())\n",
+			modName,
+			attrPath,
+		)
+		argv = append(argv, "-c", bootstrap, exePath)
 	} else {
 		argv = append(argv, "-m", cfg.PythonModule)
 	}
@@ -624,7 +677,7 @@ func run() error {
 	if len(os.Args) > 1 {
 		userArgs = os.Args[1:]
 	}
-	execBin, argv := buildExecCommand(t.Config, bundleRoot, pythonBin, userArgs)
+	execBin, argv := buildExecCommand(t.Config, bundleRoot, pythonBin, exePath, userArgs)
 	env := buildPythonEnv(t.Config, os.Environ(), targetDir, baseDir, hexHash, exePath)
 	return execProcess(execBin, argv, env)
 }

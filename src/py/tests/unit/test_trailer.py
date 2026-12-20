@@ -85,16 +85,19 @@ def test_launch_config_v1_ext_fields_and_legacy_compat() -> None:
 
     extended = LaunchConfig(
         app_name="demo",
-        python_module="demo.cli",
+        entry_point="demo.cli:App.main",
         path_prepend=("runtimes/bun",),
         extra_env=(("APP_ENV", "prod"),),
         working_dir="app",
     )
     roundtripped = LaunchConfig.from_json_bytes(extended.to_json_bytes())
+    assert roundtripped.entry_point == "demo.cli:App.main"
     assert roundtripped.path_prepend == ("runtimes/bun",)
     assert roundtripped.extra_env == (("APP_ENV", "prod"),)
     assert roundtripped.working_dir == "app"
 
+    with pytest.raises(VacpackIntegrityError, match="Invalid entry_point"):
+        LaunchConfig(app_name="demo", entry_point="demo.cli:main;import os").normalized()
     with pytest.raises(VacpackIntegrityError, match="escapes bundle root"):
         LaunchConfig(app_name="demo", python_module="demo.cli", path_prepend=("../bad",)).normalized()
     with pytest.raises(VacpackIntegrityError, match="non-empty relative POSIX"):

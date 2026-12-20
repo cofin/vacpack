@@ -10,7 +10,7 @@ from vacpack import PackConfig, pack
 
 config = PackConfig.from_pyproject(Path("."))
 result = pack(config)
-print(result.onefile_path, result.signed)
+print(result.output_path, result.signed, result.warnings)
 ```
 
 ## Low-Level Assembly

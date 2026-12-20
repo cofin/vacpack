@@ -9,11 +9,11 @@ from pathlib import Path
 from vacpack import PackConfig, pack
 
 config = PackConfig(
-    app_name="myapp",
-    module="myapp.cli",
+    name="myapp",
+    entry_point="myapp.cli:main",
     target="linux-x64",
-    staging_dir=Path("build/staging"),
-    archive_output=Path("dist/myapp-linux-x64.tar.gz"),
+    bundle_dir=Path("build/bundle"),
+    archive=Path("dist/myapp-linux-x64.tar.gz"),
 )
 result = pack(config)
 print(result.archive_path, result.archive_sha256)

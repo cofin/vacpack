@@ -32,6 +32,9 @@ SignMode = Literal["auto", "adhoc", "sign", "none"]
 BytecodeMode = Literal["none", "checked-hash", "unchecked-hash"]
 
 _SAFE_BASENAME_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_ENTRY_POINT_RE: Final[re.Pattern[str]] = re.compile(
+    r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$"
+)
 _WINDOWS_RESERVED_NAMES: Final[frozenset[str]] = frozenset({
     "CON",
     "PRN",
@@ -130,9 +133,9 @@ def parse_glibc_version(value: object) -> tuple[int, int]:
 class TargetOverride:
     """Per-target wheel platform and glibc ceiling overrides."""
 
-    _VALID_KEYS: ClassVar[frozenset[str]] = frozenset({"max_glibc", "uv_platform"})
+    _VALID_KEYS: ClassVar[frozenset[str]] = frozenset({"max_glibc", "wheel_platform"})
 
-    uv_platform: Optional[str] = None
+    wheel_platform: Optional[str] = None
     max_glibc: Optional[tuple[int, int]] = None
 
     @classmethod
@@ -140,25 +143,18 @@ class TargetOverride:
         """Construct a ``TargetOverride`` from a TOML mapping."""
         _check_keys(data, cls._VALID_KEYS, section)
         max_glibc = parse_glibc_version(data["max_glibc"]) if data.get("max_glibc") is not None else None
-        uv_platform = str(data["uv_platform"]) if data.get("uv_platform") else None
-        return cls(uv_platform=uv_platform, max_glibc=max_glibc)
+        wheel_platform = str(data["wheel_platform"]) if data.get("wheel_platform") else None
+        return cls(wheel_platform=wheel_platform, max_glibc=max_glibc)
 
 
 @dataclass(frozen=True)
 class PythonConfig:
     """Base Python distribution selection for staging."""
 
-    _VALID_KEYS: ClassVar[frozenset[str]] = frozenset({
-        "cache_dir",
-        "local_path",
-        "refresh",
-        "sha256",
-        "url",
-        "version",
-    })
+    _VALID_KEYS: ClassVar[frozenset[str]] = frozenset({"cache_dir", "path", "refresh", "sha256", "url", "version"})
 
     version: str = "3.13"
-    local_path: Optional[Path] = None
+    path: Optional[Path] = None
     url: Optional[str] = None
     sha256: Optional[str] = None
     cache_dir: Optional[Path] = None
@@ -170,7 +166,7 @@ class PythonConfig:
         _check_keys(data, cls._VALID_KEYS, "[tool.vacpack.python]")
         return cls(
             version=str(data.get("version", "3.13")),
-            local_path=_resolve_opt_path(data.get("local_path"), base_dir),
+            path=_resolve_opt_path(data.get("path"), base_dir),
             url=str(data["url"]) if data.get("url") else None,
             sha256=str(data["sha256"]) if data.get("sha256") else None,
             cache_dir=_resolve_opt_path(data.get("cache_dir"), base_dir),
@@ -235,14 +231,14 @@ class AssetConfig:
 class RuntimeConfig:
     """Optional companion runtime bundled alongside Python (for example ``bun`` or ``node``)."""
 
-    _VALID_KEYS: ClassVar[frozenset[str]] = frozenset({"bin_relpath", "local_path", "name", "sha256", "url", "version"})
+    _VALID_KEYS: ClassVar[frozenset[str]] = frozenset({"executable", "name", "path", "sha256", "url", "version"})
 
     name: str
     version: Optional[str] = None
-    local_path: Optional[Path] = None
+    path: Optional[Path] = None
     url: Optional[str] = None
     sha256: Optional[str] = None
-    bin_relpath: Optional[str] = None
+    executable: Optional[str] = None
 
     @classmethod
     def from_mapping(cls, data: Union[str, Mapping[str, Any]], *, base_dir: Path) -> "RuntimeConfig":
@@ -256,10 +252,10 @@ class RuntimeConfig:
         return cls(
             name=str(data["name"]),
             version=str(data["version"]) if data.get("version") else None,
-            local_path=_resolve_opt_path(data.get("local_path"), base_dir),
+            path=_resolve_opt_path(data.get("path"), base_dir),
             url=str(data["url"]) if data.get("url") else None,
             sha256=str(data["sha256"]) if data.get("sha256") else None,
-            bin_relpath=str(data["bin_relpath"]) if data.get("bin_relpath") else None,
+            executable=str(data["executable"]) if data.get("executable") else None,
         )
 
 
@@ -313,64 +309,66 @@ class PackConfig:
 
     _VALID_KEYS: ClassVar[frozenset[str]] = frozenset({
         "allow_source",
-        "app_name",
-        "archive_output",
+        "archive",
         "assets",
+        "bundle_dir",
+        "command",
         "compile_bytecode",
-        "dir_output",
+        "custom_launcher",
+        "directory",
         "discover_plugins",
+        "entry_point",
         "env_prefix",
-        "exec_relpath",
         "extra_env",
         "extra_index_urls",
-        "find_links",
         "index_url",
-        "launcher_path",
         "max_glibc",
         "module",
-        "no_index",
+        "name",
+        "no_pypi",
         "offline",
-        "onefile_output",
+        "output",
         "packages",
         "path_prepend",
-        "project_dir",
+        "project",
         "python",
         "python_path",
-        "python_script",
         "require_hashes",
         "requirements",
         "runtimes",
+        "script",
         "sign",
-        "staging_dir",
         "target",
         "targets",
         "tauri_sidecar",
-        "uv_platform",
         "verify_compat",
         "wheel",
+        "wheel_platform",
+        "wheelhouse",
         "working_dir",
     })
 
-    app_name: str
+    name: str
+    entry_point: str = ""
     module: str = ""
     target: Optional[Union[str, TargetSpec]] = None
-    staging_dir: Optional[Path] = None
-    project_dir: Optional[Path] = None
+    bundle_dir: Optional[Path] = None
+    project: Optional[Path] = None
     wheel: Optional[Path] = None
     requirements: Optional[Path] = None
     packages: tuple[str, ...] = ()
     python: PythonConfig = PythonConfig()
     assets: Optional[AssetConfig] = None
     runtimes: tuple[RuntimeConfig, ...] = ()
-    dir_output: Optional[Path] = None
-    archive_output: Optional[Path] = None
-    onefile_output: Optional[Path] = None
-    launcher_path: Optional[Path] = None
+    directory: Optional[Path] = None
+    archive: Optional[Path] = None
+    output: Optional[Path] = None
+    custom_launcher: Optional[Path] = None
     env_prefix: str = ""
     extra_env: tuple[tuple[str, str], ...] = ()
     path_prepend: tuple[str, ...] = ()
-    python_script: str = ""
-    exec_relpath: str = ""
+    script: str = ""
+    command: str = ""
     working_dir: str = ""
     python_path: tuple[str, ...] = ()
     sign: SignConfig = SignConfig()
@@ -378,16 +376,23 @@ class PackConfig:
     tauri_sidecar: bool = False
     discover_plugins: bool = True
     allow_source: bool = False
-    find_links: tuple[Path, ...] = ()
+    wheelhouse: tuple[Path, ...] = ()
     offline: bool = False
-    no_index: bool = False
+    no_pypi: bool = False
     require_hashes: bool = False
     compile_bytecode: BytecodeMode = "none"
     index_url: Optional[str] = None
     extra_index_urls: tuple[str, ...] = ()
-    uv_platform: Optional[str] = None
+    wheel_platform: Optional[str] = None
     max_glibc: Optional[tuple[int, int]] = None
     target_overrides: tuple[tuple[str, TargetOverride], ...] = ()
+
+    @property
+    def effective_no_pypi(self) -> bool:
+        """Return whether PyPI lookups should be disabled for ``uv`` dependency resolution."""
+        return self.no_pypi or (
+            self.offline and bool(self.wheelhouse) and not self.index_url and not self.extra_index_urls
+        )
 
     @staticmethod
     def _parse_extra_env(raw_env: object) -> tuple[tuple[str, str], ...]:
@@ -423,15 +428,15 @@ class PackConfig:
         return tuple(overrides)
 
     @staticmethod
-    def _infer_project_module(project_table: Mapping[str, Any], app_name: str) -> str:
+    def _infer_project_entry_point(project_table: Mapping[str, Any], name: str) -> str:
         scripts = project_table.get("scripts")
         if isinstance(scripts, Mapping):
-            target_script = scripts.get(app_name)
-            if isinstance(target_script, str) and ":" in target_script:
-                return target_script.split(":", 1)[0].strip()
+            target_script = scripts.get(name)
+            if isinstance(target_script, str) and _ENTRY_POINT_RE.fullmatch(target_script.strip()):
+                return target_script.strip()
             for value in scripts.values():
-                if isinstance(value, str) and ":" in value:
-                    return value.split(":", 1)[0].strip()
+                if isinstance(value, str) and _ENTRY_POINT_RE.fullmatch(value.strip()):
+                    return value.strip()
         return ""
 
     @classmethod
@@ -441,8 +446,13 @@ class PackConfig:
         """Build and validate a ``PackConfig`` from a ``[tool.vacpack]`` mapping."""
         _check_keys(data, cls._VALID_KEYS, "[tool.vacpack]")
         project_table = project or {}
-        app_name = str(data.get("app_name") or project_table.get("name") or base_dir.name)
-        module = str(data.get("module") or cls._infer_project_module(project_table, app_name))
+        name = str(data.get("name") or project_table.get("name") or base_dir.name)
+        module = str(data.get("module") or "")
+        script = str(data.get("script") or "")
+        command = str(data.get("command") or "")
+        entry_point = str(data.get("entry_point") or "")
+        if not entry_point and not module and not script and not command:
+            entry_point = cls._infer_project_entry_point(project_table, name)
 
         bytecode = str(data.get("compile_bytecode", "none"))
         if bytecode not in {"none", "checked-hash", "unchecked-hash"}:
@@ -481,32 +491,33 @@ class PackConfig:
 
         target_overrides = cls._parse_target_overrides(data.get("targets"))
         extra_env = cls._parse_extra_env(data.get("extra_env", {}))
-        find_links = tuple(
-            p if p.is_absolute() else (base_dir / p) for p in (Path(str(x)) for x in data.get("find_links", ()))
+        wheelhouse = tuple(
+            p if p.is_absolute() else (base_dir / p) for p in (Path(str(x)) for x in data.get("wheelhouse", ()))
         )
         max_glibc = parse_glibc_version(data["max_glibc"]) if data.get("max_glibc") is not None else None
 
         return cls(
-            app_name=app_name,
+            name=name,
+            entry_point=entry_point,
             module=module,
             target=str(data["target"]) if data.get("target") else None,
-            staging_dir=_resolve_opt_path(data.get("staging_dir"), base_dir),
-            project_dir=_resolve_opt_path(data.get("project_dir"), base_dir),
+            bundle_dir=_resolve_opt_path(data.get("bundle_dir"), base_dir),
+            project=_resolve_opt_path(data.get("project"), base_dir),
             wheel=_resolve_opt_path(data.get("wheel"), base_dir),
             requirements=_resolve_opt_path(data.get("requirements"), base_dir),
             packages=packages,
             python=python_spec,
             assets=asset_spec,
             runtimes=runtimes,
-            dir_output=_resolve_opt_path(data.get("dir_output"), base_dir),
-            archive_output=_resolve_opt_path(data.get("archive_output"), base_dir),
-            onefile_output=_resolve_opt_path(data.get("onefile_output"), base_dir),
-            launcher_path=_resolve_opt_path(data.get("launcher_path"), base_dir),
+            directory=_resolve_opt_path(data.get("directory"), base_dir),
+            archive=_resolve_opt_path(data.get("archive"), base_dir),
+            output=_resolve_opt_path(data.get("output"), base_dir),
+            custom_launcher=_resolve_opt_path(data.get("custom_launcher"), base_dir),
             env_prefix=str(data.get("env_prefix", "")),
             extra_env=extra_env,
             path_prepend=tuple(str(p) for p in data.get("path_prepend", ())),
-            python_script=str(data.get("python_script", "")),
-            exec_relpath=str(data.get("exec_relpath", "")),
+            script=script,
+            command=command,
             working_dir=str(data.get("working_dir", "")),
             python_path=tuple(str(p) for p in data.get("python_path", ())),
             sign=sign_cfg,
@@ -514,14 +525,14 @@ class PackConfig:
             tauri_sidecar=bool(data.get("tauri_sidecar", False)),
             discover_plugins=bool(data.get("discover_plugins", True)),
             allow_source=bool(data.get("allow_source", False)),
-            find_links=find_links,
+            wheelhouse=wheelhouse,
             offline=bool(data.get("offline", False)),
-            no_index=bool(data.get("no_index", False)),
+            no_pypi=bool(data.get("no_pypi", False)),
             require_hashes=bool(data.get("require_hashes", False)),
             compile_bytecode=cast("BytecodeMode", bytecode),
             index_url=str(data["index_url"]) if data.get("index_url") else None,
             extra_index_urls=tuple(str(u) for u in data.get("extra_index_urls", ())),
-            uv_platform=str(data["uv_platform"]) if data.get("uv_platform") else None,
+            wheel_platform=str(data["wheel_platform"]) if data.get("wheel_platform") else None,
             max_glibc=max_glibc,
             target_overrides=tuple(target_overrides),
         ).validated()
@@ -543,76 +554,93 @@ class PackConfig:
         merged: dict[str, Any] = dict(raw_vacpack)
         if overrides:
             merged.update({key: value for key, value in overrides.items() if value is not None})
+        raw_py = merged.get("python")
+        has_custom_py = isinstance(raw_py, Mapping) and bool(raw_py.get("path") or raw_py.get("url"))
+        has_source = (
+            any(merged.get(key) for key in ("project", "bundle_dir", "wheel", "requirements", "packages"))
+            or has_custom_py
+        )
+        if not has_source and project_table and isinstance(doc.get("build-system"), Mapping):
+            merged["project"] = str(toml_path.parent)
         return cls.from_mapping(merged, base_dir=toml_path.parent, project=project_table)
 
     def with_overrides(self, **changes: object) -> "PackConfig":
-        """Return a validated copy of this spec with field overrides applied."""
+        """Return a validated copy of this config with field overrides applied."""
         return replace(self, **cast("dict[str, Any]", changes)).validated()
 
     def validated(self) -> "PackConfig":
         """Validate required fields and mutually exclusive input modes."""
-        if not self.app_name or self.app_name in {".", ".."} or any(ch in self.app_name for ch in "/\\ \t\r\n"):
-            msg = f"Invalid app_name: {self.app_name!r}"
+        if not self.name or self.name in {".", ".."} or any(ch in self.name for ch in "/\\ \t\r\n"):
+            msg = f"Invalid name: {self.name!r}"
             raise VacpackError(msg)
-        if not self.module and not self.python_script and not self.exec_relpath:
-            msg = "PackConfig requires at least one of module, python_script, or exec_relpath"
+        if not self.entry_point and not self.module and not self.script and not self.command:
+            msg = "PackConfig requires at least one of entry_point, module, script, or command"
             raise VacpackError(msg)
-        if self.staging_dir is not None and (
-            self.python.local_path is not None
+        if self.entry_point and not _ENTRY_POINT_RE.fullmatch(self.entry_point):
+            msg = f"Invalid entry_point: {self.entry_point!r} (expected 'module.path:callable')"
+            raise VacpackError(msg)
+        if self.bundle_dir is not None and (
+            self.python.path is not None
             or self.python.url is not None
             or self.requirements is not None
             or self.wheel is not None
+            or bool(self.packages)
         ):
-            msg = "staging_dir cannot be combined with python.local_path, python.url, wheel, or requirements"
+            msg = "bundle_dir cannot be combined with python.path, python.url, wheel, requirements, or packages"
+            raise VacpackError(msg)
+        if self.require_hashes and self.requirements is None:
+            msg = "require_hashes requires a hash-pinned requirements file"
             raise VacpackError(msg)
         if self.tauri_sidecar:
-            _validate_tauri_basename(self.app_name)
+            _validate_tauri_basename(self.name)
         return self
 
     def effective_target_settings(self, target: TargetSpec) -> tuple[str, Optional[tuple[int, int]]]:
-        """Resolve effective ``(uv_platform, max_glibc)`` for ``target``."""
+        """Resolve effective ``(wheel_platform, max_glibc)`` for ``target``."""
         override_map = dict(self.target_overrides)
         per_target = override_map.get(target.target_triple)
-        uv_platform = (
-            (per_target.uv_platform if per_target is not None else None) or self.uv_platform or target.uv_platform
+        wheel_platform = (
+            (per_target.wheel_platform if per_target is not None else None) or self.wheel_platform or target.uv_platform
         )
         max_glibc = (
             per_target.max_glibc
             if per_target is not None and per_target.max_glibc is not None
             else (self.max_glibc if self.max_glibc is not None else target.max_glibc)
         )
-        return uv_platform, max_glibc
+        return wheel_platform, max_glibc
 
     def sidecar_filename(self, target: TargetSpec) -> str:
-        """Return the Tauri ``externalBin`` sidecar filename for ``self.app_name`` and ``target``."""
-        return format_tauri_sidecar_name(self.app_name, target)
+        """Return the Tauri ``externalBin`` sidecar filename for ``self.name`` and ``target``."""
+        return format_tauri_sidecar_name(self.name, target)
 
 
 @dataclass(frozen=True)
 class PackResult:
-    """Outputs and cryptographic digests produced by a ``pack()`` execution."""
+    """Outputs, cryptographic digests, and build warnings produced by a ``pack()`` execution."""
 
     __slots__ = (
-        "app_name",
         "archive_path",
         "archive_sha256",
-        "dir_path",
-        "onefile_path",
-        "onefile_sha256",
+        "directory_path",
+        "name",
+        "output_path",
+        "output_sha256",
         "signature_path",
         "signed",
         "target",
+        "warnings",
     )
 
-    app_name: str
+    name: str
     target: TargetSpec
-    dir_path: Optional[Path]
+    directory_path: Optional[Path]
     archive_path: Optional[Path]
     archive_sha256: Optional[str]
-    onefile_path: Optional[Path]
-    onefile_sha256: Optional[str]
+    output_path: Optional[Path]
+    output_sha256: Optional[str]
     signature_path: Optional[Path]
     signed: bool
+    warnings: tuple[str, ...]
 
 
 def _validate_tauri_basename(app_name: str) -> None:

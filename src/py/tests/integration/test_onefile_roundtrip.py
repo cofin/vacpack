@@ -93,3 +93,27 @@ def test_compile_go_launcher_and_verify_onefile(tmp_path: Path) -> None:
         assert result.returncode == 0, result.stderr
         assert "vacpack-roundtrip-ok" in result.stdout
         assert (runtime_home / archive_sha / ".complete").is_file()
+
+        ep_staging = tmp_path / "ep-staging"
+        ep_py = ep_staging / "python" / "bin" / "python3"
+        ep_py.parent.mkdir(parents=True)
+        ep_py.write_text('#!/bin/sh\necho "ARGS:$*"\n', encoding="utf-8")
+        ep_py.chmod(0o755)
+        ep_archive, _ = archive_distribution(ep_staging, tmp_path / "ep.tar.gz", root_name="vacpack-ep", target=spec)
+        ep_bin, _ = assemble_onefile(
+            ep_archive,
+            tmp_path / f"vacpack-ep-bin{spec.exe_suffix}",
+            LaunchConfig(
+                app_name="vacpack-ep",
+                entry_point="demo.cli:main",
+                env_prefix="VACPACK_EP",
+                python_relpath=spec.python_relpath,
+            ),
+            launcher_path=launcher_path,
+            target=spec,
+        )
+        ep_env = {**os.environ, "VACPACK_EP_RUNTIME_HOME": str(tmp_path / "ep-cache")}
+        ep_res = subprocess.run([str(ep_bin), "--hello"], check=False, capture_output=True, text=True, env=ep_env)
+        assert ep_res.returncode == 0, ep_res.stderr
+        assert "importlib.import_module" in ep_res.stdout
+        assert "--hello" in ep_res.stdout

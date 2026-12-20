@@ -239,7 +239,7 @@ func TestBuildExecCommandHandlesSafePathFlagAndLaunchModes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("normalize 3.10: %v", err)
 	}
-	_, argv310 := buildExecCommand(cfg310, "/bundle", "/bundle/python/bin/python3", []string{"--help"})
+	_, argv310 := buildExecCommand(cfg310, "/bundle", "/bundle/python/bin/python3", "/bin/demo", []string{"--help"})
 	if slices.Contains(argv310, "-P") {
 		t.Fatalf("did not expect -P for Python 3.10: %v", argv310)
 	}
@@ -248,16 +248,25 @@ func TestBuildExecCommandHandlesSafePathFlagAndLaunchModes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("normalize 3.14t: %v", err)
 	}
-	_, argv314t := buildExecCommand(cfg314t, "/bundle", "/bundle/python/bin/python3", nil)
+	_, argv314t := buildExecCommand(cfg314t, "/bundle", "/bundle/python/bin/python3", "/bin/demo", nil)
 	if !slices.Contains(argv314t, "-P") {
 		t.Fatalf("expected -P for Python 3.14t: %v", argv314t)
+	}
+
+	cfgEntry, err := (launchConfig{AppName: "demo", EntryPoint: "demo.cli:App.main", PythonMinor: "3.13"}).normalize()
+	if err != nil {
+		t.Fatalf("normalize entry_point: %v", err)
+	}
+	_, argvEntry := buildExecCommand(cfgEntry, "/bundle", "/bundle/python/bin/python3", "/bin/demo", []string{"--flag"})
+	if !slices.Contains(argvEntry, "-c") || !slices.Contains(argvEntry, "/bin/demo") || argvEntry[len(argvEntry)-1] != "--flag" {
+		t.Fatalf("unexpected entry_point argv: %v", argvEntry)
 	}
 
 	cfgExec, err := (launchConfig{AppName: "demo", ExecRelpath: "bin/server", PythonMinor: "3.13"}).normalize()
 	if err != nil {
 		t.Fatalf("normalize exec: %v", err)
 	}
-	execBin, argvExec := buildExecCommand(cfgExec, "/bundle", "/bundle/python/bin/python3", []string{"--port", "8080"})
+	execBin, argvExec := buildExecCommand(cfgExec, "/bundle", "/bundle/python/bin/python3", "/bin/demo", []string{"--port", "8080"})
 	wantBin := filepath.Join("/bundle", "bin", "server")
 	if execBin != wantBin || len(argvExec) != 3 || argvExec[0] != wantBin {
 		t.Fatalf("unexpected exec command: %q %v", execBin, argvExec)
@@ -269,6 +278,9 @@ func TestLaunchConfigNormalizeRejectsInvalidPaths(t *testing.T) {
 		{AppName: "demo", PythonModule: "demo", PythonMinor: "3.13", PathPrepend: []string{"../escape"}},
 		{AppName: "demo", PythonModule: "demo", PythonMinor: "3.13", PathPrepend: []string{""}},
 		{AppName: "demo", PythonModule: "demo", PythonMinor: "3.13", WorkingDir: "/abs/path"},
+		{AppName: "demo", EntryPoint: "demo.cli", PythonMinor: "3.13"},
+		{AppName: "demo", EntryPoint: "demo.cli:main;import os", PythonMinor: "3.13"},
+		{AppName: "demo", EntryPoint: "1bad:main", PythonMinor: "3.13"},
 		{AppName: "demo", PythonMinor: "3.13"},
 	}
 	for _, cfg := range badConfigs {

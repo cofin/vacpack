@@ -23,14 +23,14 @@ Before archiving, `CompatibilityChecker` (and `verify_staged_compat(staging_dir,
 
 ## Per-Project & Per-Target Overrides
 
-Override `max_glibc` or `uv_platform` in `[tool.vacpack]` or `[tool.vacpack.targets.<triple>]` when targeting newer Linux distributions:
+Override `max_glibc` or `wheel_platform` in `[tool.vacpack]` or `[tool.vacpack.targets.<triple>]` when targeting newer Linux distributions:
 
 ```toml
 [tool.vacpack]
 max_glibc = "2.31"
 
 [tool.vacpack.targets."x86_64-unknown-linux-gnu"]
-uv_platform = "x86_64-manylinux_2_31"
+wheel_platform = "x86_64-manylinux_2_31"
 ```
 
 ## Upstream Release & Linux Compatibility Monitoring

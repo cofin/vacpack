@@ -16,26 +16,26 @@ def main() -> None:
         py_bin.write_text("#!/bin/sh\necho hello from vacpack\n", encoding="utf-8")
         py_bin.chmod(0o755)
 
-        launcher_path = root / "launcher"
-        launcher_path.write_bytes(b"\x7fELF-EXAMPLE-LAUNCHER")
+        launcher_bin = root / "launcher"
+        launcher_bin.write_bytes(b"\x7fELF-EXAMPLE-LAUNCHER")
 
         config = PackConfig(
-            app_name="demo",
+            name="demo",
             module="demo.cli",
             target="linux-x64",
-            staging_dir=staging,
-            launcher_path=launcher_path,
-            archive_output=root / "demo.tar.gz",
-            onefile_output=root / "demo",
+            bundle_dir=staging,
+            custom_launcher=launcher_bin,
+            archive=root / "demo.tar.gz",
+            output=root / "demo",
             discover_plugins=False,
         )
         result = pack(config)
-        assert result.onefile_path is not None
+        assert result.output_path is not None
         assert result.archive_sha256 is not None
 
-        info = verify_onefile_trailer(result.onefile_path)
+        info = verify_onefile_trailer(result.output_path)
         assert info.sha256 == result.archive_sha256
-        print(f"Verified {result.onefile_path.name} ({(result.onefile_sha256 or '')[:12]}...) -> app={info.config.app_name}")
+        print(f"Verified {result.output_path.name} ({(result.output_sha256 or '')[:12]}...) -> app={info.config.app_name}")
 
 
 if __name__ == "__main__":

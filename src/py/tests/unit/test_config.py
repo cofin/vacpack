@@ -26,11 +26,11 @@ acme-app = "acme_app.cli:main"
 
 [tool.vacpack]
 target = "linux-x64"
-uv_platform = "x86_64-manylinux_2_34"
+wheel_platform = "x86_64-manylinux_2_34"
 max_glibc = "2.34"
 compile_bytecode = "checked-hash"
 offline = true
-find_links = ["wheels"]
+wheelhouse = ["wheels"]
 path_prepend = ["runtimes/bun/bin"]
 extra_env = { APP_ENV = "prod" }
 
@@ -48,7 +48,7 @@ name = "bun"
 mode = "adhoc"
 
 [tool.vacpack.targets."aarch64-unknown-linux-gnu"]
-uv_platform = "aarch64-manylinux_2_28"
+wheel_platform = "aarch64-manylinux_2_28"
 max_glibc = "2.28"
 """
 
@@ -59,12 +59,14 @@ def test_pack_spec_from_pyproject_and_with_overrides(tmp_path: Path) -> None:
 
     spec = PackConfig.from_pyproject(tmp_path)
     assert spec == load_pack_config(tmp_path)
-    assert spec.app_name == "acme-app"
-    assert spec.module == "acme_app.cli"
+    assert spec.name == "acme-app"
+    assert spec.entry_point == "acme_app.cli:main"
+    assert spec.module == ""
     assert spec.python.version == "3.14t"
     assert spec.compile_bytecode == "checked-hash"
     assert spec.offline is True
-    assert spec.find_links == (tmp_path / "wheels",)
+    assert spec.wheelhouse == (tmp_path / "wheels",)
+    assert spec.effective_no_pypi is True
     assert spec.assets is not None
     assert spec.assets.build_commands == (("bun", "run", "build"),)
     assert spec.assets.mounts == ((tmp_path / "static/dist", "app/static"),)
@@ -79,30 +81,49 @@ def test_pack_spec_from_pyproject_and_with_overrides(tmp_path: Path) -> None:
     assert updated.sidecar_filename(TargetSpec.resolve("darwin-arm64")) == "acme-app-aarch64-apple-darwin"
 
 
-def test_pack_spec_validation_and_tauri_reserved_names(tmp_path: Path) -> None:
-    with pytest.raises(VacpackError, match="module, python_script, or exec_relpath"):
-        PackConfig(app_name="demo").validated()
+def test_from_pyproject_auto_defaults_local_project_when_build_system_present(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        '[build-system]\nrequires = ["hatchling"]\nbuild-backend = "hatchling.build"\n'
+        '[project]\nname = "local-webapp"\n'
+        '[project.scripts]\nlocal-webapp = "webapp.cli:run"\n',
+        encoding="utf-8",
+    )
+    cfg = PackConfig.from_pyproject(tmp_path)
+    assert cfg.name == "local-webapp"
+    assert cfg.entry_point == "webapp.cli:run"
+    assert cfg.project == tmp_path.resolve()
 
-    with pytest.raises(VacpackError, match="staging_dir cannot be combined"):
+
+def test_pack_spec_validation_and_tauri_reserved_names(tmp_path: Path) -> None:
+    with pytest.raises(VacpackError, match="entry_point, module, script, or command"):
+        PackConfig(name="demo").validated()
+
+    with pytest.raises(VacpackError, match="Invalid entry_point"):
+        PackConfig(name="demo", entry_point="demo.cli:main;import os").validated()
+
+    with pytest.raises(VacpackError, match="bundle_dir cannot be combined"):
         PackConfig(
-            app_name="demo", module="demo.cli", staging_dir=tmp_path, python=PythonConfig(local_path=tmp_path / "py")
+            name="demo", module="demo.cli", bundle_dir=tmp_path, python=PythonConfig(path=tmp_path / "py")
         ).validated()
+
+    with pytest.raises(VacpackError, match="require_hashes requires"):
+        PackConfig(name="demo", module="demo.cli", require_hashes=True).validated()
 
     for bad in ("CON", "nul", "COM1.app", "bad/name", "trailing."):
         with pytest.raises(VacpackError):
             format_tauri_sidecar_name(bad, TargetSpec.resolve("windows-x64"))
 
     direct = PackConfig(
-        app_name="demo",
+        name="demo",
         module="demo.cli",
         target_overrides=(
-            ("x86_64-unknown-linux-gnu", TargetOverride(uv_platform="x86_64-manylinux_2_17", max_glibc=(2, 17))),
+            ("x86_64-unknown-linux-gnu", TargetOverride(wheel_platform="x86_64-manylinux_2_17", max_glibc=(2, 17))),
         ),
     ).validated()
     assert direct.effective_target_settings(TargetSpec.resolve("linux-x64")) == ("x86_64-manylinux_2_17", (2, 17))
 
     pkg_cfg = PackConfig.from_mapping(
-        {"app_name": "demo", "module": "demo", "packages": ["pyfiglet>=1.0", "rich"]}, base_dir=tmp_path
+        {"name": "demo", "module": "demo", "packages": ["pyfiglet>=1.0", "rich"]}, base_dir=tmp_path
     )
     assert pkg_cfg.packages == ("pyfiglet>=1.0", "rich")
 
@@ -122,16 +143,14 @@ def test_toml_reader_errors_and_unknown_keys(tmp_path: Path, monkeypatch: pytest
         parse_glibc_version([-1, 28])
 
     for bad_name in (".", ".."):
-        with pytest.raises(VacpackError, match="Invalid app_name"):
-            PackConfig(app_name=bad_name, module="demo.cli").validated()
+        with pytest.raises(VacpackError, match="Invalid name"):
+            PackConfig(name=bad_name, module="demo.cli").validated()
 
     with pytest.raises(VacpackError, match="Invalid mounts value"):
-        PackConfig.from_mapping(
-            {"app_name": "demo", "module": "demo.cli", "assets": {"mounts": 123}}, base_dir=tmp_path
-        )
+        PackConfig.from_mapping({"name": "demo", "module": "demo.cli", "assets": {"mounts": 123}}, base_dir=tmp_path)
 
     with pytest.raises(VacpackError, match="Invalid extra_env"):
-        PackConfig.from_mapping({"app_name": "demo", "module": "demo.cli", "extra_env": ["bad"]}, base_dir=tmp_path)
+        PackConfig.from_mapping({"name": "demo", "module": "demo.cli", "extra_env": ["bad"]}, base_dir=tmp_path)
 
     monkeypatch.setitem(sys.modules, "tomllib", None)
     monkeypatch.setitem(sys.modules, "tomli", None)

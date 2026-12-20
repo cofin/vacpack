@@ -10,6 +10,7 @@ import tempfile
 import urllib.parse
 import urllib.request
 import zipfile
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Final, Optional
 from urllib.request import Request
@@ -265,7 +266,9 @@ class ArchiveExtractor:
             raise VacpackError(msg)
 
     @staticmethod
-    def download_verified(url: str, destination: Path, expected_sha256: str, *, refresh: bool = False) -> Path:
+    def download_verified(
+        url: str, destination: Path, expected_sha256: str, *, refresh: bool = False, offline: bool = False
+    ) -> Path:
         """Download ``url`` into ``destination`` atomically and verify its SHA-256 digest."""
         parsed = urllib.parse.urlparse(url)
         if parsed.scheme not in {"https", "http"}:
@@ -279,6 +282,13 @@ class ArchiveExtractor:
                 dest.unlink()
             else:
                 return dest
+
+        if offline:
+            msg = (
+                f"Offline mode is enabled, but verified archive is not cached at {dest}. "
+                "Pre-populate the download cache or pass --python-build / python.path."
+            )
+            raise VacpackError(msg)
 
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp_path = dest.with_name(f".{dest.name}.tmp-{os.getpid()}")
@@ -368,15 +378,17 @@ class DistributionStager:
         raise VacpackError(msg)
 
     @classmethod
-    def stage_python(cls, spec: PythonConfig, target: TargetSpec, staging_dir: Path) -> tuple[Path, Path]:
+    def stage_python(
+        cls, spec: PythonConfig, target: TargetSpec, staging_dir: Path, *, offline: bool = False
+    ) -> tuple[Path, Path]:
         """Stage a base Python distribution into ``staging_dir / 'python'``."""
         staging_dir.mkdir(parents=True, exist_ok=True)
         python_dest = staging_dir / "python"
         if python_dest.exists():
             shutil.rmtree(python_dest)
 
-        if spec.local_path is not None:
-            local = spec.local_path.resolve()
+        if spec.path is not None:
+            local = spec.path.resolve()
             if local.is_dir():
                 shutil.copytree(local, python_dest, symlinks=(target.os_name != "windows"))
             elif local.is_file():
@@ -401,7 +413,7 @@ class DistributionStager:
                 pin = cls.resolve_pbs_pin(target, spec.version)
             cache_dir = cls._default_download_cache(spec.cache_dir)
             archive_path = ArchiveExtractor.download_verified(
-                pin.url, cache_dir / pin.filename, pin.sha256, refresh=spec.refresh
+                pin.url, cache_dir / pin.filename, pin.sha256, refresh=spec.refresh, offline=offline
             )
             with tempfile.TemporaryDirectory(prefix="vacpack-pbs-") as tmp:
                 tmp_path = Path(tmp)
@@ -467,7 +479,7 @@ class DistributionStager:
             cmd.append("--only-binary=:all:")
         if spec.offline:
             cmd.append("--offline")
-        if spec.no_index:
+        if spec.effective_no_pypi:
             cmd.append("--no-index")
         if spec.require_hashes:
             cmd.append("--require-hashes")
@@ -475,17 +487,30 @@ class DistributionStager:
             cmd.extend(["--index-url", spec.index_url])
         for extra_url in spec.extra_index_urls:
             cmd.extend(["--extra-index-url", extra_url])
-        for link_dir in spec.find_links:
+        for link_dir in spec.wheelhouse:
             cmd.extend(["--find-links", str(link_dir)])
         if spec.requirements is not None:
             cmd.extend(["-r", str(spec.requirements.resolve())])
         return cmd
 
     @classmethod
-    def _build_project_wheel(cls, uv_bin: str, project_dir: Path, out_dir: Path, *, offline: bool) -> Path:
+    def _build_project_wheel(
+        cls,
+        uv_bin: str,
+        project_dir: Path,
+        out_dir: Path,
+        *,
+        offline: bool,
+        no_pypi: bool = False,
+        wheelhouse: Sequence[Path] = (),
+    ) -> Path:
         build_cmd = [uv_bin, "build", "--wheel", "--out-dir", str(out_dir), str(project_dir.resolve())]
         if offline:
             build_cmd.append("--offline")
+        if no_pypi:
+            build_cmd.append("--no-index")
+        for link_dir in wheelhouse:
+            build_cmd.extend(["--find-links", str(link_dir)])
         cls._run_uv(build_cmd)
         built_wheels = sorted(out_dir.glob("*.whl"))
         if not built_wheels:
@@ -504,7 +529,7 @@ class DistributionStager:
         python_executable: Optional[Path] = None,
     ) -> None:
         """Install project, wheel, package, or requirements dependencies into ``site_packages`` using ``uv``."""
-        if spec.project_dir is None and spec.wheel is None and spec.requirements is None and not spec.packages:
+        if spec.project is None and spec.wheel is None and spec.requirements is None and not spec.packages:
             return
         uv_bin = shutil.which("uv")
         if uv_bin is None:
@@ -520,17 +545,22 @@ class DistributionStager:
         if spec.allow_source and not is_native:
             msg = (
                 f"allow_source=True is not supported when cross-targeting {target.target_triple} "
-                f"from host {host_triple or 'unknown'}. Pass target wheels via --find-links or build natively."
+                f"from host {host_triple or 'unknown'}. Pass target wheels via --wheelhouse or build natively."
             )
             raise VacpackError(msg)
 
         wheel_to_install: Optional[Path] = spec.wheel.resolve() if spec.wheel is not None else None
         tmp_wheel_dir: Optional[tempfile.TemporaryDirectory[str]] = None
         try:
-            if spec.project_dir is not None and wheel_to_install is None:
+            if spec.project is not None and wheel_to_install is None:
                 tmp_wheel_dir = tempfile.TemporaryDirectory(prefix="vacpack-wheel-")
                 wheel_to_install = cls._build_project_wheel(
-                    uv_bin, spec.project_dir, Path(tmp_wheel_dir.name), offline=spec.offline
+                    uv_bin,
+                    spec.project,
+                    Path(tmp_wheel_dir.name),
+                    offline=spec.offline,
+                    no_pypi=spec.effective_no_pypi,
+                    wheelhouse=spec.wheelhouse,
                 )
             if wheel_to_install is not None:
                 cls._validate_wheel_target_compatibility(wheel_to_install, target)
@@ -577,9 +607,11 @@ def find_site_packages(python_root: Path, target: TargetSpec, python_version: st
     return DistributionStager.find_site_packages(python_root, target, python_version)
 
 
-def stage_python_distribution(spec: PythonConfig, target: TargetSpec, staging_dir: Path) -> tuple[Path, Path]:
+def stage_python_distribution(
+    spec: PythonConfig, target: TargetSpec, staging_dir: Path, *, offline: bool = False
+) -> tuple[Path, Path]:
     """Stage a base Python distribution into ``staging_dir / 'python'`` and return ``(python_root, site_packages)``."""
-    return DistributionStager.stage_python(spec, target, staging_dir)
+    return DistributionStager.stage_python(spec, target, staging_dir, offline=offline)
 
 
 def install_dependencies(

@@ -45,18 +45,16 @@ def test_stage_companion_runtimes_from_local_archive_and_binary(tmp_path: Path) 
 
     staging = tmp_path / "staging"
     prepends = stage_companion_runtimes(
-        [RuntimeConfig(name="bun", local_path=bun_zip), RuntimeConfig(name="mytool", local_path=custom_bin)],
-        linux_target,
-        staging,
+        [RuntimeConfig(name="bun", path=bun_zip), RuntimeConfig(name="mytool", path=custom_bin)], linux_target, staging
     )
     assert prepends == ["runtimes/bun", "runtimes/mytool/bin"]
     assert (staging / "runtimes" / "bun" / "bun").is_file()
     assert (staging / "runtimes" / "mytool" / "bin" / "mytool").is_file()
 
     with pytest.raises(VacpackError, match="Invalid companion runtime name"):
-        stage_companion_runtimes([RuntimeConfig(name="../escape", local_path=custom_bin)], linux_target, staging)
+        stage_companion_runtimes([RuntimeConfig(name="../escape", path=custom_bin)], linux_target, staging)
 
     with pytest.raises(VacpackError, match="escapes runtime root"):
         stage_companion_runtimes(
-            [RuntimeConfig(name="bun", local_path=bun_zip, bin_relpath="../../etc/passwd")], linux_target, staging
+            [RuntimeConfig(name="bun", path=bun_zip, executable="../../etc/passwd")], linux_target, staging
         )

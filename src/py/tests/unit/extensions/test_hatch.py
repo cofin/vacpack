@@ -74,7 +74,7 @@ def test_hatch_builders_build_onefile_and_archive(tmp_path: Path, monkeypatch: p
     (tmp_path / "pyproject.toml").write_text(
         '[project]\nname = "hatch-demo"\n'
         '[tool.vacpack]\nmodule = "hatch_demo.cli"\ntarget = "linux-x64"\n'
-        'staging_dir = "staging"\nlauncher_path = "launcher"\ndiscover_plugins = false\n',
+        'bundle_dir = "staging"\ncustom_launcher = "launcher"\ndiscover_plugins = false\n',
         encoding="utf-8",
     )
 

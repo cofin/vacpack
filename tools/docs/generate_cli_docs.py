@@ -2,16 +2,18 @@
 
 import argparse
 import os
+import re
 import sys
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Optional
+from typing import Final, Optional
 
 from vacpack.cli import _build_parser
 
 __all__ = ("main", "render_cli_markdown")
 
 _DEFAULT_OUTPUT = Path("docs/reference/cli.md")
+_REPEATED_METAVAR_RE: Final[re.Pattern[str]] = re.compile(r"(--[a-z0-9-]+) ([A-Z][A-Z0-9_]*), (--[a-z0-9-]+) \2\b")
 
 
 def _extract_subparsers(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentParser]:
@@ -25,13 +27,16 @@ def _extract_subparsers(parser: argparse.ArgumentParser) -> dict[str, argparse.A
 
 
 def _format_help(parser: argparse.ArgumentParser) -> str:
-    return parser.format_help().rstrip().replace("\noptional arguments:\n", "\noptions:\n")
+    text = parser.format_help().rstrip().replace("\noptional arguments:\n", "\noptions:\n")
+    return _REPEATED_METAVAR_RE.sub(r"\1, \3 \2", text)
 
 
 def render_cli_markdown() -> str:
     """Render deterministic Markdown reference documentation for the vacpack CLI."""
     prev_columns = os.environ.get("COLUMNS")
+    prev_no_color = os.environ.get("NO_COLOR")
     os.environ["COLUMNS"] = "100"
+    os.environ["NO_COLOR"] = "1"
     try:
         parser = _build_parser()
         lines = [
@@ -58,6 +63,10 @@ def render_cli_markdown() -> str:
             os.environ.pop("COLUMNS", None)
         else:
             os.environ["COLUMNS"] = prev_columns
+        if prev_no_color is None:
+            os.environ.pop("NO_COLOR", None)
+        else:
+            os.environ["NO_COLOR"] = prev_no_color
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

@@ -101,14 +101,14 @@ class RuntimeStager:
         if normalized == "deno":
             msg = (
                 "Deno is not a built-in vacpack companion runtime. "
-                "Use 'bun' or 'node', or supply a custom archive via RuntimeConfig(name='deno', local_path=...)."
+                "Use 'bun' or 'node', or supply a custom archive via RuntimeConfig(name='deno', path=...)."
             )
             raise VacpackError(msg)
         if normalized not in SUPPORTED_JS_RUNTIMES:
             supported = ", ".join(SUPPORTED_JS_RUNTIMES)
             msg = (
                 f"Unsupported built-in companion runtime {name!r}. "
-                f"Supported built-in runtimes: {supported}. Supply local_path or url+sha256 for custom runtimes."
+                f"Supported built-in runtimes: {supported}. Supply path or url+sha256 for custom runtimes."
             )
             raise VacpackError(msg)
 
@@ -120,7 +120,7 @@ class RuntimeStager:
             filename, pinned_sha = entry
             chosen_version = (version or BUN_DEFAULT_VERSION).lstrip("v")
             if chosen_version != BUN_DEFAULT_VERSION and not sha256:
-                msg = f"Custom bun version {chosen_version!r} requires an explicit sha256 or local_path."
+                msg = f"Custom bun version {chosen_version!r} requires an explicit sha256 or path."
                 raise VacpackError(msg)
             url = f"https://github.com/oven-sh/bun/releases/download/bun-v{chosen_version}/{filename}"
             return ArtifactPin(url=url, sha256=sha256 or pinned_sha, filename=f"bun-v{chosen_version}-{filename}")
@@ -129,13 +129,13 @@ class RuntimeStager:
         if entry is None:
             msg = (
                 f"Official Node.js binaries are not published for {target.target_triple}. "
-                "Use 'bun' for Linux musl targets or pass a custom Node archive via local_path/url."
+                "Use 'bun' for Linux musl targets or pass a custom Node archive via path/url."
             )
             raise VacpackError(msg)
         filename, pinned_sha = entry
         chosen_version = (version or NODE_DEFAULT_VERSION).lstrip("v")
         if chosen_version != NODE_DEFAULT_VERSION and not sha256:
-            msg = f"Custom node version {chosen_version!r} requires an explicit sha256 or local_path."
+            msg = f"Custom node version {chosen_version!r} requires an explicit sha256 or path."
             raise VacpackError(msg)
         resolved_filename = filename.replace(NODE_DEFAULT_VERSION, chosen_version)
         url = f"https://nodejs.org/dist/v{chosen_version}/{resolved_filename}"
@@ -165,19 +165,19 @@ class RuntimeStager:
     def _find_runtime_bin_dir(runtime_root: Path, runtime: RuntimeConfig, target: TargetSpec) -> str:
         rel_root = f"runtimes/{runtime.name}"
         resolved_root = runtime_root.resolve()
-        if runtime.bin_relpath:
-            normalized = runtime.bin_relpath.replace("\\", "/")
+        if runtime.executable:
+            normalized = runtime.executable.replace("\\", "/")
             if normalized.startswith("/") or ":" in normalized or "\x00" in normalized:
-                msg = f"Invalid companion runtime bin_relpath: {runtime.bin_relpath!r}"
+                msg = f"Invalid companion runtime executable: {runtime.executable!r}"
                 raise VacpackIntegrityError(msg)
             explicit = (resolved_root / normalized).resolve()
             try:
                 explicit.relative_to(resolved_root)
             except ValueError as exc:
-                msg = f"Companion runtime bin_relpath escapes runtime root: {runtime.bin_relpath!r}"
+                msg = f"Companion runtime executable escapes runtime root: {runtime.executable!r}"
                 raise VacpackIntegrityError(msg) from exc
             if not explicit.is_file():
-                msg = f"Companion runtime {runtime.name!r} missing expected executable {runtime.bin_relpath!r}"
+                msg = f"Companion runtime {runtime.name!r} missing expected executable {runtime.executable!r}"
                 raise VacpackError(msg)
             parent_rel = explicit.parent.relative_to(resolved_root).as_posix()
             return f"{rel_root}/{parent_rel}" if parent_rel != "." else rel_root
@@ -220,7 +220,13 @@ class RuntimeStager:
 
     @classmethod
     def _stage_remote_runtime(
-        cls, runtime: RuntimeConfig, target: TargetSpec, runtime_dest: Path, resolved_cache: Path
+        cls,
+        runtime: RuntimeConfig,
+        target: TargetSpec,
+        runtime_dest: Path,
+        resolved_cache: Path,
+        *,
+        offline: bool = False,
     ) -> None:
         if runtime.url is not None:
             if not runtime.sha256:
@@ -230,7 +236,9 @@ class RuntimeStager:
             pin = ArtifactPin(url=runtime.url, sha256=runtime.sha256, filename=fname)
         else:
             pin = cls.resolve_pin(runtime.name, target, version=runtime.version, sha256=runtime.sha256)
-        archive = ArchiveExtractor.download_verified(pin.url, resolved_cache / pin.filename, pin.sha256)
+        archive = ArchiveExtractor.download_verified(
+            pin.url, resolved_cache / pin.filename, pin.sha256, offline=offline
+        )
         with tempfile.TemporaryDirectory(prefix=f"vacpack-rt-{runtime.name}-") as tmp:
             tmp_path = Path(tmp)
             ArchiveExtractor.extract(archive, tmp_path)
@@ -245,6 +253,7 @@ class RuntimeStager:
         staging_dir: Path,
         *,
         cache_dir: Optional[Path] = None,
+        offline: bool = False,
     ) -> list[str]:
         """Stage companion runtimes under ``staging_dir / 'runtimes'`` and return ``path_prepend`` dirs."""
         prepends: list[str] = []
@@ -261,10 +270,10 @@ class RuntimeStager:
             if runtime_dest.exists():
                 shutil.rmtree(runtime_dest)
             runtime_dest.mkdir(parents=True, exist_ok=True)
-            if runtime.local_path is not None:
-                cls._stage_local_runtime(runtime.local_path, runtime, target, runtime_dest)
+            if runtime.path is not None:
+                cls._stage_local_runtime(runtime.path, runtime, target, runtime_dest)
             else:
-                cls._stage_remote_runtime(runtime, target, runtime_dest, resolved_cache)
+                cls._stage_remote_runtime(runtime, target, runtime_dest, resolved_cache, offline=offline)
             prepends.append(cls._find_runtime_bin_dir(runtime_dest, runtime, target))
         return prepends
 
@@ -277,7 +286,12 @@ def resolve_runtime_pin(
 
 
 def stage_companion_runtimes(
-    runtimes: Sequence[RuntimeConfig], target: TargetSpec, staging_dir: Path, *, cache_dir: Optional[Path] = None
+    runtimes: Sequence[RuntimeConfig],
+    target: TargetSpec,
+    staging_dir: Path,
+    *,
+    cache_dir: Optional[Path] = None,
+    offline: bool = False,
 ) -> list[str]:
     """Stage companion runtimes under ``staging_dir / 'runtimes'`` and return ``path_prepend`` dirs."""
-    return RuntimeStager.stage_all(runtimes, target, staging_dir, cache_dir=cache_dir)
+    return RuntimeStager.stage_all(runtimes, target, staging_dir, cache_dir=cache_dir, offline=offline)

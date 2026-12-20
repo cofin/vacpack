@@ -46,17 +46,17 @@ def test_cli_pack_verify_and_extract_roundtrip(tmp_path: Path, capsys: pytest.Ca
 
     rc = main([
         "pack",
-        "--staging-dir",
+        "--bundle-dir",
         str(staging),
-        "--app-name",
+        "--name",
         "demo",
         "--module",
         "demo.cli",
         "--target",
         "x86_64-unknown-linux-gnu",
-        "--launcher",
+        "--custom-launcher",
         str(stub),
-        "--archive-output",
+        "--archive",
         str(archive_out),
         "--output",
         str(binary_out),
@@ -86,12 +86,12 @@ def test_cli_runtime_status_and_prune(
     (cache_dir / stale_hash / "data.txt").write_text("stale", encoding="utf-8")
     monkeypatch.setenv("DEMO_RUNTIME_HOME", str(cache_dir))
 
-    assert main(["runtime", "status", "--app-name", "demo"]) == 0
+    assert main(["runtime", "status", "--name", "demo"]) == 0
     status_data = json.loads(capsys.readouterr().out)
     assert status_data["runtime_base"] == str(cache_dir.resolve())
     assert len(status_data["cache_entries"]) == 1
 
-    assert main(["runtime", "prune", "--app-name", "demo", "--dry-run"]) == 0
+    assert main(["runtime", "prune", "--name", "demo", "--dry-run"]) == 0
     prune_data = json.loads(capsys.readouterr().out)
     assert prune_data["dry_run"] is True
     assert len(prune_data["pruned_paths"]) == 1
@@ -105,17 +105,17 @@ def test_cli_invalid_verify_and_missing_launcher_return_exit_one(
     staging.mkdir()
     rc_pack = main([
         "pack",
-        "--staging-dir",
+        "--bundle-dir",
         str(staging),
-        "--app-name",
+        "--name",
         "demo",
         "--module",
         "demo.cli",
         "--target",
         "x86_64-unknown-linux-gnu",
-        "--launcher",
+        "--custom-launcher",
         str(tmp_path / "missing-launcher"),
-        "--archive-output",
+        "--archive",
         str(tmp_path / "demo.tar.gz"),
         "--output",
         str(tmp_path / "demo"),
@@ -136,18 +136,20 @@ def test_cli_pack_from_pyproject_config_and_local_python_dist(tmp_path: Path) ->
     launcher.write_bytes(b"\x7fELF" + b"\x00" * 64)
     (tmp_path / "pyproject.toml").write_text(
         '[project]\nname = "cfg-demo"\n'
-        '[tool.vacpack]\nmodule = "cfg_demo.cli"\ntarget = "linux-x64"\n'
-        'launcher_path = "launcher"\ndiscover_plugins = false\n'
-        '[tool.vacpack.python]\nlocal_path = "py-dist"\n',
+        '[tool.vacpack]\nentry_point = "cfg_demo.cli:main"\ntarget = "linux-x64"\n'
+        'custom_launcher = "launcher"\ndiscover_plugins = false\n'
+        '[tool.vacpack.python]\npath = "py-dist"\n',
         encoding="utf-8",
     )
     onefile_out = tmp_path / "dist" / "cfg-demo"
-    rc = main(["pack", "--config", str(tmp_path), "--onefile", str(onefile_out)])
+    rc = main(["pack", "--config", str(tmp_path), "--output", str(onefile_out)])
     assert rc == 0
     assert onefile_out.is_file()
 
 
-def test_cli_infers_app_name_and_module_from_package_and_project(tmp_path: Path) -> None:
+def test_cli_infers_name_and_entry_point_for_local_projects_and_packages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     pkg_args = CliApp.build_parser().parse_args([
         "pack",
         "--package",
@@ -156,20 +158,34 @@ def test_cli_infers_app_name_and_module_from_package_and_project(tmp_path: Path)
         str(tmp_path / "pf"),
     ])
     pkg_cfg = CliApp._spec_from_pack_args(pkg_args)
-    assert pkg_cfg.app_name == "pyfiglet"
+    assert pkg_cfg.name == "pyfiglet"
     assert pkg_cfg.module == "pyfiglet"
     assert pkg_cfg.packages == ("pyfiglet>=1.0",)
 
     proj_dir = tmp_path / "myproj"
     proj_dir.mkdir()
-    (proj_dir / "pyproject.toml").write_text('[project]\nname = "cool-app"\n', encoding="utf-8")
-    proj_args = CliApp.build_parser().parse_args(["pack", "--project", str(proj_dir), "--module", "cool_app.cli"])
+    (proj_dir / "pyproject.toml").write_text(
+        '[build-system]\nrequires = ["hatchling"]\nbuild-backend = "hatchling.build"\n'
+        '[project]\nname = "cool-app"\n'
+        '[project.scripts]\ncool-app = "cool_app.cli:main"\n'
+        '[tool.vacpack.assets]\nmounts = { "dist" = "static" }\n',
+        encoding="utf-8",
+    )
+    proj_args = CliApp.build_parser().parse_args(["pack", "--project", str(proj_dir)])
     proj_cfg = CliApp._spec_from_pack_args(proj_args)
-    assert proj_cfg.app_name == "cool-app"
-    assert proj_cfg.module == "cool_app.cli"
+    assert proj_cfg.name == "cool-app"
+    assert proj_cfg.entry_point == "cool_app.cli:main"
+    assert proj_cfg.assets is not None
+
+    monkeypatch.chdir(proj_dir)
+    zero_args = CliApp.build_parser().parse_args(["pack"])
+    zero_cfg = CliApp._spec_from_pack_args(zero_args)
+    assert zero_cfg.name == "cool-app"
+    assert zero_cfg.entry_point == "cool_app.cli:main"
+    assert zero_cfg.project == proj_dir.resolve()
 
 
-def test_cli_tty_formatting_no_color_and_json_flag(
+def test_cli_tty_formatting_warnings_no_color_and_json_flag(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     staging = tmp_path / "staging"
@@ -190,34 +206,37 @@ def test_cli_tty_formatting_no_color_and_json_flag(
 
     rc = main([
         "pack",
-        "--staging-dir",
+        "--bundle-dir",
         str(staging),
-        "--app-name",
+        "--name",
         "tty-demo",
-        "--module",
-        "tty_demo.cli",
+        "--entry-point",
+        "tty_demo.cli:main",
         "--target",
         "x86_64-unknown-linux-gnu",
-        "--launcher",
+        "--custom-launcher",
         str(stub),
+        "--skip-compat-check",
         "--output",
         str(binary_out),
     ])
     assert rc == 0
-    tty_pack_out = capsys.readouterr().out
-    assert "Sealed tty-demo" in tty_pack_out
-    assert "./dist/tty-demo" in tty_pack_out
-    assert "x86_64-unknown-linux-gnu" in tty_pack_out
+    captured = capsys.readouterr()
+    assert "Sealed tty-demo" in captured.out
+    assert "./dist/tty-demo" in captured.out
+    assert "x86_64-unknown-linux-gnu" in captured.out
+    assert "Compatibility checks were skipped" in captured.err
 
     assert main(["verify", "--check-signature", str(binary_out)]) == 0
     tty_verify_out = capsys.readouterr().out
     assert "Verified ./dist/tty-demo" in tty_verify_out
-    assert "-m tty_demo.cli" in tty_verify_out
+    assert "tty_demo.cli:main" in tty_verify_out
     assert "signed" in tty_verify_out
 
     assert main(["verify", "--json", "--check-signature", str(binary_out)]) == 0
     json_payload = json.loads(capsys.readouterr().out)
     assert json_payload["config"]["app_name"] == "tty-demo"
+    assert json_payload["config"]["entry_point"] == "tty_demo.cli:main"
     assert "signature" in json_payload
 
     monkeypatch.setenv("NO_COLOR", "1")

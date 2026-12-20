@@ -5,10 +5,26 @@ import subprocess
 import sys
 from pathlib import Path
 
-from tools.docs.generate_cli_docs import render_cli_markdown
+from tools.docs.generate_cli_docs import _format_help, render_cli_markdown
 from vacpack.config import PackConfig, TomlReader
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
+
+_RETIRED_USER_DOC_TERMS = (
+    "build-stub",
+    "~/.<app_name>/runtime",
+    "find_links",
+    "onefile_output",
+    "archive_output",
+    "dir_output",
+    "launcher_path",
+    "bin_relpath",
+    "exec_relpath",
+    "python_script",
+    "no_index",
+    "--staging-dir",
+    "staging_dir =",
+)
 
 
 def test_cli_reference_markdown_is_up_to_date() -> None:
@@ -16,12 +32,34 @@ def test_cli_reference_markdown_is_up_to_date() -> None:
     assert cli_md.read_text(encoding="utf-8") == render_cli_markdown()
 
 
+def test_format_help_normalizes_py39_to_py315_differences() -> None:
+    class _FakeParser:
+        def format_help(self) -> str:
+            return (
+                "usage: vacpack pack [-h]\n\n"
+                "optional arguments:\n"
+                "  --python PYTHON_VERSION, --python-minor PYTHON_VERSION\n"
+                "  --output OUTPUT, --onefile OUTPUT\n"
+            )
+
+    normalized = _format_help(_FakeParser())  # type: ignore[arg-type]
+    assert "\noptions:\n" in normalized
+    assert "\noptional arguments:\n" not in normalized
+    assert "--python, --python-minor PYTHON_VERSION" in normalized
+    assert "--output, --onefile OUTPUT" in normalized
+
+
 def test_user_docs_have_no_retired_terms() -> None:
-    doc_files = [_REPO_ROOT / "README.md", *sorted((_REPO_ROOT / "docs").rglob("*.md"))]
-    for path in doc_files:
+    user_docs = [
+        _REPO_ROOT / "README.md",
+        *sorted((_REPO_ROOT / "docs" / "getting-started").rglob("*.md")),
+        *sorted((_REPO_ROOT / "docs" / "usage").rglob("*.md")),
+        *sorted((_REPO_ROOT / "docs" / "examples").rglob("*.py")),
+    ]
+    for path in user_docs:
         text = path.read_text(encoding="utf-8")
-        assert "build-stub" not in text, f"Retired 'build-stub' found in {path}"
-        assert "~/.<app_name>/runtime" not in text, f"Stale cache path found in {path}"
+        for term in _RETIRED_USER_DOC_TERMS:
+            assert term not in text, f"Retired term {term!r} found in {path}"
 
 
 def test_documented_pyproject_example_parses_cleanly(tmp_path: Path) -> None:
@@ -34,8 +72,8 @@ def test_documented_pyproject_example_parses_cleanly(tmp_path: Path) -> None:
     vacpack_table = tool_table["vacpack"]
     assert isinstance(vacpack_table, dict)
     config = PackConfig.from_mapping(vacpack_table, base_dir=tmp_path)
-    assert config.app_name == "myapp"
-    assert config.module == "myapp.cli"
+    assert config.name == "myapp"
+    assert config.entry_point == "myapp.cli:main"
     assert config.sign.mode == "adhoc"
 
 

@@ -21,5 +21,5 @@ flowchart LR
 1. Resolve container trailer bounds (`EOF` for ELF, `__VACPACK/__payload` for Mach-O, or `DataDirectory[4]` with 0–7 zero-pad probe for PE).
 2. Seek to `trailer_end - 48` and validate `magic == "VACPCK01"`.
 3. Read `config_size` (`uint32 LE`) at `trailer_end - 52`; reject `0`, `> 65536`, or values exceeding available bytes.
-4. Decode the UTF-8 `LaunchConfig` JSON (supporting `app_name`, `python_module`, `python_script`, `exec_relpath`, `python_minor`, `env_prefix`, `python_relpath`, `extension_subdir`, `working_dir`, `python_path`, `path_prepend`, and `env`).
+4. Decode the UTF-8 `LaunchConfig` JSON (supporting `app_name`, `entry_point`, `python_module`, `python_script`, `exec_relpath`, `python_minor`, `env_prefix`, `python_relpath`, `extension_subdir`, `working_dir`, `python_path`, `path_prepend`, and `env`).
 5. Validate `payload_size > 0` and `payload_size <= config_start`, then hash `[config_start - payload_size, config_start)` and compare with the 32-byte SHA-256 digest in the trailer.

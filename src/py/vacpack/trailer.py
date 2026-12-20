@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import struct
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -36,6 +37,9 @@ MAX_CONFIG_SIZE: Final[int] = 64 * 1024
 DEFAULT_PYTHON_RELPATH: Final[str] = "python/bin/python3"
 _HASH_CHUNK_SIZE: Final[int] = 1024 * 1024
 _SHA256_DIGEST_SIZE: Final[int] = 32
+_ENTRY_POINT_RE: Final[re.Pattern[str]] = re.compile(
+    r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$"
+)
 
 
 def _validate_rel_posix(value: str, field_name: str, *, allow_empty: bool = True) -> str:
@@ -60,6 +64,7 @@ class LaunchConfig:
 
     app_name: str
     python_module: str = ""
+    entry_point: str = ""
     python_minor: str = "3.13"
     env_prefix: str = ""
     python_relpath: str = DEFAULT_PYTHON_RELPATH
@@ -76,11 +81,14 @@ class LaunchConfig:
         if not self.app_name or self.app_name in {".", ".."} or any(ch in self.app_name for ch in "/\\ \t\r\n"):
             msg = f"Invalid app_name: {self.app_name!r}"
             raise VacpackIntegrityError(msg)
-        if not self.python_module and not self.python_script and not self.exec_relpath:
-            msg = "LaunchConfig requires at least one of python_module, python_script, or exec_relpath"
+        if not self.python_module and not self.entry_point and not self.python_script and not self.exec_relpath:
+            msg = "LaunchConfig requires at least one of python_module, entry_point, python_script, or exec_relpath"
             raise VacpackIntegrityError(msg)
         if self.python_module and any(ch in self.python_module for ch in " \t\r\n"):
             msg = f"Invalid python_module: {self.python_module!r}"
+            raise VacpackIntegrityError(msg)
+        if self.entry_point and not _ENTRY_POINT_RE.fullmatch(self.entry_point):
+            msg = f"Invalid entry_point: {self.entry_point!r} (expected 'module.path:callable')"
             raise VacpackIntegrityError(msg)
         if not self.python_minor:
             msg = "python_minor must be non-empty"
@@ -103,6 +111,7 @@ class LaunchConfig:
         return LaunchConfig(
             app_name=self.app_name,
             python_module=self.python_module,
+            entry_point=self.entry_point,
             python_minor=self.python_minor,
             env_prefix=env_prefix,
             python_relpath=self.python_relpath or DEFAULT_PYTHON_RELPATH,
@@ -126,6 +135,8 @@ class LaunchConfig:
             "python_module": norm.python_module,
             "python_relpath": norm.python_relpath,
         }
+        if norm.entry_point:
+            payload["entry_point"] = norm.entry_point
         if norm.path_prepend:
             payload["path_prepend"] = list(norm.path_prepend)
         if norm.extra_env:
@@ -180,6 +191,7 @@ class LaunchConfig:
             cfg = cls(
                 app_name=str(data["app_name"]),
                 python_module=str(data.get("python_module", "")),
+                entry_point=str(data.get("entry_point", "")),
                 python_minor=str(data["python_minor"]),
                 env_prefix=str(data.get("env_prefix", "")),
                 python_relpath=str(data.get("python_relpath", DEFAULT_PYTHON_RELPATH)),

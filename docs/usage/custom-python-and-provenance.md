@@ -1,12 +1,17 @@
 # Custom Python & Build Provenance
 
-By default, `vacpack` stages SHA-256-pinned `python-build-standalone` runtimes and prebuilt static launchers. Organizations with strict supply-chain compliance requirements (SLSA, FedRAMP, FIPS-validated OpenSSL, air-gapped environments, or custom `glibc` baselines) often need to **prove the entire build from audited source tarballs**.
+By default, `vacpack` stages SHA-256-pinned `python-build-standalone` runtimes and ships prebuilt static launchers inside the wheel. Organizations with strict supply-chain compliance requirements (SLSA, FedRAMP, FIPS-validated OpenSSL, air-gapped environments, or custom `glibc` baselines) often need to **prove the entire build from audited source tarballs**.
 
-`vacpack` supports a 100% source-built, offline-verifiable packaging pipeline without changing your application code.
+`vacpack` supports both **offline packing with `python-build-standalone`** and a **100% source-built, air-gapped pipeline** without changing your application code.
+
+## Offline Runtime vs. Offline Build
+
+- **Offline runtime (always on)**: Every `vacpack` executable is 100% self-contained and offline on end-user machines—whether packed with `python-build-standalone` or a custom source-built CPython. It never downloads Python at runtime.
+- **Offline build with `python-build-standalone`**: You do **not** have to compile CPython to pack completely offline. Either pre-populate `vacpack`'s download cache and run with `--offline`, or pass a downloaded `python-build-standalone` `.tar.gz` directly via `--python-build` + `--python-sha256`. When `--offline` is enabled, `vacpack` fails closed if any required runtime archive is missing from cache instead of making a network request.
 
 ## Expected Python Runtime Layout
 
-`--python-dist` (or `[tool.vacpack.python].local_path` / `url` + `sha256`) accepts either an unpacked directory or a `.tar.gz`, `.tar.zst`, or `.zip` archive containing a relocatable Python installation rooted at `python/` (or directly at the archive root):
+`--python-build` (or `[tool.vacpack.python].path` / `url` + `sha256`) accepts either an unpacked directory or a `.tar.gz`, `.tar.zst`, or `.zip` archive containing a relocatable Python installation rooted at `python/` (or directly at the archive root):
 
 | Platform | Interpreter Path | `site-packages` Path | Relocatability Requirements |
 | :--- | :--- | :--- | :--- |
@@ -89,13 +94,22 @@ install_name_tool -change "/python/lib/libpython3.13.dylib" "@executable_path/..
 
 Build from the verified CPython source tree using the official `PCbuild\build.bat -p x64` (or `-p ARM64`) workflow with pinned Visual Studio Build Tools, assemble the `python/` directory (`python.exe`, `python3X.dll`, `Lib/`, `DLLs/`), zip it deterministically, and record its SHA-256 digest.
 
+## Offline & Verification Flags Explained
+
+| Flag / TOML Key | What It Enforces |
+| :--- | :--- |
+| `--offline` (`offline = true`) | Disables network downloads in both `vacpack` (fails closed if a Python or companion runtime archive is not cached) and `uv`. |
+| `--wheelhouse` (`wheelhouse = [...]`) | Local folder(s) containing pre-downloaded `.whl` files. When paired with `--offline`, `vacpack` automatically disables PyPI lookups too. |
+| `--no-pypi` (`no_pypi = true`) | Ignores PyPI and cached PyPI index metadata in `uv`, resolving wheels strictly from `--wheelhouse` even on online machines. |
+| `--require-hashes` (`require_hashes = true`) | Verifies every package in `requirements.txt` against pinned `--hash=sha256:...` digests so even a modified wheel inside `./wheelhouse` is rejected. |
+
 ## Proving the Entire Build Chain End to End
 
 To eliminate every prebuilt binary from your release pipeline:
 
-### 1. Build the Static Native Launcher from Source
+### 1. Build the Static Executable Wrapper from Source (Optional)
 
-The launcher under `src/go/launcher/` uses only the Go standard library (`zero` external Go modules):
+Most users never touch this—`vacpack` ships all 6 static wrappers in its wheel. If your compliance policy requires compiling the wrapper from source too, `src/go/launcher/` uses only the Go standard library (zero external Go modules):
 
 ```bash
 (
@@ -105,37 +119,52 @@ The launcher under `src/go/launcher/` uses only the Go standard library (`zero` 
 )
 ```
 
-### 2. Mirror Wheels and Lock Dependencies Offline
+### 2. Pack Completely Air-Gapped (`offline = true`)
 
-Pre-populate an audited wheelhouse and hash-pinned `requirements.txt` so `vacpack pack` runs with zero network access (`--offline --no-index --require-hashes`):
+Pre-populate a local wheelhouse directory and hash-pinned `requirements.txt`, and point `--python-build` at either your source-built CPython archive or a pre-downloaded `python-build-standalone` `.tar.gz`:
 
 ```bash
 uvx vacpack pack \
   --project . \
-  --module myapp.cli \
-  --target x86_64-unknown-linux-gnu \
-  --python-dist /tmp/cpython-3.13.15-linux-x86_64.tar.gz \
+  --target linux-x64 \
+  --python-build ./artifacts/cpython-3.13.15-linux-x86_64.tar.gz \
   --python-sha256 <expected-64-hex-sha256> \
-  --launcher dist/vacpack-launcher-linux-amd64 \
+  --custom-launcher dist/vacpack-launcher-linux-amd64 \
   --requirements requirements.txt \
-  --find-links ./wheelhouse \
+  --wheelhouse ./wheelhouse \
   --offline \
-  --no-index \
   --require-hashes \
   --output dist/myapp
 ```
 
-Or configure the internal mirror in `pyproject.toml`:
+Equivalent `pyproject.toml` for a fully air-gapped build:
 
 ```toml
 [tool.vacpack]
-app_name = "myapp"
-module = "myapp.cli"
-launcher_path = "dist/vacpack-launcher-linux-amd64"
+name = "myapp"
+entry_point = "myapp.cli:main"
+custom_launcher = "dist/vacpack-launcher-linux-amd64"
 offline = true
-no_index = true
 require_hashes = true
-find_links = ["wheelhouse"]
+requirements = "requirements.txt"
+wheelhouse = ["wheelhouse"]
+
+[tool.vacpack.python]
+version = "3.13"
+path = "artifacts/cpython-3.13.15-linux-x86_64.tar.gz"
+sha256 = "<expected-64-hex-sha256>"
+```
+
+Or, if your CI pulls verified archives from an **internal artifact mirror** (online inside your VPC, no public PyPI access):
+
+```toml
+[tool.vacpack]
+name = "myapp"
+entry_point = "myapp.cli:main"
+no_pypi = true
+require_hashes = true
+requirements = "requirements.txt"
+wheelhouse = ["wheelhouse"]
 
 [tool.vacpack.python]
 version = "3.13"

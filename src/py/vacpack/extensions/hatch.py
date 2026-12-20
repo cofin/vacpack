@@ -102,18 +102,18 @@ class HatchBuildRunner:
         out_dir.mkdir(parents=True, exist_ok=True)
 
         if version == "archive":
-            archive_dest = spec.archive_output or (out_dir / f"{spec.app_name}-{target.target_triple}.tar.gz")
-            result = pack(spec.with_overrides(archive_output=archive_dest, onefile_output=None))
+            archive_dest = spec.archive or (out_dir / f"{spec.name}-{target.target_triple}.tar.gz")
+            result = pack(spec.with_overrides(archive=archive_dest, output=None))
             return str(result.archive_path or archive_dest)
 
         filename = (
             spec.sidecar_filename(target)
             if spec.tauri_sidecar
-            else f"{spec.app_name}-{target.target_triple}{target.exe_suffix}"
+            else f"{spec.name}-{target.target_triple}{target.exe_suffix}"
         )
-        onefile_dest = spec.onefile_output or (out_dir / filename)
-        result = pack(spec.with_overrides(onefile_output=onefile_dest))
-        return str(result.onefile_path or onefile_dest)
+        onefile_dest = spec.output or (out_dir / filename)
+        result = pack(spec.with_overrides(output=onefile_dest))
+        return str(result.output_path or onefile_dest)
 
     @classmethod
     def create_builders(cls) -> list[type[Any]]:
