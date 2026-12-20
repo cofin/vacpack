@@ -13,6 +13,8 @@ htmlcov/
 # Build artifacts
 dist/
 build/
+site/
+.cache/
 src/py/vacpack/_stubs/
 *.sha256
 

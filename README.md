@@ -4,7 +4,7 @@ Hermetic standalone Python executables and relocatable archives.
 
 ## Design
 
-A single wheel-friendly packaging pipeline produces two artifacts from the same bytes:
+A single zero-dependency Python packaging pipeline produces two artifacts from the same bytes:
 
 1. A **relocatable `.tar.gz` archive** containing a pinned CPython runtime (`python-build-standalone`), locked dependencies, application wheel, and a POSIX shim.
 2. A **single-file executable** created by appending that exact `.tar.gz`, a compact JSON launch configuration, and a 48-byte `VACPCK01` trailer to a prebuilt static Go stub (`CGO_ENABLED=0`).
@@ -38,23 +38,35 @@ Do not run `strip` or `objcopy` on assembled onefile binaries; those tools remov
 src/
 ├── go/launcher/        # Reusable static Go launcher (stdlib only, Go 1.24+)
 └── py/
-    ├── vacpack/        # Python packer, trailer framing, ELF glibc checker, cache CLI
-    └── tests/          # Unit and round-trip tests
+    ├── vacpack/        # Zero-dependency Python packer, trailer framing, ELF glibc checker, cache CLI
+    └── tests/          # unit/ and integration/ test suites
+tools/
+├── docs/               # Docstring, CLI reference, llms.txt, and built-site artifact verifiers
+├── hooks/              # Local prek hooks (no_future_annotations)
+└── scripts/            # Rodete env setup, wheel verification, and offline release smoke test
+docs/                   # Zensical documentation site
 .github/
 ├── actions/setup-go/   # SHA-256-pinned Go installer action
-└── workflows/          # CI and release workflows
+└── workflows/          # Hardened CI, docs, PR title, and release workflows
 ```
 
 ## Development
 
 ```bash
-make install       # Sync virtualenv via uv
-make lint          # Ruff + go vet
-make typecheck     # Strict mypy
-make test          # Pytest + go test
+make install       # Sync virtualenv via uv (all dependency groups)
+make lint          # Ruff ALL + format check + zuban + slotscheck + codespell + go vet
+make type-check    # Strict zuban typechecking
+make test          # Pytest (unit + integration) + go test
+make docs          # Build and verify Zensical documentation site
 make build-stubs   # Cross-compile static Go stubs for linux/amd64 and linux/arm64
 make build-wheel   # Build Python wheel and sdist into dist/
+make verify-wheels # Verify wheel metadata, py.typed, and absence of leaks
+make check         # Full lint + test suite
 ```
+
+## Documentation
+
+Read the full documentation at [calderous.github.io/vacpack](https://calderous.github.io/vacpack/) or build locally with `make docs`.
 
 ## License
 
