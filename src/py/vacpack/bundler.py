@@ -107,13 +107,7 @@ def archive_distribution(staging_dir: Path, archive_path: Path, *, root_name: st
     return out, _sha256_file(out).hex()
 
 
-def compile_go_launcher(
-    launcher_dir: Path,
-    output_path: Path,
-    target: TargetSpec,
-    *,
-    go_binary: str = "go",
-) -> Path:
+def compile_go_launcher(launcher_dir: Path, output_path: Path, target: TargetSpec, *, go_binary: str = "go") -> Path:
     """Compile a static, stripped Go launcher stub for ``target``.
 
     Args:
@@ -134,12 +128,7 @@ def compile_go_launcher(
         raise VacpackError(msg)
     out = output_path.resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
-    env = {
-        **os.environ,
-        "CGO_ENABLED": "0",
-        "GOOS": target.go_os,
-        "GOARCH": target.go_arch,
-    }
+    env = {**os.environ, "CGO_ENABLED": "0", "GOOS": target.go_os, "GOARCH": target.go_arch}
     cmd = [resolved_go, "build", "-trimpath", "-ldflags=-s -w", "-o", str(out), "."]
     result = subprocess.run(cmd, cwd=launcher_dir, env=env, check=False, capture_output=True, text=True)
     if result.returncode != 0:

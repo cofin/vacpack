@@ -181,7 +181,7 @@ verify-wheels: ## Verify built wheel metadata, typing markers, and absence of le
 
 .PHONY: release-smoke
 release-smoke: ## Build distributions and smoke-test offline wheel installation
-	@$(UV) run --no-sync python tools/scripts/check_release.py
+	@$(UV) run --no-sync python -m tools.scripts.check_release
 
 .PHONY: _release-preflight
 _release-preflight:

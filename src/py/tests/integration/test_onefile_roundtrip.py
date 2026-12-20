@@ -46,17 +46,9 @@ def test_compile_go_stub_and_verify_onefile(tmp_path: Path) -> None:
     py_bin.chmod(0o755)
 
     archive_path, archive_sha = archive_distribution(staging, tmp_path / "itest.tar.gz", root_name="vacpack-itest")
-    launch_cfg = LaunchConfig(
-        app_name="vacpack-itest",
-        python_module="vacpack_itest",
-        env_prefix="VACPACK_ITEST",
-    )
+    launch_cfg = LaunchConfig(app_name="vacpack-itest", python_module="vacpack_itest", env_prefix="VACPACK_ITEST")
     binary_path, _ = assemble_onefile(
-        archive_path,
-        tmp_path / "vacpack-itest-bin",
-        launch_cfg,
-        stub_path=stub_path,
-        target=spec,
+        archive_path, tmp_path / "vacpack-itest-bin", launch_cfg, stub_path=stub_path, target=spec
     )
 
     info = verify_onefile_trailer(binary_path)

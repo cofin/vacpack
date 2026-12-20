@@ -31,6 +31,7 @@ CONFIG_LEN_SIZE: Final[int] = CONFIG_LEN_STRUCT.size
 MAX_CONFIG_SIZE: Final[int] = 64 * 1024
 DEFAULT_PYTHON_RELPATH: Final[str] = "python/bin/python3"
 _HASH_CHUNK_SIZE: Final[int] = 1024 * 1024
+_SHA256_DIGEST_SIZE: Final[int] = 32
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,18 +133,14 @@ def encode_trailer(payload_size: int, payload_sha256: bytes, config: LaunchConfi
     if payload_size <= 0:
         msg = f"payload_size must be positive, got {payload_size}"
         raise VacpackIntegrityError(msg)
-    if len(payload_sha256) != 32:
-        msg = f"payload_sha256 must be 32 raw bytes, got {len(payload_sha256)}"
+    if len(payload_sha256) != _SHA256_DIGEST_SIZE:
+        msg = f"payload_sha256 must be {_SHA256_DIGEST_SIZE} raw bytes, got {len(payload_sha256)}"
         raise VacpackIntegrityError(msg)
     cfg_bytes = config.to_json_bytes()
     return (
         cfg_bytes
         + CONFIG_LEN_STRUCT.pack(len(cfg_bytes))
-        + TRAILER_STRUCT.pack(
-            TRAILER_MAGIC,
-            payload_size,
-            payload_sha256,
-        )
+        + TRAILER_STRUCT.pack(TRAILER_MAGIC, payload_size, payload_sha256)
     )
 
 

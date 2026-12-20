@@ -93,20 +93,11 @@ def _classify_entry(path: Path, active_hash: str | None) -> RuntimeCacheEntry:
     else:
         kind = "other"
         active = False
-    return RuntimeCacheEntry(
-        name=name,
-        path=str(path),
-        kind=kind,
-        size_bytes=_directory_size(path),
-        active=active,
-    )
+    return RuntimeCacheEntry(name=name, path=str(path), kind=kind, size_bytes=_directory_size(path), active=active)
 
 
 def inspect_runtime_environment(
-    app_name: str,
-    *,
-    env_prefix: str | None = None,
-    runtime_base: Path | None = None,
+    app_name: str, *, env_prefix: str | None = None, runtime_base: Path | None = None
 ) -> RuntimeEnvironmentReport:
     """Inspect the active runtime mode and cached extraction directories.
 
@@ -149,11 +140,7 @@ def inspect_runtime_environment(
 
 
 def prune_runtime_cache(
-    app_name: str,
-    *,
-    env_prefix: str | None = None,
-    runtime_base: Path | None = None,
-    dry_run: bool = False,
+    app_name: str, *, env_prefix: str | None = None, runtime_base: Path | None = None, dry_run: bool = False
 ) -> RuntimePruneReport:
     """Remove inactive SHA-256-keyed runtime cache directories and stale staging folders.
 

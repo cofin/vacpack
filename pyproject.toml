@@ -84,12 +84,12 @@ uv-build = false
 module-root = "src/py"
 module-name = "vacpack"
 source-exclude = [
-    ".agents/**",
-    ".github/**",
-    "docs/**",
-    "tools/**",
-    "site/**",
-    ".cache/**",
+    "/.agents/**",
+    "/.github/**",
+    "/docs/**",
+    "/tools/**",
+    "/site/**",
+    "/.cache/**",
     "**/.DS_Store",
     "**/__pycache__",
 ]
@@ -131,7 +131,11 @@ ignore = [
     "D107",
     "TD",
     "FIX",
+    "CPY001",
 ]
+
+[tool.ruff.lint.pylint]
+max-args = 6
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "all"
@@ -141,6 +145,7 @@ convention = "google"
 
 [tool.ruff.lint.isort]
 known-first-party = ["vacpack", "tools", "tests"]
+split-on-trailing-comma = false
 
 [tool.ruff.lint.per-file-ignores]
 "src/py/vacpack/bundler.py" = ["S603"]

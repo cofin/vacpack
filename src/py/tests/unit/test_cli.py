@@ -29,12 +29,7 @@ def test_vacpack_errors_module_removed() -> None:
 
 
 def test_python_m_vacpack_help() -> None:
-    result = subprocess.run(
-        [sys.executable, "-m", "vacpack", "--help"],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    result = subprocess.run([sys.executable, "-m", "vacpack", "--help"], check=False, capture_output=True, text=True)
     assert result.returncode == 0
     assert "Hermetic standalone Python packager" in result.stdout
 
@@ -48,25 +43,23 @@ def test_cli_pack_verify_and_extract_roundtrip(tmp_path: Path, capsys: pytest.Ca
     archive_out = tmp_path / "dist" / "demo.tar.gz"
     binary_out = tmp_path / "dist" / "demo"
 
-    rc = main(
-        [
-            "pack",
-            "--staging-dir",
-            str(staging),
-            "--app-name",
-            "demo",
-            "--module",
-            "demo.cli",
-            "--target",
-            "x86_64-unknown-linux-gnu",
-            "--stub",
-            str(stub),
-            "--archive-output",
-            str(archive_out),
-            "--output",
-            str(binary_out),
-        ]
-    )
+    rc = main([
+        "pack",
+        "--staging-dir",
+        str(staging),
+        "--app-name",
+        "demo",
+        "--module",
+        "demo.cli",
+        "--target",
+        "x86_64-unknown-linux-gnu",
+        "--stub",
+        str(stub),
+        "--archive-output",
+        str(archive_out),
+        "--output",
+        str(binary_out),
+    ])
     assert rc == 0
     assert archive_out.is_file()
     assert binary_out.is_file()
@@ -83,9 +76,7 @@ def test_cli_pack_verify_and_extract_roundtrip(tmp_path: Path, capsys: pytest.Ca
 
 
 def test_cli_runtime_status_and_prune(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     cache_dir = tmp_path / "cache"
     stale_hash = "c" * 64
@@ -106,22 +97,18 @@ def test_cli_runtime_status_and_prune(
 
 
 def test_cli_build_stub_missing_go_and_invalid_verify_return_exit_one(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("PATH", "")
-    rc_stub = main(
-        [
-            "build-stub",
-            "--launcher-dir",
-            str(tmp_path),
-            "--target",
-            "x86_64-unknown-linux-gnu",
-            "--output",
-            str(tmp_path / "stub"),
-        ]
-    )
+    rc_stub = main([
+        "build-stub",
+        "--launcher-dir",
+        str(tmp_path),
+        "--target",
+        "x86_64-unknown-linux-gnu",
+        "--output",
+        str(tmp_path / "stub"),
+    ])
     assert rc_stub == 1
     assert "vacpack error:" in capsys.readouterr().err
 

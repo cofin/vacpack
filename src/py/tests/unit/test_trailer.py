@@ -24,13 +24,7 @@ def test_assemble_verify_and_extract_round_trip(tmp_path: Path) -> None:
 
     cfg = LaunchConfig(app_name="demo", python_module="demo.cli", python_minor="3.13")
     binary = tmp_path / "demo-bin"
-    assemble_onefile(
-        archive_path,
-        binary,
-        cfg,
-        stub_path=stub,
-        target="x86_64-unknown-linux-gnu",
-    )
+    assemble_onefile(archive_path, binary, cfg, stub_path=stub, target="x86_64-unknown-linux-gnu")
 
     info = verify_onefile_trailer(binary)
     assert info.sha256 == archive_sha

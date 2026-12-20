@@ -5,12 +5,7 @@ from pathlib import Path
 import pytest
 
 from tests.conftest import build_synthetic_elf64_verneed
-from vacpack.bundler import (
-    archive_distribution,
-    check_staged_glibc,
-    resolve_stub_binary,
-    verify_file_sha256,
-)
+from vacpack.bundler import archive_distribution, check_staged_glibc, resolve_stub_binary, verify_file_sha256
 from vacpack.exceptions import VacpackError, VacpackIntegrityError
 from vacpack.targets import resolve_target
 

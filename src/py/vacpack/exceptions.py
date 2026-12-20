@@ -1,9 +1,6 @@
 """Exceptions raised by vacpack packaging and verification operations."""
 
-__all__ = (
-    "VacpackError",
-    "VacpackIntegrityError",
-)
+__all__ = ("VacpackError", "VacpackIntegrityError")
 
 
 class VacpackError(RuntimeError):

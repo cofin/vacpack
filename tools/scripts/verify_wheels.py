@@ -8,19 +8,9 @@ from pathlib import Path
 
 __all__ = ("main", "verify_wheel")
 
-_REQUIRED_FILES = (
-    "vacpack/py.typed",
-    "vacpack/__metadata__.py",
-)
-_REQUIRED_STUBS = (
-    "vacpack/_stubs/vacpack-stub-linux-amd64",
-    "vacpack/_stubs/vacpack-stub-linux-arm64",
-)
-_FORBIDDEN_PREFIXES = (
-    "tests/",
-    "src/py/tests/",
-    ".agents/",
-)
+_REQUIRED_FILES = ("vacpack/py.typed", "vacpack/__metadata__.py")
+_REQUIRED_STUBS = ("vacpack/_stubs/vacpack-stub-linux-amd64", "vacpack/_stubs/vacpack-stub-linux-arm64")
+_FORBIDDEN_PREFIXES = ("tests/", "src/py/tests/", ".agents/")
 
 
 def _check_metadata(zf: zipfile.ZipFile, names: set[str]) -> list[str]:
@@ -54,9 +44,11 @@ def verify_wheel(wheel_path: Path, *, require_stubs: bool = False) -> list[str]:
         violations.extend(f"Missing required wheel entry: {req}" for req in _REQUIRED_FILES if req not in names)
         if require_stubs:
             violations.extend(f"Missing required stub binary: {stub}" for stub in _REQUIRED_STUBS if stub not in names)
-        for entry in sorted(names):
-            if any(entry.startswith(prefix) or f"/{prefix}" in entry for prefix in _FORBIDDEN_PREFIXES):
-                violations.append(f"Forbidden path leaked into wheel: {entry}")
+        violations.extend(
+            f"Forbidden path leaked into wheel: {entry}"
+            for entry in sorted(names)
+            if any(entry.startswith(prefix) or f"/{prefix}" in entry for prefix in _FORBIDDEN_PREFIXES)
+        )
         violations.extend(_check_metadata(zf, names))
     return violations
 
