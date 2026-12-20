@@ -3,29 +3,142 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  python:
-    name: Python (lint, mypy, pytest)
+  quality:
+    name: Quality (ruff, zuban, slotscheck, codespell, zizmor)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-      - run: uv sync --dev
-      - run: uv run --no-sync ruff check src/py
-      - run: uv run --no-sync ruff format --check src/py
-      - run: uv run --no-sync mypy src/py/vacpack
-      - run: uv run --no-sync pytest -q
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-  go-launcher:
-    name: Go launcher (vet, test)
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Set up Python
+        run: uv python install 3.13
+
+      - name: Install lint dependencies
+        run: uv sync --frozen --no-default-groups --group lint
+
+      - name: Run Ruff check and format check
+        run: |
+          uv run --no-sync ruff check src/py tools
+          uv run --no-sync ruff format --check src/py tools
+
+      - name: Run zuban strict typecheck
+        run: |
+          uv run --no-sync zuban check src/py/vacpack
+          uv run --no-sync zuban check --python-version 3.11 tools
+
+      - name: Run slotscheck
+        run: uv run --no-sync slotscheck -m vacpack
+
+      - name: Run codespell
+        run: uv run --no-sync codespell
+
+      - name: Audit workflows with zizmor
+        run: uv run --no-sync zizmor --offline .github/workflows .github/actions
+
+  test-python:
+    name: "Python (${{ matrix.python-version }})"
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup-go
-      - name: Vet and test
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Set up Python
+        env:
+          PYTHON_VERSION: ${{ matrix.python-version }}
+        run: uv python install "$PYTHON_VERSION"
+
+      - name: Install test dependencies
+        env:
+          UV_PYTHON: ${{ matrix.python-version }}
+        run: uv sync --frozen --no-default-groups --group test
+
+      - name: Run unit tests
+        run: uv run --no-sync pytest src/py/tests/unit -q --tb=short
+
+  test-go:
+    name: Go launcher (vet, test -race)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Go toolchain
+        uses: $/.github/actions/setup-go
+
+      - name: Vet and test Go launcher
         working-directory: src/go/launcher
         run: |
           go vet ./...
           go test -race -v ./...
+
+  wheel-check:
+    name: Build stubs, wheel, and release smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Go toolchain
+        uses: $/.github/actions/setup-go
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Set up Python
+        run: uv python install 3.13
+
+      - name: Install build and test dependencies
+        run: uv sync --frozen --no-default-groups --group build --group test
+
+      - name: Build static Go stubs and Python distributions
+        run: |
+          make build-stubs
+          make build-wheel
+
+      - name: Verify wheel contents and run release smoke
+        run: |
+          uv run --no-sync python tools/scripts/verify_wheels.py --require-stubs dist/*.whl
+          uv run --no-sync python -m tools.scripts.check_release --require-stubs
+          uv run --no-sync pytest src/py/tests/integration -q --tb=short

@@ -20,7 +20,7 @@ runs:
   steps:
     - name: Cache Go toolchain
       id: cache-go
-      uses: actions/cache@v6
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: ~/.local/go-${{ inputs.go-version }}
         key: go-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ inputs.go-version }}
@@ -53,6 +53,6 @@ runs:
       shell: bash
       env:
         GO_VERSION: ${{ inputs.go-version }}
-      run: |
+      run: | # zizmor: ignore[github-env]
         echo "${HOME}/.local/go-${GO_VERSION}/bin" >> "$GITHUB_PATH"
         "${HOME}/.local/go-${GO_VERSION}/bin/go" version

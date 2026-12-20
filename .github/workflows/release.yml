@@ -7,22 +7,31 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  id-token: write
+  contents: read
 
 jobs:
   build-stubs:
     name: Build static Go stubs
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup-go
-      - name: Cross-compile stubs
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Go toolchain
+        uses: $/.github/actions/setup-go
+
+      - name: Cross-compile static stubs
         run: make build-stubs
+
       - name: Generate stub checksums
         working-directory: src/py/vacpack/_stubs
         run: sha256sum vacpack-stub-* > SHA256SUMS
-      - uses: actions/upload-artifact@v4
+
+      - name: Upload stub artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vacpack-stubs
           path: |
@@ -31,42 +40,109 @@ jobs:
           if-no-files-found: error
 
   build-wheel:
-    name: Build Python wheel and sdist
+    name: Build and verify Python wheel and sdist
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     needs: [build-stubs]
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-      - uses: actions/download-artifact@v4
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Set up Python
+        run: uv python install 3.13
+
+      - name: Install build dependencies
+        run: uv sync --frozen --no-default-groups --group build
+
+      - name: Verify tag and package version parity
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          uv run --no-sync python -c "
+          import os, pathlib, tomllib, vacpack.__metadata__ as meta
+          tag_ver = os.environ['RELEASE_TAG'].removeprefix('v')
+          pyproject_ver = tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']['version']
+          assert pyproject_ver == tag_ver, f'pyproject.toml {pyproject_ver} != tag {tag_ver}'
+          assert meta.__version__ == tag_ver, f'__metadata__ {meta.__version__} != tag {tag_ver}'
+          "
+
+      - name: Download stub artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: vacpack-stubs
           path: src/py/vacpack/_stubs
-      - run: make build-wheel
-      - uses: actions/upload-artifact@v4
+
+      - name: Build Python wheel and sdist
+        run: make build-wheel
+
+      - name: Verify wheel, smoke-test install, and twine check
+        run: |
+          uv run --no-sync python tools/scripts/verify_wheels.py --require-stubs dist/*.whl
+          uv run --no-sync python -m tools.scripts.check_release --require-stubs
+          uv run --no-sync twine check --strict dist/*
+
+      - name: Upload Python distributions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: python-dist
           path: dist/*
           if-no-files-found: error
 
-  publish:
-    name: Publish GitHub Release and PyPI
+  publish-github-release:
+    name: Create GitHub Release
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     needs: [build-stubs, build-wheel]
     if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - name: Download stub artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: vacpack-stubs
           path: release-assets
-      - uses: actions/download-artifact@v4
+
+      - name: Download Python distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: python-dist
           path: release-assets
+
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: gh release create "$RELEASE_TAG" release-assets/* --generate-notes
+
+  publish-pypi:
+    name: Publish to PyPI
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [build-wheel, publish-github-release]
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      id-token: write
+    environment:
+      name: pypi
+      url: https://pypi.org/project/vacpack/
+    steps:
+      - name: Download Python distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          files: release-assets/*
+          name: python-dist
+          path: dist
+
       - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
-          packages-dir: release-assets
+          packages-dir: dist
+          print-hash: true
