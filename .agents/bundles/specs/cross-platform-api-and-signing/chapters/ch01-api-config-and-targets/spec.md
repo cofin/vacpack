@@ -99,7 +99,7 @@ Documentation and OKF knowledge updates for all chapters are owned by `ch04:t04`
 | 8-target registry, aliases, `guess_target()`, `default_runtime_base()` | `ch01:t01` | `test_targets.py`, `test_runtime_cache.py` |
 | `PackSpec` dataclasses, Tauri naming, `[tool.vacpack]` TOML loader | `ch01:t02` | `test_config.py` |
 | `VacpackPlugin`, entry-point discovery, `Packer`, `pack()`, exports | `ch01:t03` | `test_plugins.py`, `test_packer.py` |
-| Hatch `onefile`/`vacpack` builder extension and entry points | `ch01:t04` | `test_hatch_extension.py`, `test_tools.py` |
+| Hatch `onefile`/`vacpack` builder extension and entry points | `ch01:t04` | `extensions/test_hatch.py`, `test_tools.py` |
 
 ## 5. Implementation Plan
 
@@ -111,7 +111,7 @@ Documentation and OKF knowledge updates for all chapters are owned by `ch04:t04`
 Fast chapter recovery check (`< 60s`):
 
 ```bash
-uv run --no-sync ruff check src/py/vacpack src/py/tests && uv run --no-sync zuban check src/py/vacpack && uv run --no-sync slotscheck -m vacpack && uv run --no-sync pytest src/py/tests/unit/test_targets.py src/py/tests/unit/test_runtime_cache.py src/py/tests/unit/test_config.py src/py/tests/unit/test_plugins.py src/py/tests/unit/test_packer.py src/py/tests/unit/test_hatch_extension.py src/py/tests/unit/test_tools.py -q --tb=short
+uv run --no-sync ruff check src/py/vacpack src/py/tests && uv run --no-sync zuban check src/py/vacpack && uv run --no-sync slotscheck -m vacpack && uv run --no-sync pytest src/py/tests/unit/test_targets.py src/py/tests/unit/test_runtime_cache.py src/py/tests/unit/test_config.py src/py/tests/unit/test_plugins.py src/py/tests/unit/test_packer.py src/py/tests/unit/extensions/test_hatch.py src/py/tests/unit/test_tools.py -q --tb=short
 ```
 
 ## 6. Current State & Remaining Plan Snapshot

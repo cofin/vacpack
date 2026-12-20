@@ -8,11 +8,11 @@ Sign an assembled executable from the CLI:
 
 ```bash
 # macOS ad-hoc (or Developer ID with --identity and optional --notarize)
-vacpack sign dist/myapp --mode ad-hoc
+vacpack sign dist/myapp --mode adhoc
 vacpack sign dist/myapp --mode sign --identity "Developer ID Application: Example"
 
 # Windows Authenticode (signtool on Windows, osslsigncode cross-host)
-vacpack sign dist/myapp.exe --mode sign --certificate cert.pfx --timestamp-url http://timestamp.digicert.com
+vacpack sign dist/myapp.exe --mode sign --identity cert.pfx --timestamp-url http://timestamp.digicert.com
 
 # Linux detached signature (cosign or gpg)
 vacpack sign dist/myapp --mode sign --tool cosign

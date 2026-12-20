@@ -10,7 +10,7 @@ from vacpack import PackConfig, pack
 
 config = PackConfig(
     app_name="myapp",
-    python_module="myapp.cli",
+    module="myapp.cli",
     target="linux-x64",
     staging_dir=Path("build/staging"),
     archive_output=Path("dist/myapp-linux-x64.tar.gz"),

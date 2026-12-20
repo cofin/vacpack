@@ -82,10 +82,10 @@ Appending payload bytes after `__LINKEDIT` on macOS breaks `codesign` and causes
   - `assemble_onefile` automatically selects Mach-O `__VACPACK`/`__payload` injection for `darwin` targets and EOF append for `linux`/`windows`.
   - `verify_onefile_trailer` and `extract_payload_archive` automatically resolve ELF EOF, Mach-O `__VACPACK`/`__payload`, and PE `DataDirectory[4]` bounds.
   - CLI adds `vacpack sign <artifact>` and `vacpack verify --check-signature <binary>`.
-- **Multi-OS Build & CI (`Makefile`, `verify_wheels.py`, `ci.yml`, `release.yml`)**:
+- **Multi-OS Build & CI (`Makefile`, `verify_wheels.py`, `ci.yml`, `ci-full.yml`, `release.yml`)**:
   - `make build-launchers` builds all 6 native binaries (`linux/{amd64,arm64}`, `darwin/{amd64,arm64}`, `windows/{amd64,arm64}`).
   - `verify_wheels.py --require-launchers` verifies all 6 launchers (including `.exe` for Windows) and allows optional extra `Requires-Dist` lines only when gated by `; extra ==`.[^verify_wheels]
-  - `ci.yml` runs Python unit tests and native Go launcher tests + real onefile round-trip on Ubuntu, macOS (`codesign --verify`), and Windows runners.
+  - `ci.yml` runs path-gated Linux quality, canary (Python 3.13 + Go launcher + 6-target cross-compile), boundary Python matrix, and wheel verification; opt-in `ci-full.yml` (`workflow_dispatch` or `full-ci`/`macos`/`windows` PR labels) runs native macOS (`codesign --verify`), Windows, and full Python 3.9–3.15/3.14t matrices.
 
 ### Non-Goals / Out-of-Scope
 

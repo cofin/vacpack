@@ -4,7 +4,7 @@ __all__ = ("VacpackError", "VacpackIntegrityError")
 
 
 class VacpackError(RuntimeError):
-    """Raised when standalone packaging, stub resolution, or launcher assembly fails."""
+    """Raised when standalone packaging, launcher resolution, or assembly fails."""
 
 
 class VacpackIntegrityError(VacpackError):

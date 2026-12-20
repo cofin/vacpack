@@ -11,23 +11,24 @@ Define build settings in `pyproject.toml` and load them with `PackConfig.from_py
 app_name = "myapp"
 module = "myapp.cli"
 target = "linux-x64"
-onefile = "dist/myapp"
-archive = "dist/myapp-linux-x64.tar.gz"
-compile_bytecode = true
+project_dir = "."
+onefile_output = "dist/myapp"
+archive_output = "dist/myapp-linux-x64.tar.gz"
+compile_bytecode = "checked-hash"
 
 [tool.vacpack.python]
 version = "3.13"
-project_dir = "."
 
 [tool.vacpack.assets]
-build_command = ["npm", "run", "build"]
-mounts = [{ source = "frontend/dist", target = "static" }]
+build_commands = [["npm", "run", "build"]]
+mounts = { "frontend/dist" = "static" }
 
-[tool.vacpack.runtimes.bun]
+[[tool.vacpack.runtimes]]
+name = "bun"
 version = "1.5.0"
 
 [tool.vacpack.sign]
-mode = "ad-hoc"
+mode = "adhoc"
 ```
 
 On Python 3.11+, `TomlReader` uses stdlib `tomllib`. On Python 3.9–3.10, install `vacpack[toml]` (`tomli`).

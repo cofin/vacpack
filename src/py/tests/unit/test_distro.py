@@ -12,8 +12,6 @@ import pytest
 from vacpack.config import PackConfig, PythonConfig
 from vacpack.distro import (
     PBS_SUPPORTED_VERSIONS,
-    ArchiveExtractor,
-    DistributionStager,
     find_site_packages,
     install_dependencies,
     resolve_pbs_pin,
@@ -159,6 +157,3 @@ def test_install_dependencies_constructs_uv_command_and_checks_cross_target(
     wrong_wheel.write_bytes(b"PK\x03\x04")
     with pytest.raises(VacpackError, match="not compatible with target"):
         install_dependencies(site_packages, target, spec.with_overrides(wheel=wrong_wheel))
-
-    assert ArchiveExtractor is not None
-    assert DistributionStager is not None

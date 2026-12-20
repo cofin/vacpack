@@ -166,6 +166,12 @@ class MachOBinary:
         return None
 
     @staticmethod
+    def _adhoc_signature_size(code_limit: int, identifier: str, page_size: int = _DEFAULT_PAGE_SIZE) -> int:
+        ident_len = len(identifier.encode("utf-8")) + 1
+        n_code_slots = (code_limit + page_size - 1) // page_size
+        return 20 + 88 + ident_len + (n_code_slots * _SHA256_SIZE)
+
+    @staticmethod
     def build_adhoc_signature(
         binary_bytes: bytes,
         *,
@@ -405,15 +411,7 @@ class MachOBinary:
         sig_pad = (_align_up(len(body), _SIG_ALIGN) - len(body)) if adhoc_sign else 0
         body.extend(b"\x00" * sig_pad)
         sig_off = len(body)
-        sig_len = (
-            len(
-                cls.build_adhoc_signature(
-                    bytes(body), identifier=identifier, exec_seg_base=text_fileoff, exec_seg_limit=text_filesize
-                )
-            )
-            if adhoc_sign
-            else 0
-        )
+        sig_len = cls._adhoc_signature_size(sig_off, identifier) if adhoc_sign else 0
         new_le_filesize = len(le_data) + sig_pad + sig_len
         new_le_vmsize = max(le_vmsize, _align_up(new_le_filesize, page_align))
         struct.pack_into(f"{endian}QQ", new_linkedit_cmd, 24, vacpack_vmaddr + vacpack_aligned_size, new_le_vmsize)

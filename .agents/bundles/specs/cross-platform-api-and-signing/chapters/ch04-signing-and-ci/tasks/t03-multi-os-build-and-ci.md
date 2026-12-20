@@ -65,7 +65,7 @@ Update `Makefile`, `tools/scripts/verify_wheels.py`, `.github/workflows/ci.yml`,
 
 - `Makefile`: `build-launchers` builds all 6 static binaries (`vacpack-launcher-linux-amd64`, `vacpack-launcher-linux-arm64`, `vacpack-launcher-darwin-amd64`, `vacpack-launcher-darwin-arm64`, `vacpack-launcher-windows-amd64.exe`, `vacpack-launcher-windows-arm64.exe`) and writes `SHA256SUMS`.
 - `tools/scripts/verify_wheels.py`: expand `_REQUIRED_LAUNCHERS` to check all 6 launcher filenames (including `.exe` for Windows); `_check_metadata` optional-extra allowance was already landed in `ch01:t04`.
-- `.github/workflows/ci.yml`: keep SHA-pinned actions and `zizmor --offline` clean; add `macos-15` (arm64) and `windows-latest` jobs running `pytest` + `go test -race ./...` + native onefile round-trip (and `codesign --verify` on macOS).
+- `.github/workflows/ci.yml` & `.github/workflows/ci-full.yml`: keep SHA-pinned actions and `zizmor --offline` clean; run fast Linux-only scope-gated canary + boundary Python matrix + 6-target Go cross-compilation in `ci.yml`, and opt-in `macos-15` (`codesign --verify`) + `windows-latest` + full Python 3.9–3.15/3.14t matrix in `ci-full.yml` (`workflow_dispatch` or `full-ci`/`macos`/`windows` labels), plus `cache-cleanup.yml` on PR close.
 - `.github/workflows/release.yml`: build all 6 launchers before `uv build`, validate with `verify_wheels.py --require-launchers`, and attach all 6 launchers + `SHA256SUMS` to GitHub Releases.
 
 ## Test Matrix

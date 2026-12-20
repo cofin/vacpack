@@ -70,7 +70,7 @@ tags:
 
 ## 1. Specification, Context & Provenance
 
-`vacpack` currently packs pre-staged Linux `x86_64`/`aarch64` glibc directories into `.tar.gz` archives and EOF-appended onefile executables, caching runtimes under `~/.<app>/runtime`.[^targets][^bundler][^cache] Downstream Python frameworks and applications (Litestar/Vite fullstack apps, Vertebra builds, and enterprise CLI tools) need one zero-dependency packager that runs natively on Linux, macOS, and Windows, stages base Python distributions and wheels without requiring Rust or Go at package time, integrates cleanly with frontend asset builds and optional SSR JS runtimes, and produces signed binaries that pass Apple Silicon code signing and Windows Authenticode checks.[^pyproject][^arch_doc]
+`vacpack` packs Python runtimes, locked `uv` dependencies, static assets, and optional companion runtimes across Linux (glibc/musl), macOS, and Windows into deterministic `.tar.gz` archives and single-file executables cached under each OS's standard user cache directory.[^targets][^bundler][^cache] Downstream Python frameworks and applications (Litestar/Vite fullstack apps, Vertebra builds, and enterprise CLI tools) use this zero-dependency packager without requiring Rust or Go at package time, producing signed binaries that pass Apple Silicon code signing and Windows Authenticode checks.[^pyproject][^arch_doc]
 
 ## 2. Requirements, Concrete Contracts & Architecture
 
@@ -134,7 +134,7 @@ Checklist (`[18/18 files documented]`):
 | Requirement | Owning Chapter | Owning Task(s) | Verification |
 | :--- | :--- | :--- | :--- |
 | R1 (8 targets, aliases, OS cache dirs) | `ch01-api-config-and-targets` | `ch01:t01` | `test_targets.py`, `test_runtime_cache.py` |
-| R2 (API, `[tool.vacpack]`, plugins, Hatch) | `ch01-api-config-and-targets` | `ch01:t02`, `ch01:t03`, `ch01:t04` | `test_config.py`, `test_spec.py`, `test_plugins.py`, `test_packer.py`, `test_hatch_integration.py` |
+| R2 (API, `[tool.vacpack]`, plugins, Hatch) | `ch01-api-config-and-targets` | `ch01:t02`, `ch01:t03`, `ch01:t04` | `test_config.py`, `test_plugins.py`, `test_packer.py`, `extensions/test_hatch.py` |
 | R3 (Python distro, `uv`, assets, `bun`/`node`, compat) | `ch02-distro-assets-and-runtimes` | `ch02:t01`, `ch02:t02`, `ch02:t03`, `ch02:t04` | `test_distro.py`, `test_assets.py`, `test_runtimes.py`, `test_compat.py`, `test_cli.py` |
 | R4 (Cross-platform Go launcher) | `ch03-cross-platform-launcher` | `ch03:t01`, `ch03:t02`, `ch03:t03` | `go test -race ./...` (`env_test.go`, `tar_extract_test.go`, `trailer_format_test.go`) |
 | R5 (Mach-O, PE, signing, multi-OS CI, docs) | `ch04-signing-and-ci` | `ch04:t01`, `ch04:t02`, `ch04:t03`, `ch04:t04` | `test_macho.py`, `test_pe.py`, `test_signing.py`, `test_tools.py`, `make docs`, `flow okf validate` |

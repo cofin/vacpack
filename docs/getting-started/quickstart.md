@@ -15,5 +15,5 @@ uv run --no-sync python docs/examples/pack_and_verify.py
 Expected output:
 
 ```text
-Verified demo (3.13) payload_size=...
+Verified demo (<sha256>...) -> app=demo
 ```

@@ -4,7 +4,7 @@ When a single-file executable runs, the launcher extracts the embedded payload i
 
 ## Default Cache Locations
 
-`vacpack` uses OS-standard cache directories matching Go's `os.UserCacheDir()`:
+`vacpack` uses each operating system's standard user cache directory:
 
 | Platform | Default Runtime Base |
 | :--- | :--- |

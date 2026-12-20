@@ -1,10 +1,12 @@
 """Unit tests verifying CLI reference synchronization and runnable documentation examples."""
 
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 from tools.docs.generate_cli_docs import render_cli_markdown
+from vacpack.config import PackConfig, TomlReader
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 
@@ -20,6 +22,21 @@ def test_user_docs_have_no_retired_terms() -> None:
         text = path.read_text(encoding="utf-8")
         assert "build-stub" not in text, f"Retired 'build-stub' found in {path}"
         assert "~/.<app_name>/runtime" not in text, f"Stale cache path found in {path}"
+
+
+def test_documented_pyproject_example_parses_cleanly(tmp_path: Path) -> None:
+    doc_text = (_REPO_ROOT / "docs" / "usage" / "configuration-and-plugins.md").read_text(encoding="utf-8")
+    match = re.search(r"```toml\n(.*?)```", doc_text, re.DOTALL)
+    assert match is not None
+    parsed = TomlReader.loads(match.group(1))
+    tool_table = parsed["tool"]
+    assert isinstance(tool_table, dict)
+    vacpack_table = tool_table["vacpack"]
+    assert isinstance(vacpack_table, dict)
+    config = PackConfig.from_mapping(vacpack_table, base_dir=tmp_path)
+    assert config.app_name == "myapp"
+    assert config.module == "myapp.cli"
+    assert config.sign.mode == "adhoc"
 
 
 def test_pack_and_verify_example_runs_cleanly() -> None:
