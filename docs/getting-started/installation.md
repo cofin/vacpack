@@ -1,6 +1,6 @@
 # Installation
 
-`vacpack` supports **Python 3.9–3.15** and declares zero runtime dependencies, allowing legacy systems (such as RHEL 8/9, Rocky 9, or Debian 11) to `pip install vacpack` and package modern standalone Linux runtimes. Contributor linting and documentation tooling require Python 3.11+.
+`vacpack` supports **Python 3.9–3.15** and declares zero required runtime dependencies (`dependencies = []`).
 
 ## Using `uv`
 
@@ -14,9 +14,23 @@ uv add vacpack
 pip install vacpack
 ```
 
-## Building Native Launchers from Source
+## Optional Extras
 
-Release wheels embed prebuilt static native launchers for `linux/amd64` and `linux/arm64`. When developing from source, install Go 1.24+ and run:
+- **Hatch build targets (`hatch build -t onefile` / `hatch build -t vacpack`)**:
+
+```bash
+pip install "vacpack[hatch]"
+```
+
+- **Reading `pyproject.toml` on Python 3.9–3.10** (Python 3.11+ uses stdlib `tomllib`):
+
+```bash
+pip install "vacpack[toml]"
+```
+
+## Prebuilt Native Launchers
+
+Release wheels bundle prebuilt native launchers for Linux (`amd64`/`arm64`), macOS (`amd64`/`arm64`), and Windows (`amd64`/`arm64`). When developing from source, build all six launchers with:
 
 ```bash
 make build-launchers

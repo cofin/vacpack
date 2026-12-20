@@ -14,6 +14,10 @@ _REQUIRED_FILES = ("vacpack/py.typed", "vacpack/__metadata__.py")
 _REQUIRED_LAUNCHERS = (
     "vacpack/_launchers/vacpack-launcher-linux-amd64",
     "vacpack/_launchers/vacpack-launcher-linux-arm64",
+    "vacpack/_launchers/vacpack-launcher-darwin-amd64",
+    "vacpack/_launchers/vacpack-launcher-darwin-arm64",
+    "vacpack/_launchers/vacpack-launcher-windows-amd64.exe",
+    "vacpack/_launchers/vacpack-launcher-windows-arm64.exe",
 )
 _FORBIDDEN_PREFIXES = ("tests/", "src/py/tests/", ".agents/")
 _EXTRA_MARKER_RE = re.compile(r"\bextra\s*==")
@@ -73,7 +77,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Verify vacpack wheel contents and zero runtime dependencies.")
     parser.add_argument("wheels", nargs="+", type=Path, help="Wheel archive path(s) to inspect.")
     parser.add_argument(
-        "--require-launchers", action="store_true", help="Require prebuilt Linux amd64/arm64 native launchers."
+        "--require-launchers",
+        action="store_true",
+        help="Require all 6 prebuilt Linux, macOS, and Windows native launchers.",
     )
     args = parser.parse_args(argv)
 

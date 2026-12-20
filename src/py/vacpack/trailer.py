@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any, Final, Optional
 
 from vacpack.exceptions import VacpackIntegrityError
+from vacpack.macho import MachOBinary
+from vacpack.pe import PEBinary
 
 __all__ = (
     "CONFIG_LEN_STRUCT",
@@ -230,19 +232,38 @@ class TrailerCodec:
         )
 
     @staticmethod
-    def verify(binary_path: Path) -> TrailerInfo:
+    def _locate_region(binary_path: Path, file_size: int) -> tuple[int, int]:
+        if MachOBinary.is_macho64(binary_path):
+            region = MachOBinary.find_payload_region(binary_path)
+            if region is None:
+                msg = f"Missing Mach-O __VACPACK/__payload section in {binary_path}"
+                raise VacpackIntegrityError(msg)
+            start, size = region
+            if size <= 0 or start < 0 or start + size > file_size:
+                msg = f"Mach-O __VACPACK/__payload region exceeds file bounds in {binary_path}"
+                raise VacpackIntegrityError(msg)
+            return start, start + size
+        if PEBinary.is_pe64(binary_path):
+            pe_end = PEBinary.find_trailer_end(binary_path)
+            if pe_end is not None:
+                return 0, pe_end
+        return 0, file_size
+
+    @classmethod
+    def verify(cls, binary_path: Path) -> TrailerInfo:
         """Parse and verify the trailer, config block, and payload SHA-256 of a onefile binary."""
         if not binary_path.is_file():
             msg = f"Onefile executable does not exist: {binary_path}"
             raise VacpackIntegrityError(msg)
         file_size = binary_path.stat().st_size
+        region_start, region_end = cls._locate_region(binary_path, file_size)
         min_size = TRAILER_SIZE + CONFIG_LEN_SIZE
-        if file_size < min_size:
+        if region_end - region_start < min_size:
             msg = f"Executable too small ({file_size} bytes) for VACPCK01 trailer"
             raise VacpackIntegrityError(msg)
 
         with binary_path.open("rb") as stream:
-            trailer_start = file_size - TRAILER_SIZE
+            trailer_start = region_end - TRAILER_SIZE
             stream.seek(trailer_start)
             magic, payload_size, expected_digest = TRAILER_STRUCT.unpack(stream.read(TRAILER_SIZE))
             if magic != TRAILER_MAGIC:
@@ -252,7 +273,7 @@ class TrailerCodec:
             config_len_start = trailer_start - CONFIG_LEN_SIZE
             stream.seek(config_len_start)
             (config_size,) = CONFIG_LEN_STRUCT.unpack(stream.read(CONFIG_LEN_SIZE))
-            if config_size == 0 or config_size > MAX_CONFIG_SIZE or config_size > config_len_start:
+            if config_size == 0 or config_size > MAX_CONFIG_SIZE or config_size > config_len_start - region_start:
                 msg = f"Invalid launch config size {config_size} in {binary_path}"
                 raise VacpackIntegrityError(msg)
 
@@ -260,7 +281,7 @@ class TrailerCodec:
             stream.seek(config_start)
             config = LaunchConfig.from_json_bytes(stream.read(config_size))
 
-            if payload_size == 0 or payload_size > config_start:
+            if payload_size == 0 or payload_size > config_start - region_start:
                 msg = f"Invalid payload size {payload_size} in {binary_path}"
                 raise VacpackIntegrityError(msg)
 

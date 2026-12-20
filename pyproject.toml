@@ -163,6 +163,7 @@ split-on-trailing-comma = false
 "src/py/vacpack/assets.py" = ["S603"]
 "src/py/vacpack/cli.py" = ["T201"]
 "src/py/vacpack/distro.py" = ["S310", "S603"]
+"src/py/vacpack/signing.py" = ["S603"]
 "src/py/tests/**" = ["S101", "PLR2004", "SLF001", "D", "ANN", "S603", "S607"]
 "tools/**" = ["T201", "S603", "S607", "D", "INP001"]
 

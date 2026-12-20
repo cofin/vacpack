@@ -46,7 +46,17 @@ from vacpack.elf import (
     verify_elf_glibc_ceiling,
 )
 from vacpack.exceptions import VacpackError, VacpackIntegrityError
+from vacpack.macho import (
+    MACHO_SECTION_NAME,
+    MACHO_SEGMENT_NAME,
+    MachOBinary,
+    build_adhoc_code_signature,
+    find_macho_payload_region,
+    inject_macho_payload,
+    is_macho64,
+)
 from vacpack.packer import Packer, pack
+from vacpack.pe import PEBinary, find_pe_trailer_end, is_pe64
 from vacpack.plugins import (
     PLUGIN_ENTRYPOINT_GROUP,
     BaseVacpackPlugin,
@@ -72,6 +82,7 @@ from vacpack.runtimes import (
     resolve_runtime_pin,
     stage_companion_runtimes,
 )
+from vacpack.signing import ArtifactSigner, SignatureReport, sign_artifact, sign_staged_macho_binaries, verify_signature
 from vacpack.targets import (
     PBS_CPYTHON_VERSION,
     PBS_RELEASE_TAG,
@@ -102,6 +113,8 @@ __all__ = (
     "BUN_DEFAULT_VERSION",
     "CONFIG_LEN_STRUCT",
     "DEFAULT_PYTHON_RELPATH",
+    "MACHO_SECTION_NAME",
+    "MACHO_SEGMENT_NAME",
     "MAX_CONFIG_SIZE",
     "NODE_DEFAULT_VERSION",
     "PBS_CPYTHON_VERSION",
@@ -117,6 +130,7 @@ __all__ = (
     "TRAILER_STRUCT",
     "ArchiveExtractor",
     "ArtifactPin",
+    "ArtifactSigner",
     "AssetSpec",
     "AssetStager",
     "BaseVacpackPlugin",
@@ -124,7 +138,9 @@ __all__ = (
     "DistributionStager",
     "ElfInspector",
     "LaunchConfig",
+    "MachOBinary",
     "OnefileBundler",
+    "PEBinary",
     "PackConfig",
     "PackContext",
     "PackResult",
@@ -139,6 +155,7 @@ __all__ = (
     "RuntimeSpec",
     "RuntimeStager",
     "SignConfig",
+    "SignatureReport",
     "TargetOverride",
     "TargetSpec",
     "TomlReader",
@@ -151,6 +168,7 @@ __all__ = (
     "__version__",
     "archive_distribution",
     "assemble_onefile",
+    "build_adhoc_code_signature",
     "check_staged_glibc",
     "compile_staged_bytecode",
     "default_runtime_base",
@@ -163,11 +181,16 @@ __all__ = (
     "extract_macho_info",
     "extract_payload_archive",
     "extract_pe_machine",
+    "find_macho_payload_region",
+    "find_pe_trailer_end",
     "find_site_packages",
     "format_tauri_sidecar_name",
     "guess_target",
+    "inject_macho_payload",
     "inspect_runtime_environment",
     "install_dependencies",
+    "is_macho64",
+    "is_pe64",
     "load_pack_spec",
     "load_toml_file",
     "pack",
@@ -179,10 +202,13 @@ __all__ = (
     "resolve_target",
     "run_asset_stage",
     "safe_extract_archive",
+    "sign_artifact",
+    "sign_staged_macho_binaries",
     "stage_companion_runtimes",
     "stage_python_distribution",
     "verify_elf_glibc_ceiling",
     "verify_file_sha256",
     "verify_onefile_trailer",
+    "verify_signature",
     "verify_staged_compat",
 )

@@ -35,12 +35,16 @@ def test_verify_wheel_accepts_valid_wheel_and_rejects_leaks_or_deps(tmp_path: Pa
     }
     valid_wheel = _write_wheel(tmp_path / "vacpack-0.1.0-py3-none-any.whl", valid_entries)
     assert verify_wheel(valid_wheel) == []
-    assert len(verify_wheel(valid_wheel, require_launchers=True)) == 2
+    assert len(verify_wheel(valid_wheel, require_launchers=True)) == 6
 
     with_launchers = {
         **valid_entries,
-        "vacpack/_launchers/vacpack-launcher-linux-amd64": b"launcher-amd64",
-        "vacpack/_launchers/vacpack-launcher-linux-arm64": b"launcher-arm64",
+        "vacpack/_launchers/vacpack-launcher-linux-amd64": b"launcher-linux-amd64",
+        "vacpack/_launchers/vacpack-launcher-linux-arm64": b"launcher-linux-arm64",
+        "vacpack/_launchers/vacpack-launcher-darwin-amd64": b"launcher-darwin-amd64",
+        "vacpack/_launchers/vacpack-launcher-darwin-arm64": b"launcher-darwin-arm64",
+        "vacpack/_launchers/vacpack-launcher-windows-amd64.exe": b"launcher-win-amd64",
+        "vacpack/_launchers/vacpack-launcher-windows-arm64.exe": b"launcher-win-arm64",
     }
     launcher_wheel = _write_wheel(tmp_path / "vacpack-launchers.whl", with_launchers)
     assert verify_wheel(launcher_wheel, require_launchers=True) == []

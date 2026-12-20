@@ -14,6 +14,7 @@ from vacpack.distro import DistributionStager
 from vacpack.exceptions import VacpackError
 from vacpack.plugins import PackContext, PluginRegistry, VacpackPlugin
 from vacpack.runtimes import RuntimeStager
+from vacpack.signing import ArtifactSigner
 from vacpack.targets import TargetSpec
 from vacpack.trailer import LaunchConfig
 
@@ -102,6 +103,8 @@ class Packer:
 
         onefile_path: Optional[Path] = None
         onefile_sha256: Optional[str] = None
+        signed = False
+        signature_path: Optional[Path] = None
         if onefile_target is not None:
             launch = ctx.launch_config or LaunchConfig(
                 app_name=spec.app_name,
@@ -118,6 +121,9 @@ class Packer:
             )
             ctx.launch_config = launch
             onefile_path, onefile_sha256 = bundler.assemble(built_archive, onefile_target, launch)
+            sig_report = ArtifactSigner.sign(onefile_path, target, spec.sign)
+            signed = sig_report.signed
+            signature_path = sig_report.signature_path
 
         return PackResult(
             app_name=spec.app_name,
@@ -127,8 +133,8 @@ class Packer:
             archive_sha256=archive_sha256,
             onefile_path=onefile_path,
             onefile_sha256=onefile_sha256,
-            signature_path=None,
-            signed=False,
+            signature_path=signature_path,
+            signed=signed,
         )
 
     @staticmethod
@@ -211,6 +217,9 @@ class Packer:
 
             if spec.verify_compat:
                 CompatibilityChecker.verify_staged(ctx.staging_dir, target, max_glibc=effective_max_glibc)
+
+            if target.os_name == "darwin" and spec.sign.sign_inner_macho:
+                ArtifactSigner.sign_staged_macho(ctx.staging_dir, spec.sign)
 
             result = self._emit_outputs(ctx, bundler)
             for plugin in self._plugins:

@@ -8,8 +8,8 @@ generated:
   by: "flow/setup"
   at: "2026-12-20T18:36:00Z"
 verified:
-  - by: "flow/setup"
-    at: "2026-12-20T18:36:00Z"
+  - by: "agent:flow-executor"
+    at: "2026-12-20T21:30:00Z"
 sources:
   - id: readme
     resource: "repo:README.md"
@@ -22,20 +22,20 @@ sources:
 # Product Definition
 
 <!-- truth: start -->
-vacpack builds hermetic standalone Python executables and relocatable archives.
-One staging pipeline produces a reproducible `.tar.gz` archive and optionally appends it to a prebuilt static launcher stub with a self-describing `VACPCK01` trailer.
-Downstream consumers package apps without installing Go or Rust locally.
+vacpack builds hermetic standalone Python executables and relocatable archives for Linux (gnu and musl), macOS, and Windows.
+One staging pipeline stages a pinned or local Python distribution, locked `uv` dependencies, static frontend assets, and optional companion runtimes (`bun` or `node`) into a reproducible `.tar.gz` archive and optionally seals that payload into a signed single-file executable.
+Downstream consumers package apps via CLI, Python API (`PackSpec`/`pack()`), `VacpackPlugin` entry points, or Hatch (`hatch build -t onefile`) without installing Go or Rust locally.
 <!-- truth: end -->
 
 ## Artifacts
 
-- **Relocatable archive (`.tar.gz`)**: Pinned CPython runtime, locked dependencies, and application code packed reproducibly (`mtime=0` or `SOURCE_DATE_EPOCH`).[^readme]
-- **Single-file executable**: Prebuilt static launcher stub + byte-identical `.tar.gz` + compact JSON launch config + 48-byte `VACPCK01` trailer.[^trailer]
+- **Relocatable archive (`.tar.gz`)**: Pinned or local CPython runtime, locked dependencies, assets, and optional companion runtimes packed reproducibly (`mtime=0` or `SOURCE_DATE_EPOCH`).[^readme]
+- **Single-file executable**: Prebuilt static native launcher + byte-identical `.tar.gz` + compact JSON launch config + 48-byte `VACPCK01` trailer (ELF EOF on Linux, Mach-O `__VACPACK`/`__payload` with ad-hoc or Developer ID signature on macOS, Authenticode-safe PE32+ overlay on Windows).[^trailer]
 
 ## Target Consumers
 
-- Python frameworks and CLI tools (starting with Vertebra) that want offline single-file executables without compiling native launchers at package time.
-- Operators deploying to Linux hosts without host Python, pip, or network access.
+- Python frameworks, fullstack apps, and CLI tools (such as Litestar/Vite apps and Vertebra) that want offline single-file executables without compiling native launchers at package time.
+- Operators deploying to Linux, macOS, or Windows hosts without host Python, pip, or network access.
 
 [^readme]: `README.md`
 [^trailer]: `src/py/vacpack/trailer.py::encode_trailer`

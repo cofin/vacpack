@@ -12,6 +12,7 @@ from typing import Final, Optional, Union
 
 from vacpack.elf import ElfInspector
 from vacpack.exceptions import VacpackError, VacpackIntegrityError
+from vacpack.macho import MachOBinary
 from vacpack.targets import TargetSpec
 from vacpack.trailer import LaunchConfig, TrailerCodec
 
@@ -192,19 +193,23 @@ class OnefileBundler:
 
         out = output_path.resolve()
         out.parent.mkdir(parents=True, exist_ok=True)
-        tmp = out.with_name(f".{out.name}.tmp")
-        try:
-            with tmp.open("wb") as sink:
-                with launcher.open("rb") as launcher_src:
-                    shutil.copyfileobj(launcher_src, sink)
-                with archive_path.open("rb") as archive_src:
-                    shutil.copyfileobj(archive_src, sink)
-                sink.write(trailer_bytes)
-            tmp.chmod(0o755)
-            tmp.replace(out)
-        finally:
-            if tmp.exists():
-                tmp.unlink()
+        if MachOBinary.is_macho64(launcher):
+            section_payload = archive_path.read_bytes() + trailer_bytes
+            MachOBinary.inject_payload(launcher, section_payload, out, identifier=normalized.app_name, adhoc_sign=True)
+        else:
+            tmp = out.with_name(f".{out.name}.tmp")
+            try:
+                with tmp.open("wb") as sink:
+                    with launcher.open("rb") as launcher_src:
+                        shutil.copyfileobj(launcher_src, sink)
+                    with archive_path.open("rb") as archive_src:
+                        shutil.copyfileobj(archive_src, sink)
+                    sink.write(trailer_bytes)
+                tmp.chmod(0o755)
+                tmp.replace(out)
+            finally:
+                if tmp.exists():
+                    tmp.unlink()
 
         exe_digest = self.sha256_bytes(out).hex()
         if write_sha256_sidecar:

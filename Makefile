@@ -19,7 +19,7 @@ GO ?= go
 UV ?= uv
 LAUNCHER_OUT_DIR ?= src/py/vacpack/_launchers
 DIST_DIR ?= dist
-TARGETS ?= linux/amd64 linux/arm64
+TARGETS ?= linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64
 BUMP ?= patch
 
 BLUE := $(shell printf "\033[1;34m")
@@ -165,7 +165,9 @@ build-launchers: ## Cross-compile static native launchers into src/py/vacpack/_l
 	for pair in $(TARGETS); do \
 		os="$${pair%/*}"; \
 		arch="$${pair#*/}"; \
-		out="$(CURDIR)/$(LAUNCHER_OUT_DIR)/vacpack-launcher-$${os}-$${arch}"; \
+		ext=""; \
+		if [ "$${os}" = "windows" ]; then ext=".exe"; fi; \
+		out="$(CURDIR)/$(LAUNCHER_OUT_DIR)/vacpack-launcher-$${os}-$${arch}$${ext}"; \
 		echo "$(INFO) Building $${out}"; \
 		(cd src/go/launcher && CGO_ENABLED=0 GOOS="$${os}" GOARCH="$${arch}" $(GO) build -trimpath -ldflags="-s -w" -o "$${out}" .); \
 	done

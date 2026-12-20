@@ -13,11 +13,14 @@ from tools.scripts.verify_wheels import verify_wheel
 __all__ = ("main",)
 
 _SMOKE_IMPORT_CODE = (
-    "import importlib.resources, vacpack, vacpack.__metadata__ as m; "
-    "import vacpack.bundler, vacpack.cli, vacpack.elf, vacpack.exceptions, "
-    "vacpack.runtime_cache, vacpack.targets, vacpack.trailer; "
+    "import importlib.resources, sys, vacpack, vacpack.__metadata__ as m; "
+    "import vacpack.assets, vacpack.bundler, vacpack.cli, vacpack.compat, vacpack.config, "
+    "vacpack.distro, vacpack.elf, vacpack.exceptions, vacpack.macho, vacpack.packer, "
+    "vacpack.pe, vacpack.plugins, vacpack.runtime_cache, vacpack.runtimes, vacpack.signing, "
+    "vacpack.targets, vacpack.trailer; "
     "assert m.__project__ == 'vacpack'; "
     "assert m.__version__ == vacpack.__version__; "
+    "assert 'hatchling' not in sys.modules; "
     "assert importlib.resources.files('vacpack').joinpath('py.typed').is_file()"
 )
 

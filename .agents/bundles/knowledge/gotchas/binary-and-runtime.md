@@ -1,38 +1,31 @@
 ---
 type: gotcha
 title: "Binary & Runtime Gotchas"
-description: "Non-obvious operational footguns in onefile assembly, cross-host target detection, and launcher extraction."
+description: "Non-obvious operational footguns in cross-platform onefile assembly, Mach-O/PE signing, tar confinement, and uv_build wheels."
 status: stable
-tags: [gotchas, binary, security, runtime]
+tags: [gotchas, binary, security, runtime, signing]
 generated:
   by: "flow/setup"
   at: "2026-12-20T18:45:00Z"
 verified:
-  - by: "agent:flow-setup"
-    at: "2026-12-20T18:45:00Z"
-    commit: "9305321"
+  - by: "agent:flow-executor"
+    at: "2026-12-20T21:30:00Z"
 sources:
   - id: readme
     resource: "repo:README.md"
-    title: "Binary layout and strip warning"
+    title: "Binary layout and usage"
   - id: py_compile
     resource: "repo:Makefile"
-    title: "Static launcher stripping flags in Makefile"
-  - id: py_guess
-    resource: "repo:src/py/vacpack/targets.py::guess_target"
-    title: "Linux-only host target detection"
-  - id: py_launcher
-    resource: "repo:src/py/vacpack/bundler.py::resolve_launcher_binary"
-    title: "Bundled launcher lookup"
+    title: "Static 6-launcher build flags in Makefile"
+  - id: py_macho
+    resource: "repo:src/py/vacpack/macho.py::MachOBinary"
+    title: "Mach-O __LINKEDIT and ad-hoc signing invariants"
+  - id: py_pe
+    resource: "repo:src/py/vacpack/pe.py::PEBinary"
+    title: "PE Authenticode 0-7 zero-pad probe"
   - id: go_extract
-    resource: "repo:src/go/launcher/main.go::extractTarSafely"
-    title: "Two-pass symlink confinement"
-  - id: go_ssl
-    resource: "repo:src/go/launcher/main.go::resolveDefaultSSLCertFile"
-    title: "CA bundle fallback order"
-  - id: py_prune
-    resource: "repo:src/py/vacpack/runtime_cache.py::prune_runtime_cache"
-    title: "Cache prune retention rules"
+    resource: "repo:src/go/launcher/tar_extract.go::extractTarSafely"
+    title: "Two-pass symlink and Windows tar confinement"
   - id: pyproject
     resource: "repo:pyproject.toml"
     title: "uv_build source-exclude and wheel-exclude configuration"
@@ -41,29 +34,24 @@ sources:
 # Binary & Runtime Gotchas
 
 <!-- truth: start -->
-- Never run `strip` or `objcopy` on an assembled onefile binary; strip only the Go stub via `-ldflags="-s -w"`.
-- `guess_target()` raises `VacpackError` on macOS and non-Linux hosts; pass an explicit Linux target triple in tests and cross-builds.
+- Never run `strip` or `objcopy` on an assembled Linux ELF onefile binary; strip only the Go launcher via `-ldflags="-s -w"`.
+- On macOS Apple Silicon (`darwin-arm64`), `__LINKEDIT` MUST remain the final Mach-O segment and a valid `LC_CODE_SIGNATURE` (ad-hoc or Developer ID) MUST be present or the kernel kills execution with `SIGKILL (137)`.
+- On Windows Authenticode-signed PE binaries, never trim trailing `0x00` bytes blindly before `DataDirectory[4]`: a payload SHA-256 digest can end in `0x00`, so always probe `pad` in `0..7` checking both zero padding bytes and `VACPCK01` magic.
 - `src/py/vacpack/_launchers/` is gitignored; local `assemble_onefile()` calls require `make build-launchers` or an explicit `launcher_path`.
-- `extractTarSafely` validates symlinks both on creation and again after extraction finishes to block chained relative escapes.
-- `resolveDefaultSSLCertFile` falls back to bundled `certifi/cacert.pem` only when `SSL_CERT_FILE` is unset/empty and no system CA path exists.
-- Anchor `uv_build` root `source-exclude` globs with `/` (`/.cache/**`, `/.agents/**`) and keep `**/SHA256SUMS` in `wheel-exclude`; unanchored `.cache/**` matches `~/.cache/uv/sdists-v11/` and produces an empty wheel from sdist.
+- Anchor `uv_build` root `source-exclude` globs with `/` (`/.cache/**`, `/.agents/**`) and keep `**/SHA256SUMS` in `wheel-exclude`.
 <!-- truth: end -->
 
 ## Footguns & Mitigations
 
-- **Stripping assembled executables destroys the trailer**: `strip` and `objcopy` rewrite ELF sections and discard bytes appended after EOF, corrupting the `.tar.gz` payload and `VACPCK01` trailer.[^readme] Strip the static launcher beforehand with `-ldflags="-s -w"` in `make build-launchers`.[^py_compile]
-- **Host target detection fails on macOS**: `guess_target()` intentionally requires `platform.system().lower() == "linux"`.[^py_guess] On macOS workstations, always pass `target="x86_64-unknown-linux-gnu"` or `target="aarch64-unknown-linux-gnu"` to `resolve_target` and `assemble_onefile`.
-- **Missing bundled launchers in local checkouts**: `src/py/vacpack/_launchers/` is gitignored and built during release packaging; `resolve_launcher_binary` raises `VacpackError` unless `make build-launchers` has populated `_launchers/` or the caller passes `explicit_launcher` / `--launcher`.[^py_launcher]
-- **Multi-hop relative symlink escapes**: A relative symlink created early in a tar stream can point through a later symlink outside the staging root. `extractTarSafely` runs `verifySymlinkWithin` immediately on creation and again in a post-loop pass over `createdSymlinks` (capped at 40 hops).[^go_extract]
-- **TLS CA bundle precedence**: `buildPythonEnv` preserves a non-empty caller `SSL_CERT_FILE`. Otherwise `resolveDefaultSSLCertFile` probes five Linux system CA paths first and falls back to bundled `certifi/cacert.pem` only if none exist.[^go_ssl]
-- **Cache pruning preserves unknown entries**: `prune_runtime_cache` removes inactive `runtime-cas` directories, inactive `.lock` files, and `.extract-*` orphan directories, while leaving unrecognized (`other`) entries intact.[^py_prune]
-- **`uv_build` unanchored `source-exclude` produces empty wheels from sdist**: When `uv build` unpacks an sdist into `~/.cache/uv/sdists-v11/`, an unanchored `source-exclude` pattern such as `.cache/**` matches the temp build root and drops every module from the wheel. Always anchor root-only excludes with a leading slash (`/.cache/**`, `/.agents/**`, `/.github/**`, `/docs/**`, `/tools/**`, `/site/**`), and keep `**/SHA256SUMS` in `wheel-exclude` so stub checksum files downloaded in `release.yml` never leak into the wheel.[^pyproject]
+- **Stripping assembled ELF executables destroys the trailer**: `strip` and `objcopy` discard bytes after EOF.[^readme] Strip the static launcher beforehand with `-ldflags="-s -w"` in `make build-launchers`.[^py_compile]
+- **Mach-O `__LINKEDIT` and `CS_CodeDirectory` layout**: `MachOBinary.inject_payload` strips stale `LC_CODE_SIGNATURE`, inserts `__VACPACK`/`__payload` immediately before `__LINKEDIT`, shifts all 9 offset-bearing load commands by the page-aligned delta (`0x4000` arm64 / `0x1000` x86_64), and emits an 88-byte big-endian `CS_CodeDirectory` v`0x20400` header (`>IIIIIIIIIBBBBIIIIQQQQ`).[^py_macho]
+- **PE Authenticode padding vs digests ending in `0x00`**: `PEBinary.find_trailer_end` and Go `locatePEBounds` check `pad` in `0..7` requiring both all `0x00` padding bytes and `VACPCK01` magic at `cert_offset - pad - 48`.[^py_pe]
+- **Multi-hop relative symlink escapes & Windows tar hazards**: `extractTarSafely` rejects Windows drive letters, UNC paths, reserved device names (`CON`..`LPT9`), and trailing dots/spaces on ALL OSes, and runs two-pass `verifySymlinkWithin` (40-hop cap).[^go_extract]
+- **`uv_build` unanchored `source-exclude` produces empty wheels from sdist**: Always anchor root-only excludes with a leading slash (`/.cache/**`, `/.agents/**`, `/.github/**`, `/docs/**`, `/tools/**`, `/site/**`) and keep `**/SHA256SUMS` in `wheel-exclude`.[^pyproject]
 
 [^readme]: `README.md`
 [^py_compile]: `Makefile`
-[^py_guess]: `src/py/vacpack/targets.py::guess_target`
-[^py_launcher]: `src/py/vacpack/bundler.py::resolve_launcher_binary`
-[^go_extract]: `src/go/launcher/main.go::extractTarSafely`
-[^go_ssl]: `src/go/launcher/main.go::resolveDefaultSSLCertFile`
-[^py_prune]: `src/py/vacpack/runtime_cache.py::prune_runtime_cache`
+[^py_macho]: `src/py/vacpack/macho.py::MachOBinary`
+[^py_pe]: `src/py/vacpack/pe.py::PEBinary`
+[^go_extract]: `src/go/launcher/tar_extract.go::extractTarSafely`
 [^pyproject]: `pyproject.toml`

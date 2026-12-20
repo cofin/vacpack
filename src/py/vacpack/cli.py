@@ -9,10 +9,21 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Optional, cast
 
-from vacpack.config import AssetSpec, BytecodeMode, PackSpec, PythonDistSpec, RuntimeSpec, parse_glibc_version
+from vacpack.config import (
+    AssetSpec,
+    BytecodeMode,
+    PackSpec,
+    PythonDistSpec,
+    RuntimeSpec,
+    SignConfig,
+    SignMode,
+    parse_glibc_version,
+)
 from vacpack.exceptions import VacpackError
 from vacpack.packer import Packer
 from vacpack.runtime_cache import RuntimeCache
+from vacpack.signing import ArtifactSigner
+from vacpack.targets import TargetSpec
 from vacpack.trailer import TrailerCodec
 
 __all__ = ("CliApp", "main")
@@ -24,7 +35,30 @@ class CliApp:
     __slots__ = ()
 
     @staticmethod
-    def build_parser() -> argparse.ArgumentParser:
+    def _configure_sign_parser(sign_cmd: argparse.ArgumentParser) -> None:
+        sign_cmd.add_argument("artifact", type=Path, help="Path to the executable or archive to sign.")
+        sign_cmd.add_argument("--target", default=None, help="Target triple or alias (defaults to active host).")
+        sign_cmd.add_argument("--mode", choices=("auto", "adhoc", "sign", "none"), default="sign", help="Signing mode.")
+        sign_cmd.add_argument("--identity", default=None, help="Signing identity, certificate name, or key path.")
+        sign_cmd.add_argument(
+            "--tool", default=None, help="Explicit signing tool (codesign, signtool, osslsigncode, cosign, gpg)."
+        )
+        sign_cmd.add_argument("--entitlements", type=Path, default=None, help="macOS entitlements plist path.")
+        sign_cmd.add_argument("--notarize", action="store_true", help="Submit macOS binary to xcrun notarytool.")
+        sign_cmd.add_argument("--notary-profile", default=None, help="Keychain profile name for notarytool.")
+        sign_cmd.add_argument("--timestamp-url", default=None, help="RFC 3161 timestamp server URL.")
+
+    @staticmethod
+    def _configure_runtime_parser(runtime_cmd: argparse.ArgumentParser) -> None:
+        runtime_cmd.add_argument("action", choices=("status", "prune"))
+        runtime_cmd.add_argument("--app-name", required=True, help="Application name owning the runtime cache.")
+        runtime_cmd.add_argument("--env-prefix", default=None, help="Override the environment variable prefix.")
+        runtime_cmd.add_argument(
+            "--dry-run", action="store_true", help="Preview cache deletions without removing files."
+        )
+
+    @classmethod
+    def build_parser(cls) -> argparse.ArgumentParser:
         """Construct the top-level ``vacpack`` argument parser."""
         parser = argparse.ArgumentParser(
             prog="vacpack", description="Build standalone Python executables and relocatable archives."
@@ -111,15 +145,12 @@ class CliApp:
         verify_cmd.add_argument(
             "--extract-archive", type=Path, default=None, help="Write the embedded .tar.gz archive to this path."
         )
-
-        runtime_cmd = sub.add_parser("runtime", help="Inspect or prune extracted runtime caches.")
-        runtime_cmd.add_argument("action", choices=("status", "prune"))
-        runtime_cmd.add_argument("--app-name", required=True, help="Application name owning the runtime cache.")
-        runtime_cmd.add_argument("--env-prefix", default=None, help="Override the environment variable prefix.")
-        runtime_cmd.add_argument(
-            "--dry-run", action="store_true", help="Preview cache deletions without removing files."
+        verify_cmd.add_argument(
+            "--check-signature", action="store_true", help="Also verify the native or detached signature."
         )
 
+        cls._configure_sign_parser(sub.add_parser("sign", help="Sign a standalone executable or release artifact."))
+        cls._configure_runtime_parser(sub.add_parser("runtime", help="Inspect or prune extracted runtime caches."))
         return parser
 
     @staticmethod
@@ -252,7 +283,25 @@ class CliApp:
                     if args.extract_archive is not None
                     else TrailerCodec.verify(args.binary)
                 )
-                print(json.dumps(asdict(info), indent=2))
+                payload = asdict(info)
+                if args.check_signature:
+                    sig_report = ArtifactSigner.verify(args.binary)
+                    payload["signature"] = asdict(sig_report)
+                print(json.dumps(payload, indent=2, default=str))
+                return 0
+            if args.command == "sign":
+                target = TargetSpec.resolve(args.target)
+                sign_cfg = SignConfig(
+                    mode=cast("SignMode", args.mode),
+                    identity=args.identity,
+                    tool=args.tool,
+                    entitlements=args.entitlements,
+                    notarize=args.notarize,
+                    notary_profile=args.notary_profile,
+                    timestamp_url=args.timestamp_url,
+                )
+                sig_report = ArtifactSigner.sign(args.artifact, target, sign_cfg)
+                print(json.dumps(asdict(sig_report), indent=2, default=str))
                 return 0
             if args.command == "runtime":
                 cache = RuntimeCache(args.app_name, env_prefix=args.env_prefix)

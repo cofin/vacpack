@@ -1,6 +1,19 @@
 # Single-File Executables
 
-`assemble_onefile` writes `<launcher> + <archive.tar.gz> + <launch_config_json> + <config_len_u32> + <48-byte VACPCK01 trailer>` atomically via a temporary sibling file and `os.replace`, and optionally emits `<output>.sha256`.
+`vacpack` builds standalone executables across Linux, macOS, and Windows using the high-level `PackSpec` / `pack()` API or the low-level `OnefileBundler` / `assemble_onefile()` primitives.
+
+## High-Level API (`[tool.vacpack]` or `PackSpec`)
+
+```python
+from pathlib import Path
+from vacpack import PackSpec, pack
+
+spec = PackSpec.from_pyproject(Path("."))
+result = pack(spec)
+print(result.onefile_path, result.signed)
+```
+
+## Low-Level Assembly
 
 ```python
 from pathlib import Path
@@ -10,13 +23,19 @@ cfg = LaunchConfig(
     app_name="myapp",
     python_module="myapp.cli",
     python_minor="3.13",
+    path_prepend=("runtimes/bun",),
+    extra_env=(("APP_ENV", "production"),),
 )
 binary_path, digest = assemble_onefile(
-    Path("dist/myapp-linux-amd64.tar.gz"),
+    Path("dist/myapp-x86_64-unknown-linux-gnu.tar.gz"),
     Path("dist/myapp"),
     cfg,
     target="x86_64-unknown-linux-gnu",
 )
 ```
 
-Do not run `strip` or `objcopy` on the assembled executable — those tools discard appended bytes after ELF sections.
+## Native Container & Signing Notes
+
+- **Linux (ELF)**: Payload and `VACPCK01` trailer are appended at EOF. Do not run `strip` or `objcopy` on the assembled executable. Sign with detached `cosign` or `gpg` signatures via `vacpack sign`.
+- **macOS (Mach-O)**: Payload and `VACPCK01` trailer are injected into `LC_SEGMENT_64(__VACPACK)` / `section_64(__payload)` immediately before `__LINKEDIT`, with an Apple-format ad-hoc `LC_CODE_SIGNATURE` embedded automatically for Apple Silicon compatibility. Re-sign with Developer ID via `vacpack sign --mode sign --identity ...`.
+- **Windows (PE32+)**: Payload and `VACPCK01` trailer are appended before the Authenticode Certificate Table (`DataDirectory[4]`), so signing with `signtool` or `osslsigncode` preserves payload verification.

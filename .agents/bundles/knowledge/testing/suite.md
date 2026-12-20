@@ -8,60 +8,59 @@ generated:
   by: "flow/setup"
   at: "2026-12-20T18:45:00Z"
 verified:
-  - by: "agent:flow-setup"
-    at: "2026-12-20T18:45:00Z"
-    commit: "9305321"
+  - by: "agent:flow-executor"
+    at: "2026-12-20T21:30:00Z"
 sources:
   - id: test_trailer
     resource: "repo:src/py/tests/unit/test_trailer.py"
     title: "Trailer round-trip tests"
   - id: test_targets
     resource: "repo:src/py/tests/unit/test_targets.py"
-    title: "Target resolution tests"
+    title: "8-target resolution tests"
   - id: test_cache
     resource: "repo:src/py/tests/unit/test_runtime_cache.py"
-    title: "Runtime cache tests"
-  - id: test_bundler
-    resource: "repo:src/py/tests/unit/test_bundler.py"
-    title: "Bundler, glibc, and stub tests"
-  - id: test_elf
-    resource: "repo:src/py/tests/unit/test_elf.py"
-    title: "Synthetic ELF64 glibc tests"
-  - id: test_cli
-    resource: "repo:src/py/tests/unit/test_cli.py"
-    title: "CLI and metadata unit tests"
+    title: "OS-standard runtime cache tests"
+  - id: test_config
+    resource: "repo:src/py/tests/unit/test_config.py"
+    title: "PackSpec and TomlReader tests"
+  - id: test_distro
+    resource: "repo:src/py/tests/unit/test_distro.py"
+    title: "Python distro and uv staging tests"
+  - id: test_compat
+    resource: "repo:src/py/tests/unit/test_compat.py"
+    title: "ELF, Mach-O, and PE compatibility tests"
+  - id: test_macho
+    resource: "repo:src/py/tests/unit/test_macho.py"
+    title: "Mach-O __VACPACK injection and ad-hoc signing tests"
+  - id: test_pe
+    resource: "repo:src/py/tests/unit/test_pe.py"
+    title: "PE Authenticode trailer tests"
   - id: test_integration
     resource: "repo:src/py/tests/integration/test_onefile_roundtrip.py"
-    title: "Go stub round-trip integration tests"
+    title: "Multi-OS launcher round-trip integration tests"
   - id: go_test
-    resource: "repo:src/go/launcher/main_test.go"
-    title: "Go launcher unit tests"
-  - id: go_lock
-    resource: "repo:src/go/launcher/lock_unix.go::withExclusiveLock"
-    title: "Unix lock adapter"
+    resource: "repo:src/go/launcher/trailer_format_test.go"
+    title: "Go Mach-O and PE trailer unit tests"
 ---
 
 # Test Suite & Verification
 
 <!-- truth: start -->
-- All tests exercise real files in `tmp_path` or `t.TempDir()` without mocked I/O or mocked modules.
-- Python tests live under `src/py/tests/{unit,integration}/` with shared helpers in `src/py/tests/conftest.py`; Go tests live alongside the launcher in `src/go/launcher/main_test.go`.
-- Use `monkeypatch.setenv` for environment-variable isolation in Python cache tests.
+- All tests exercise real files and archives in `tmp_path` or `t.TempDir()` without mocking filesystem I/O.
+- Python unit tests live under `src/py/tests/unit/` (17 test modules); integration tests live in `src/py/tests/integration/test_onefile_roundtrip.py`; Go tests live in `src/go/launcher/{main,env,tar_extract,trailer_format}_test.go`.
+- Use `monkeypatch.setenv` for environment-variable isolation in Python cache and target tests.
 <!-- truth: end -->
 
 ## Canonical Test Map
 
 | Source Module | Canonical Test File | Coverage Notes |
 | --- | --- | --- |
-| `src/py/vacpack/trailer.py`, `src/py/vacpack/exceptions.py` | `src/py/tests/unit/test_trailer.py`[^test_trailer] | Round-trip assembly, SHA-256 tamper rejection, magic/config validation |
-| `src/py/vacpack/bundler.py` | `src/py/tests/unit/test_bundler.py`[^test_bundler] | Deterministic archive hashes, `verify_file_sha256`, `check_staged_glibc`, `resolve_launcher_binary` |
-| `src/py/vacpack/elf.py` | `src/py/tests/unit/test_elf.py`[^test_elf] | Non-ELF handling and synthetic ELF64 `SHT_GNU_VERNEED` ceiling checks |
-| `src/py/vacpack/targets.py` | `src/py/tests/unit/test_targets.py`[^test_targets] | Known/unknown target resolution |
-| `src/py/vacpack/runtime_cache.py` | `src/py/tests/unit/test_runtime_cache.py`[^test_cache] | Cache inspection, dry-run prune, and active-hash retention |
-| `src/py/vacpack/cli.py`, `__metadata__.py`, `__main__.py` | `src/py/tests/unit/test_cli.py`[^test_cli] | `pack`, `verify`, `runtime`, `build-stub` errors, `python -m vacpack`, `py.typed` |
-| `tools/hooks/`, `tools/scripts/` | `src/py/tests/unit/test_tools.py` | `no_future_annotations` AST hook and `verify_wheel` checks |
-| Go stub + onefile round-trip | `src/py/tests/integration/test_onefile_roundtrip.py`[^test_integration] | Real `compile_go_launcher` + `assemble_onefile` + Linux execution (skips when `go` absent) |
-| `src/go/launcher/main.go`, `src/go/launcher/lock_unix.go` | `src/go/launcher/main_test.go`[^go_test][^go_lock] | Trailer round-trip, bad magic, locked extraction, cache hit, env scrubbing |
+| `targets.py`, `runtime_cache.py` | `test_targets.py`[^test_targets], `test_runtime_cache.py`[^test_cache] | All 8 targets, aliases, native host detection, OS cache paths, inspect/prune |
+| `config.py`, `plugins.py`, `packer.py`, `extensions/hatch.py` | `test_config.py`[^test_config], `test_plugins.py`, `test_packer.py`, `test_hatch_extension.py` | `[tool.vacpack]`, `TomlReader`, plugin lifecycle, Hatch `pluggy` discovery |
+| `distro.py`, `assets.py`, `runtimes.py` | `test_distro.py`[^test_distro], `test_assets.py`, `test_runtimes.py` | PBS `20260807` pins, confined tar/zip, `uv` commands, assets, `bun`/`node` pins |
+| `elf.py`, `compat.py`, `macho.py`, `pe.py`, `signing.py` | `test_elf.py`, `test_compat.py`[^test_compat], `test_macho.py`[^test_macho], `test_pe.py`[^test_pe], `test_signing.py` | ELF/Mach-O/PE checks, `__VACPACK` injection, ad-hoc signing, PE `0x00` pad probe |
+| `trailer.py`, `bundler.py`, `cli.py`, `tools/` | `test_trailer.py`[^test_trailer], `test_bundler.py`, `test_cli.py`, `test_tools.py`, `test_docs_sync.py` | Trailer v1/v1-ext, deterministic archiving, CLI, 6-launcher wheels, docs sync |
+| Go launcher & integration | `test_onefile_roundtrip.py`[^test_integration], `src/go/launcher/*_test.go`[^go_test] | Cross-OS launcher round-trip, `codesign --verify`, Mach-O/PE trailers, Windows tar confinement |
 
 ## Fast Failing Test Commands
 
@@ -74,9 +73,10 @@ uv run --no-sync pytest src/py/tests/integration -q --tb=short
 [^test_trailer]: `src/py/tests/unit/test_trailer.py`
 [^test_targets]: `src/py/tests/unit/test_targets.py`
 [^test_cache]: `src/py/tests/unit/test_runtime_cache.py`
-[^test_bundler]: `src/py/tests/unit/test_bundler.py`
-[^test_elf]: `src/py/tests/unit/test_elf.py`
-[^test_cli]: `src/py/tests/unit/test_cli.py`
+[^test_config]: `src/py/tests/unit/test_config.py`
+[^test_distro]: `src/py/tests/unit/test_distro.py`
+[^test_compat]: `src/py/tests/unit/test_compat.py`
+[^test_macho]: `src/py/tests/unit/test_macho.py`
+[^test_pe]: `src/py/tests/unit/test_pe.py`
 [^test_integration]: `src/py/tests/integration/test_onefile_roundtrip.py`
-[^go_test]: `src/go/launcher/main_test.go`
-[^go_lock]: `src/go/launcher/lock_unix.go::withExclusiveLock`
+[^go_test]: `src/go/launcher/trailer_format_test.go`

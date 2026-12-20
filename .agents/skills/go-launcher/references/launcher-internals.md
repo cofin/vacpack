@@ -1,34 +1,26 @@
 # Go Launcher Internals & Security Invariants
 
-## Execution Pipeline (`src/go/launcher/main.go::run`)
+## Execution Pipeline (`src/go/launcher/`)
 
-1. **Locate executable**: `os.Executable()` followed by `filepath.EvalSymlinks` when resolvable.
-2. **Parse trailer (`readTrailer`)**:
-   - Rejects files smaller than `trailerSize + configLenSize` (`52` bytes).
-   - Verifies magic `"VACPCK01"` at `EOF - 48`, reads `uint64 LE` `PayloadSize` and 32-byte raw `SHA256`.
-   - Reads `uint32 LE` `configSize` at `EOF - 52`; validates `0 < configSize <= 65536` and `configSize <= uint64(configLenStart)` before converting to `int64`.
-   - Unmarshals and normalizes `launchConfig` (`app_name`, `python_module`, `python_minor`, defaulted `env_prefix`, `python_relpath`, `extension_subdir`).
-   - Validates `0 < PayloadSize <= uint64(configStart)` before computing `PayloadOffset = configStart - int64(PayloadSize)`.
-3. **Resolve runtime cache base (`resolveRuntimeBase`)**:
-   - Uses `<ENV_PREFIX>_RUNTIME_HOME` (expanding `~` and `~/`) or defaults to `~/.<app_name>/runtime`.
-4. **Extract or warm-start (`ensureExtracted`)**:
-   - Warm-start fast path: `isCacheReady` stats `<targetDir>/.complete` (regular file) and `<targetDir>/<app_name>/<python_relpath>` (regular executable) without re-hashing.
-   - Cold path: creates `baseDir` (`0o700`), acquires exclusive `flock` via `lock_unix.go::withExclusiveLock` on `<hexHash>.lock`, re-checks `isCacheReady` (double-checked locking), verifies payload SHA-256 via `io.NewSectionReader`, removes incomplete target/orphan `.extract-<hexHash>-*` dirs, extracts into `os.MkdirTemp`, writes `.complete`, verifies `isCacheReady`, and promotes atomically via `os.Rename`.
-5. **Confined tar extraction (`extractTarSafely`)**:
-   - Opens canonicalized staging dir with `os.OpenRoot(realDest)`.
-   - `safeJoinWithin` rejects empty names, NUL bytes, backslashes, absolute paths, and `..` segments.
-   - `ensureRealDirWithin` rejects symlink directory components.
-   - Regular files are created via `rootHandle.OpenFile(relSlash, os.O_CREATE|os.O_WRONLY|os.O_EXCL, mode)`.
-   - Symlinks reject absolute/backslash/NUL targets and run `verifySymlinkWithin` (40-hop cap) both on creation and in a second pass over `createdSymlinks` after the tar loop.
-   - Hardlinks verify both target and link paths stay within `realDest`; unsupported tar entry types fail immediately.
-6. **Environment scrubbing & exec (`buildPythonEnv`, `lock_unix.go::execProcess`)**:
-   - Scrubs host Python vars (`PYTHONPATH`, `PYTHONHOME`, `PYTHONSTARTUP`, `PYTHONINSPECT`, `PYTHONUSERBASE`, `PYTHONEXECUTABLE`, `PYTHONPLATLIBDIR`, `PYTHONOPTIMIZE`, `PYTHONBREAKPOINT`) and `<PREFIX>_RUNTIME_{MODE,HASH,BASE,BINARY}`.
-   - Sets default `SSL_CERT_FILE` (5 Linux system CA paths, then bundled `certifi/cacert.pem`) and `<PREFIX>_EXTENSION_PATH` when unset/empty.
-   - Injects `<PREFIX>_RUNTIME_MODE=onefile`, `_RUNTIME_HASH`, `_RUNTIME_BASE`, `_RUNTIME_BINARY`.
-   - Replaces process with `syscall.Exec(pythonBin, [pythonBin, "-P", "-s", "-m", module, ...args], env)`.
+1. **Locate executable (`main.go::run`)**: `os.Executable()` followed by `filepath.EvalSymlinks` when resolvable.
+2. **Locate format-aware trailer bounds (`trailer_format.go::locateTrailerBounds`)**:
+   - **Mach-O 64-bit (`0xFEEDFACF`/`0xCFFAEDFE`)**: `debug/macho.NewFile(r)` locates section `("__VACPACK", "__payload")` and validates `uint64(sec.Offset) + sec.Size <= uint64(fileSize)`.
+   - **PE32+ (`MZ`)**: `debug/pe.NewFile(r)` inspects `OptionalHeader64.DataDirectory[pe.IMAGE_DIRECTORY_ENTRY_SECURITY]`; when signed, validates `certOffset + certSize <= uint64(fileSize)` and probes `pad` in `0..7` requiring both all `0x00` padding bytes and `VACPCK01` magic at `certOffset - pad - 48` (preserving SHA-256 digests ending in `0x00`).
+   - **ELF / raw**: uses `[0, fileSize)`.
+3. **Parse trailer (`main.go::readTrailer`)**:
+   - Verifies `"VACPCK01"`, `configSize`, and `PayloadSize` using overflow-safe `uint64` arithmetic strictly inside `[regionStart, regionEnd)`.
+   - Normalizes `launchConfig` including optional `path_prepend`, `env`, `python_script`, `exec_relpath`, `working_dir`, and `python_path`.
+4. **Resolve OS-standard runtime cache (`main.go::resolveRuntimeBase`)**:
+   - Checks `<PREFIX>_RUNTIME_HOME` (expanding `~`, `~/`, `~\`), otherwise uses `os.UserCacheDir()` (`<cache>/<app>/runtime`) with Windows `%LocalAppData%` fallback (`~/AppData/Local/<app>/runtime`).
+5. **Extract or warm-start (`main.go::ensureExtracted`)**:
+   - Warm-start stats `.complete` and target executable (`isExecutableFile` in `platform_*.go`).
+   - Cold path acquires exclusive lock (`lock_unix.go` `flock` or `lock_windows.go` Win32 `LockFileEx`), verifies SHA-256, extracts via `tar_extract.go::extractTarSafely` (`os.OpenRoot`, Windows drive/UNC/reserved-device-name/trailing-dot-space checks, two-pass 40-hop `verifySymlinkWithin`), writes `.complete`, and promotes atomically via `renameDirWithRetry` (Defender backoff on Windows).
+6. **Environment scrubbing & exec (`main.go::buildPythonEnv`, `buildExecCommand`, `lock_*.go::execProcess`)**:
+   - Scrubs host Python vars, `VIRTUAL_ENV`, `LD_*`, `DYLD_*`, and `<PREFIX>_RUNTIME_*` (case-insensitively on Windows), defaults `PYTHONDONTWRITEBYTECODE=1`, prepends `PathPrepend` in place on `PATH`/`Path`, expands `${BUNDLE_ROOT}` in `Env`, exports `<PREFIX>_RUNTIME_DIR`, probes both POSIX and Windows `certifi` paths, strips trailing `t` (`3.14t`) before `-P >= 3.11` check, and supports `ExecRelpath`, `PythonScript`, `WorkingDir`, and `PythonPath`.
+   - Executes via `syscall.Exec` on Unix (`lock_unix.go`) or `os/exec` + Win32 Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) on Windows (`lock_windows.go`).
 
 ## Build & Platform Isolation Rules
 
 - Keep `src/go/launcher/go.mod` at `go 1.24` with zero external modules.
-- Compile static stubs with `CGO_ENABLED=0 -trimpath -ldflags="-s -w"`.
-- Isolate Unix-specific `flock` and `syscall.Exec` inside `//go:build unix` (`lock_unix.go`).
+- Cross-compile all 6 static launchers (`linux/{amd64,arm64}`, `darwin/{amd64,arm64}`, `windows/{amd64,arm64}`) with `CGO_ENABLED=0 -trimpath -ldflags="-s -w"`.
+- Isolate OS-specific syscalls inside `//go:build unix` (`lock_unix.go`, `platform_unix.go`) and `//go:build windows` (`lock_windows.go`, `platform_windows.go`).

@@ -1,16 +1,15 @@
 ---
 type: domain
 title: "Packaging & Runtime Domain"
-description: "Shared entity glossary, target pins, runtime CAS layout, and error contracts across Python and Go."
+description: "Shared entity glossary, 8-target pins, OS-standard runtime CAS layout, signing, and error contracts across Python and Go."
 status: stable
-tags: [domain, glossary, invariants, runtime-cache]
+tags: [domain, glossary, invariants, runtime-cache, targets]
 generated:
   by: "flow/setup"
   at: "2026-12-20T18:45:00Z"
 verified:
-  - by: "agent:flow-setup"
-    at: "2026-12-20T18:45:00Z"
-    commit: "9305321"
+  - by: "agent:flow-executor"
+    at: "2026-12-20T21:30:00Z"
 sources:
   - id: py_launch
     resource: "repo:src/py/vacpack/trailer.py::LaunchConfig"
@@ -20,10 +19,10 @@ sources:
     title: "Go launchConfig struct"
   - id: py_targets
     resource: "repo:src/py/vacpack/targets.py::TargetSpec"
-    title: "TargetSpec and pinned CPython metadata"
+    title: "8-target registry and pinned CPython metadata"
   - id: py_cache
-    resource: "repo:src/py/vacpack/runtime_cache.py::inspect_runtime_environment"
-    title: "Runtime cache inspector"
+    resource: "repo:src/py/vacpack/runtime_cache.py::RuntimeCache"
+    title: "OS-standard runtime cache inspector and pruner"
   - id: go_base
     resource: "repo:src/go/launcher/main.go::resolveRuntimeBase"
     title: "Go runtime base resolver"
@@ -31,33 +30,33 @@ sources:
     resource: "repo:src/py/vacpack/exceptions.py::VacpackIntegrityError"
     title: "Vacpack exception hierarchy"
   - id: py_cli
-    resource: "repo:src/py/vacpack/cli.py::main"
-    title: "CLI error exit contract"
+    resource: "repo:src/py/vacpack/cli.py::CliApp"
+    title: "CLI parser and error exit contract"
 ---
 
 # Packaging & Runtime Domain
 
 <!-- truth: start -->
-- `LaunchConfig` is normalized identically in Python and Go (`MAX_CONFIG_SIZE = 65536` bytes, `env_prefix` defaults to uppercased `app_name` with `-` replaced by `_`).
-- Supported targets are `x86_64-unknown-linux-gnu` (`amd64`) and `aarch64-unknown-linux-gnu` (`arm64`), both targeting `manylinux_2_28` (`max_glibc=(2, 28)`) and CPython `3.13.15` (`PBS_RELEASE_TAG = "20260807"`).
-- Runtime extraction uses a SHA-256 content-addressed cache under `<PREFIX>_RUNTIME_HOME` or `~/.<app_name>/runtime` with `.complete` markers, `.lock` files, and `.extract-<sha256>-*` staging folders.
-- `VacpackIntegrityError` subclasses `VacpackError`; the CLI maps any `VacpackError` to stderr and exit code `1`.
+- `LaunchConfig` is normalized identically in Python and Go (`MAX_CONFIG_SIZE = 65536` bytes), omitting empty v1-ext fields (`path_prepend`, `env`, `python_script`, `exec_relpath`, `working_dir`, `python_path`) for v1 wire parity.
+- Supported targets span 8 triples (`linux/{x86_64,aarch64}` gnu & musl, `darwin/{x86_64,aarch64}`, `windows/{x86_64,aarch64}`) with 22 friendly aliases, verified PBS `20260807` (`3.11`–`3.15t`), Bun `v1.5.0`, and Node `v22.14.0` pins.
+- Runtime extraction uses an OS-standard content-addressed cache matching Go `os.UserCacheDir()` (`$XDG_CACHE_HOME`/`~/.cache/<app>/runtime`, `~/Library/Caches/<app>/runtime`, `%LOCALAPPDATA%\<app>\runtime`) overridable via `<PREFIX>_RUNTIME_HOME`.
+- `VacpackIntegrityError` subclasses `VacpackError`; the CLI (`pack`, `verify`, `sign`, `runtime`) maps any `VacpackError` to stderr and exit code `1`.
 <!-- truth: end -->
 
 ## Glossary & Invariants
 
 | Concept | Definition & Invariants | Sources |
 | --- | --- | --- |
-| `LaunchConfig` | `app_name` (no `/`, `\`, or whitespace), `python_module` (no whitespace), non-empty `python_minor` (default `"3.13"`), `env_prefix` (default `app_name.replace("-", "_").upper()`), `python_relpath` (default `"python/bin/python3"`), `extension_subdir` (default `"python/share/<app_name>/extensions"`), encoded UTF-8 JSON `<= 64 KiB`. | [^py_launch][^go_launch] |
-| `TargetSpec` / `ArtifactPin` | Maps each supported Linux target triple to `uv_platform`, `go_os`, `go_arch`, `max_glibc=(2, 28)`, `site_packages_relpath`, and SHA-256-pinned `python-build-standalone` `3.13.15` (`20260807`) archive. | [^py_targets] |
-| Runtime CAS Layout | Base dir resolved from `<PREFIX>_RUNTIME_HOME` (expands `~` and `~/`) or `~/.<app_name>/runtime`. Contains `<64-hex-sha256>/` (`runtime-cas`), `<64-hex-sha256>.lock` (`lock`), `.complete` marker, and `.extract-<sha256>-*` temporary staging dirs. | [^py_cache][^go_base] |
-| `RuntimeMode` & Env Keys | Modes: `onefile`, `relocatable-archive`, `venv-or-system`. Launcher injects `<PREFIX>_RUNTIME_MODE`, `_RUNTIME_HASH`, `_RUNTIME_BASE`, `_RUNTIME_BINARY`, plus default `SSL_CERT_FILE` and `<PREFIX>_EXTENSION_PATH` when unset. | [^py_cache][^go_base] |
-| Error Hierarchy | `VacpackError(RuntimeError)` for packaging/stub/target failures; `VacpackIntegrityError(VacpackError)` for digest, magic, or config validation failures. CLI catches `VacpackError`, prints to stderr, and returns `1`. | [^py_errors][^py_cli] |
+| `LaunchConfig` | `app_name`, at least one of `python_module`/`python_script`/`exec_relpath`, `python_minor`, `env_prefix`, `python_relpath`, `extension_subdir`, optional validated relative `path_prepend`/`python_path`/`working_dir`, and `extra_env` (`env` on wire), UTF-8 JSON `<= 64 KiB`. | [^py_launch][^go_launch] |
+| `TargetSpec` / `ArtifactPin` | Maps all 8 canonical triples to `os_name`, `arch`, `abi`, `uv_platform`, `go_os`, `go_arch`, `exe_suffix`, `python_relpath`, `max_glibc`, `min_macos_version`, `site_packages_relpath_for()`, and `pbs_pin`. | [^py_targets] |
+| Runtime CAS Layout | Base dir resolved from `<PREFIX>_RUNTIME_HOME` (expands `~`, `~/`, `~\`) or OS user cache dir (`RuntimeCache.default_base` / `os.UserCacheDir`). Contains `<64-hex-sha256>/`, `<64-hex-sha256>.lock`, `.complete`, and `.extract-<sha256>-*`. | [^py_cache][^go_base] |
+| `RuntimeMode` & Env Keys | Modes: `onefile`, `relocatable-archive`, `venv-or-system`. Launcher injects `<PREFIX>_RUNTIME_{MODE,HASH,BASE,DIR,BINARY}`, `PYTHONDONTWRITEBYTECODE=1`, default `SSL_CERT_FILE` (POSIX & Windows `certifi`), and `<PREFIX>_EXTENSION_PATH`. | [^py_cache][^go_base] |
+| Error Hierarchy | `VacpackError(RuntimeError)` for packaging/staging/signing/target failures; `VacpackIntegrityError(VacpackError)` for digest, magic, path-escape, or config validation failures. | [^py_errors][^py_cli] |
 
 [^py_launch]: `src/py/vacpack/trailer.py::LaunchConfig`
 [^go_launch]: `src/go/launcher/main.go::launchConfig`
 [^py_targets]: `src/py/vacpack/targets.py::TargetSpec`
-[^py_cache]: `src/py/vacpack/runtime_cache.py::inspect_runtime_environment`
+[^py_cache]: `src/py/vacpack/runtime_cache.py::RuntimeCache`
 [^go_base]: `src/go/launcher/main.go::resolveRuntimeBase`
 [^py_errors]: `src/py/vacpack/exceptions.py::VacpackIntegrityError`
-[^py_cli]: `src/py/vacpack/cli.py::main`
+[^py_cli]: `src/py/vacpack/cli.py::CliApp`

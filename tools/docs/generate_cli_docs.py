@@ -1,6 +1,7 @@
 """Generate or verify ``docs/reference/cli.md`` from ``vacpack.cli._build_parser()``."""
 
 import argparse
+import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -25,26 +26,34 @@ def _extract_subparsers(parser: argparse.ArgumentParser) -> dict[str, argparse.A
 
 def render_cli_markdown() -> str:
     """Render deterministic Markdown reference documentation for the vacpack CLI."""
-    parser = _build_parser()
-    lines = [
-        "# CLI Reference",
-        "",
-        "Generated from `vacpack.cli._build_parser()`. Regenerate with:",
-        "",
-        "```bash",
-        "uv run --no-sync python tools/docs/generate_cli_docs.py",
-        "```",
-        "",
-        "## `vacpack`",
-        "",
-        "```text",
-        parser.format_help().rstrip(),
-        "```",
-    ]
-    for name, subparser in _extract_subparsers(parser).items():
-        lines.extend(["", f"## `vacpack {name}`", "", "```text", subparser.format_help().rstrip(), "```"])
-    lines.append("")
-    return "\n".join(lines)
+    prev_columns = os.environ.get("COLUMNS")
+    os.environ["COLUMNS"] = "100"
+    try:
+        parser = _build_parser()
+        lines = [
+            "# CLI Reference",
+            "",
+            "Generated from `vacpack.cli._build_parser()`. Regenerate with:",
+            "",
+            "```bash",
+            "uv run --no-sync python tools/docs/generate_cli_docs.py",
+            "```",
+            "",
+            "## `vacpack`",
+            "",
+            "```text",
+            parser.format_help().rstrip(),
+            "```",
+        ]
+        for name, subparser in _extract_subparsers(parser).items():
+            lines.extend(["", f"## `vacpack {name}`", "", "```text", subparser.format_help().rstrip(), "```"])
+        lines.append("")
+        return "\n".join(lines)
+    finally:
+        if prev_columns is None:
+            os.environ.pop("COLUMNS", None)
+        else:
+            os.environ["COLUMNS"] = prev_columns
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
