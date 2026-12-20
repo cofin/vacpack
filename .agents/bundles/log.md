@@ -2,6 +2,7 @@
 
 ## 2026-12-20
 
+- Approved and locked `specs/cross-platform-api-and-signing/spec.md` (`plan_revision: 3`, `status: stable`, `state: planned`) incorporating Vertebra scout refinements (offline wheelhouse, `dir_output`, `exec_relpath`/`python_script`, `${BUNDLE_ROOT}` env expansion, loader env scrubbing, `3.14t`/`3.15t` handling, sorted tar walks) and per-project/per-target `uv_platform`/`max_glibc` overrides.
 - Drafted 4-chapter, 15-task specification `specs/cross-platform-api-and-signing/spec.md` (`planning_quality: standard`, `plan_commit: 8ff40a2`) covering 8-target cross-platform packaging (Linux gnu/musl, macOS, Windows), OS-standard runtime caches, layered `PackSpec`/`Packer`/`VacpackPlugin` API, lazy Hatchling `onefile`/`vacpack` builder targets, pinned PBS/`--python-dist`/`uv` staging, asset hooks, opt-in `bun`/`node` companion runtimes, cross-platform Go launcher, and Mach-O/PE/Linux signing.
 - **archive**: `project-structure-alignment` — Project Structure, Naming, Zuban Quality Stack, Docs & CI Alignment (verified at `7baad80`)
 - Finished `project-structure-alignment` (`fa1dd2c`): Full Release Check (`make check`, `make verify-wheels`, `make release-smoke`, `make docs`, `make zizmor`, `no_future_annotations.py`) passed, recorded `knowledge/decisions/adr-002-python-39-runtime-and-zuban-split.md`, captured the `uv_build` root-anchored `source-exclude` and `SHA256SUMS` gotchas in `knowledge/gotchas/binary-and-runtime.md`, and synced `chapters/index.md`.

@@ -4,7 +4,7 @@ id: "ch03:t01"
 chapter_id: ch03-cross-platform-launcher
 title: "Add OS cache parity, platform helpers, and PATH/env wiring"
 description: "Update Go launcher to use os.UserCacheDir(), isolate Unix/Windows helpers, wire LaunchConfig.PathPrepend and Env, export RUNTIME_DIR, and handle Windows certifi and Python -P."
-status: draft
+status: stable
 state: pending
 priority: high
 verification_strategy: unit
@@ -22,7 +22,7 @@ files:
 tests:
   - src/go/launcher/env_test.go
 estimated_loc: 240
-plan_revision: 2
+plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 commit: null
 sources:
@@ -52,10 +52,10 @@ Update `src/go/launcher/main.go` and split OS-specific helpers into `platform_un
 
 ## Symbol & Signature Contracts
 
-- `launchConfig`: add `PathPrepend []string \`json:"path_prepend,omitempty"\`` and `Env map[string]string \`json:"env,omitempty"\`` with strict `normalize()` validation.
+- `launchConfig`: add `PathPrepend []string \`json:"path_prepend,omitempty"\``, `Env map[string]string \`json:"env,omitempty"\``, `PythonScript string \`json:"python_script,omitempty"\``, `ExecRelpath string \`json:"exec_relpath,omitempty"\``, `WorkingDir string \`json:"working_dir,omitempty"\``, and `PythonPath []string \`json:"python_path,omitempty"\`` with strict relative-path `normalize()` validation.
 - `resolveRuntimeBase(cfg launchConfig, getenv func(string) string, userCacheDir func() (string, error), userHomeDir func() (string, error)) (string, error)`.
-- `buildPythonEnv` exports `<PREFIX>_RUNTIME_DIR=<bundleRoot>`, scrubs Python keys case-insensitively on Windows, prepends resolved `PathPrepend` directories onto existing `Path`/`PATH` without duplicating keys, applies `cfg.Env`, and probes both `python/lib/python<minor>/site-packages/certifi/cacert.pem` and `python/Lib/site-packages/certifi/cacert.pem`.
-- `buildPythonArgv(cfg launchConfig, pythonBin string, userArgs []string) []string`: includes `-P` when `cfg.PythonMinor >= 3.11`.
+- `buildPythonEnv` exports `<PREFIX>_RUNTIME_DIR=<bundleRoot>`, scrubs `PYTHON*`, `VIRTUAL_ENV`, `LD_LIBRARY_PATH`, `LD_PRELOAD`, `DYLD_LIBRARY_PATH`, and `DYLD_INSERT_LIBRARIES` case-insensitively on Windows, defaults `PYTHONDONTWRITEBYTECODE=1` when unset, prepends resolved `PathPrepend` directories onto existing `Path`/`PATH` without duplicating keys, sets `PYTHONPATH` from resolved `PythonPath` entries when configured, expands `${BUNDLE_ROOT}` in `cfg.Env` values, and probes both `python/lib/python<minor>/site-packages/certifi/cacert.pem` and `python/Lib/site-packages/certifi/cacert.pem`.
+- `buildExecCommand(cfg launchConfig, bundleRoot string, pythonBin string, userArgs []string) (string, []string)`: supports `ExecRelpath` (direct exec of bundled binary), `PythonScript` (exec script instead of `-m`), and default `-m <PythonModule>`, including `-P` when `strings.TrimSuffix(cfg.PythonMinor, "t") >= 3.11`, plus `os.Chdir` when `cfg.WorkingDir != ""`.
 - `platform_unix.go` (`//go:build unix`) & `platform_windows.go` (`//go:build windows`): `isExecutableFile`, `isNotSymlinkOrDirErr`, `renameDirWithRetry`, `chmodExtractedFile`.
 
 ## Edge Cases & Error Semantics

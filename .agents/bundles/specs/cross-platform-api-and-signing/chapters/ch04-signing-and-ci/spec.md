@@ -4,15 +4,15 @@ parent_flow: cross-platform-api-and-signing
 chapter_id: ch04-signing-and-ci
 title: "Chapter 4: Mach-O/PE Containers, Native Signing, Multi-OS CI & Docs Sync"
 description: "Implement pure-Python Mach-O __VACPACK segment injection and cross-host ad-hoc signing, PE Authenticode parsing, native signing facade, 6-launcher multi-OS CI, and full docs/OKF synchronization."
-status: draft
-state: draft
+status: stable
+state: planned
 planning_status: complete
 depends_on_chapters:
   - ch02-distro-assets-and-runtimes
   - ch03-cross-platform-launcher
 planning_quality: standard
 planning_degraded_reason: null
-plan_revision: 2
+plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 current_task: null
 last_verified_checkpoint: null
@@ -20,7 +20,10 @@ last_reviewed_commit: null
 generated:
   by: "agent:flow-spec"
   at: "2026-12-20T20:22:00Z"
-verified: []
+verified:
+  - by: "human:user"
+    at: "2026-12-20T20:43:00Z"
+    commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 sources:
   - id: root_spec
     resource: "repo:.agents/bundles/specs/cross-platform-api-and-signing/spec.md"
@@ -122,7 +125,7 @@ uv run --no-sync ruff check src/py tools && uv run --no-sync zuban check src/py/
 
 ## 6. Current State & Remaining Plan Snapshot
 
-Chapter 4 is drafted (`plan_revision: 2`) and converges Chapters 2 and 3 into full cross-platform signing, multi-OS CI, and synchronized documentation.
+Chapter 4 is approved and locked (`plan_revision: 3`) and converges Chapters 2 and 3 into full cross-platform signing, multi-OS CI, and synchronized documentation.
 
 [^root_spec]: `.agents/bundles/specs/cross-platform-api-and-signing/spec.md`
 [^makefile]: `Makefile`

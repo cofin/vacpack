@@ -4,7 +4,7 @@ id: "ch02:t01"
 chapter_id: ch02-distro-assets-and-runtimes
 title: "Stage python-build-standalone, local distros, and uv wheels"
 description: "Implement pinned PBS download/cache, local --python-dist ingestion, safe archive extraction on Python 3.9–3.15, and uv wheel/project installation."
-status: draft
+status: stable
 state: pending
 priority: high
 verification_strategy: unit
@@ -21,7 +21,7 @@ files:
 tests:
   - src/py/tests/unit/test_distro.py
 estimated_loc: 280
-plan_revision: 2
+plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 commit: null
 sources:
@@ -57,7 +57,8 @@ Create `src/py/vacpack/distro.py` to resolve and stage a base Python runtime fro
 - `safe_extract_archive(archive_path: Path, dest_dir: Path) -> None`: supports `.tar.gz`, `.tgz`, `.zip`, and `.tar.zst` (using `compression.zstd` on 3.14+ or `tar --zstd` / `zstd` CLI fallback) with Python 3.9-compatible path traversal and symlink containment validation.
 - `stage_python_distribution(spec: PythonDistSpec, target: TargetSpec, staging_dir: Path) -> tuple[Path, Path]`.
 - `find_site_packages(python_root: Path, target: TargetSpec, python_version: str) -> Path`.
-- `install_dependencies(site_packages: Path, target: TargetSpec, *, python_version: str, project_dir: Optional[Path] = None, wheel: Optional[Path] = None, requirements: Optional[Path] = None, allow_source: bool = False, index_url: Optional[str] = None, extra_index_urls: tuple[str, ...] = ()) -> None`.
+- `install_dependencies(site_packages: Path, target: TargetSpec, *, python_version: str, uv_platform: Optional[str] = None, python_executable: Optional[Path] = None, project_dir: Optional[Path] = None, wheel: Optional[Path] = None, requirements: Optional[Path] = None, allow_source: bool = False, find_links: tuple[Path, ...] = (), offline: bool = False, no_index: bool = False, require_hashes: bool = False, index_url: Optional[str] = None, extra_index_urls: tuple[str, ...] = ()) -> None` (rejects `allow_source=True` when `target != host`, checks non-pure project wheel tags against `target`, passes `--python <staged-python>` on native host, and enforces `PythonDistSpec.sha256` on local archive files too).
+- `compile_staged_bytecode(python_exe: Path, staging_dir: Path, *, mode: Literal["none", "checked-hash", "unchecked-hash"] = "none") -> None`.
 
 ## Edge Cases & Error Semantics
 

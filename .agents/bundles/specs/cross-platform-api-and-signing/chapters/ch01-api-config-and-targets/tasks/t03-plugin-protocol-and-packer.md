@@ -4,7 +4,7 @@ id: "ch01:t03"
 chapter_id: ch01-api-config-and-targets
 title: "Add VacpackPlugin protocol, discovery, and Packer API"
 description: "Implement VacpackPlugin protocol, vacpack.plugins entry-point discovery, PackContext, Packer, and top-level pack() entrypoint."
-status: draft
+status: stable
 state: pending
 priority: high
 verification_strategy: unit
@@ -24,7 +24,7 @@ tests:
   - src/py/tests/unit/test_plugins.py
   - src/py/tests/unit/test_packer.py
 estimated_loc: 260
-plan_revision: 2
+plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 commit: null
 sources:

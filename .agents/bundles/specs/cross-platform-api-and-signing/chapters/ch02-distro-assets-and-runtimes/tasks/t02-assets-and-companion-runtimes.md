@@ -4,7 +4,7 @@ id: "ch02:t02"
 chapter_id: ch02-distro-assets-and-runtimes
 title: "Add asset build/mount stage and bun/node companion runtimes"
 description: "Implement frontend asset build commands with filtered static mounts and opt-in bun/node/custom companion runtime staging."
-status: draft
+status: stable
 state: pending
 priority: high
 verification_strategy: unit
@@ -23,7 +23,7 @@ tests:
   - src/py/tests/unit/test_assets.py
   - src/py/tests/unit/test_runtimes.py
 estimated_loc: 260
-plan_revision: 2
+plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 commit: null
 sources:

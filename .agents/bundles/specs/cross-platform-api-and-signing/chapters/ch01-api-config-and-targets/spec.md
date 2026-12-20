@@ -4,13 +4,13 @@ parent_flow: cross-platform-api-and-signing
 chapter_id: ch01-api-config-and-targets
 title: "Chapter 1: 8-Target Registry, OS Caches, Layered API, Plugins & Hatch Target"
 description: "Expand target and cache resolution to Linux (gnu/musl), macOS, and Windows and introduce the PackSpec/Packer API, [tool.vacpack] loader, VacpackPlugin protocol, and Hatch builder target."
-status: draft
-state: draft
+status: stable
+state: planned
 planning_status: complete
 depends_on_chapters: []
 planning_quality: standard
 planning_degraded_reason: null
-plan_revision: 2
+plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 current_task: null
 last_verified_checkpoint: null
@@ -18,7 +18,10 @@ last_reviewed_commit: null
 generated:
   by: "agent:flow-spec"
   at: "2026-12-20T20:22:00Z"
-verified: []
+verified:
+  - by: "human:user"
+    at: "2026-12-20T20:43:00Z"
+    commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 sources:
   - id: root_spec
     resource: "repo:.agents/bundles/specs/cross-platform-api-and-signing/spec.md"
@@ -59,12 +62,12 @@ This chapter establishes the public Python API and cross-platform metadata found
 
 - **`src/py/vacpack/targets.py`**:
   - `TargetSpec` (frozen, `__slots__`): `target_triple: str`, `os_name: Literal["linux", "darwin", "windows"]`, `arch: Literal["x86_64", "aarch64"]`, `abi: Literal["gnu", "musl", "apple", "msvc"]`, `uv_platform: str`, `go_os: Literal["linux", "darwin", "windows"]`, `go_arch: Literal["amd64", "arm64"]`, `exe_suffix: str`, `python_relpath: str`, `max_glibc: Optional[tuple[int, int]]`, `min_macos_version: Optional[tuple[int, int]]`, `site_packages_relpath: str`, `pbs_pin: ArtifactPin`, plus `@property launcher_filename -> str` (`f"vacpack-launcher-{self.go_os}-{self.go_arch}{self.exe_suffix}"`).
-  - `TARGET_SPECS`: 8 canonical triples; `TARGET_ALIASES`: static friendly shorthands (`linux-x86_64`, `linux-x64`, `linux-arm64`, `linux-aarch64`, `linux-x86_64-musl`, `linux-arm64-musl`, `darwin-x86_64`, `darwin-arm64`, `macos-x86_64`, `macos-arm64`, `windows-x64`, `windows-x86_64`, `windows-arm64`, `windows-aarch64`); dynamic `"host"` and `"native"` values are resolved inside `resolve_target()`.
+  - `TARGET_SPECS`: 8 canonical triples; `TARGET_ALIASES`: static friendly shorthands (`linux-x86_64`, `linux-x64`, `linux-arm64`, `linux-aarch64`, `linux-x86_64-musl`, `linux-arm64-musl`, `linux-aarch64-musl`, `darwin-x86_64`, `darwin-arm64`, `darwin-aarch64`, `macos-x86_64`, `macos-arm64`, `macos-aarch64`, `windows-x64`, `windows-x86_64`, `windows-arm64`, `windows-aarch64`); dynamic `"host"` and `"native"` values are resolved inside `resolve_target()`; `TargetSpec.site_packages_relpath_for(python_version: str) -> str` supports `3.14t`/`3.15t` and Windows `Lib/site-packages`.
   - `guess_target() -> str` detects Linux, macOS, and Windows `x86_64`/`aarch64` hosts cleanly.
 - **`src/py/vacpack/runtime_cache.py`**:
   - `default_runtime_base(app_name: str, *, env_prefix: Optional[str] = None, platform_name: Optional[str] = None) -> Path`: checks `<PREFIX>_RUNTIME_HOME` (expanding `~`, `~/`, `~\`), then `~/Library/Caches/<app>/runtime` on `darwin`, `%LOCALAPPDATA%\<app>\runtime` on `win32`, or `$XDG_CACHE_HOME/<app>/runtime` (fallback `~/.cache/<app>/runtime`) on POSIX.[^cache]
 - **`src/py/vacpack/spec.py` & `src/py/vacpack/config.py`**:
-  - Frozen dataclasses: `PythonDistSpec`, `AssetSpec`, `RuntimeSpec`, `SignConfig`, `PackSpec`, `PackResult`, and helper `format_tauri_sidecar_name(app_name: str, target: TargetSpec) -> str`.
+  - Frozen dataclasses: `TargetOverride`, `PythonDistSpec`, `AssetSpec`, `RuntimeSpec`, `SignConfig`, `PackSpec` (including top-level and per-target `uv_platform`/`max_glibc` overrides, offline wheelhouse flags, `dir_output`, `compile_bytecode`, and launcher invocation modes `python_script`/`exec_relpath`/`working_dir`/`python_path`), `PackResult`, and helper `format_tauri_sidecar_name(app_name: str, target: TargetSpec) -> str`.
   - `load_pack_spec(path: Optional[Path] = None, *, overrides: Optional[dict[str, object]] = None) -> PackSpec` reads `[project]` and `[tool.vacpack]` from `pyproject.toml` using stdlib `tomllib` (3.11+), optional `tomli` if present, or a minimal stdlib TOML subset parser (tables, strings, bools, ints, string arrays, inline tables) on Python 3.9–3.10.
 - **`src/py/vacpack/plugins.py` & `src/py/vacpack/packer.py`**:
   - `PackContext` (mutable execution context holding `spec`, `target`, `work_dir`, `staging_dir`, `site_packages`, `launch_config`, `extra_env`, `path_prepend`, `metadata`).
@@ -113,7 +116,7 @@ uv run --no-sync ruff check src/py/vacpack src/py/tests && uv run --no-sync zuba
 
 ## 6. Current State & Remaining Plan Snapshot
 
-Chapter 1 is drafted (`plan_revision: 2`) with 4 sequential/cohesive tasks ready for implementation after spec approval.
+Chapter 1 is approved and locked (`plan_revision: 3`) with 4 tasks ready for implementation.
 
 [^root_spec]: `.agents/bundles/specs/cross-platform-api-and-signing/spec.md`
 [^targets]: `src/py/vacpack/targets.py::TargetSpec`

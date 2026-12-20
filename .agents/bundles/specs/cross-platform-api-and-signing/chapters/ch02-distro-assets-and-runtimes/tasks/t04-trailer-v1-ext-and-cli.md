@@ -4,7 +4,7 @@ id: "ch02:t04"
 chapter_id: ch02-distro-assets-and-runtimes
 title: "Extend LaunchConfig, harden archiving, wire Packer and CLI"
 description: "Add backward-compatible path_prepend and extra_env to LaunchConfig, harden cross-OS tar archiving, wire distro/assets/runtimes/compat into Packer, and update vacpack pack CLI."
-status: draft
+status: stable
 state: pending
 priority: high
 verification_strategy: unit
@@ -34,7 +34,7 @@ tests:
   - src/py/tests/unit/test_bundler.py
   - src/py/tests/unit/test_cli.py
 estimated_loc: 280
-plan_revision: 2
+plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 commit: null
 sources:
@@ -73,11 +73,11 @@ Wire all Chapter 2 stagers (`distro`, `assets`, `runtimes`, `compat`) into `Pack
 
 ## Symbol & Signature Contracts
 
-- `LaunchConfig` (`src/py/vacpack/trailer.py`): add `path_prepend: tuple[str, ...] = ()` and `extra_env: tuple[tuple[str, str], ...] = ()`; serialize as JSON `"path_prepend": [...]` and `"env": {...}` (omitted when empty); validate relative POSIX segments (no `..`, leading `/`, `\`, or NUL) and non-empty env keys; default `python_relpath` from `TargetSpec.python_relpath` when assembling.
-- `archive_distribution(..., *, target: Optional[TargetSpec] = None)` (`src/py/vacpack/bundler.py`): normalize arcnames with POSIX `/`, ensure `python/bin/*` and `runtimes/*/bin/*` carry `0o755` for POSIX targets even when packed on Windows, and reject symlinks when `target.os_name == "windows"`.
+- `LaunchConfig` (`src/py/vacpack/trailer.py`): add `path_prepend: tuple[str, ...] = ()`, `extra_env: tuple[tuple[str, str], ...] = ()`, `python_script: str = ""`, `exec_relpath: str = ""`, `working_dir: str = ""`, `python_path: tuple[str, ...] = ()`; serialize as JSON omitting empty fields for 100% v1 backward compatibility; validate relative POSIX paths (no `..`, leading `/`, `\`, or NUL) and non-empty env keys; default `python_relpath` from `TargetSpec.python_relpath` when assembling.
+- `archive_distribution(..., *, target: Optional[TargetSpec] = None)` (`src/py/vacpack/bundler.py`): walk entries in deterministic `sorted()` order, normalize arcnames with POSIX `/`, ensure `bin/*`, `python/bin/*`, and `runtimes/*/bin/*` carry `0o755` for POSIX targets even when packed on Windows, and reject symlinks when `target.os_name == "windows"`.
 - `resolve_launcher_binary(target: TargetSpec, explicit_launcher: Optional[Path] = None) -> Path`: resolve `_LAUNCHER_DIR / target.launcher_filename` (including `.exe` on Windows).
-- `Packer.run()` (`src/py/vacpack/packer.py`): run `run_asset_stage`, `stage_python_distribution`, `install_dependencies`, `stage_companion_runtimes`, `verify_staged_compat`, `archive_distribution`, and `assemble_onefile`.
-- `vacpack pack` (`src/py/vacpack/cli.py`): support `--config`, `--staging-dir`, `--project`, `--wheel`, `--requirements`, `--python`, `--python-dist`, `--python-url`, `--python-sha256`, `--assets-cmd`, `--assets-mount`, `--runtime`, `--runtime-dist`, `--target`, `--launcher`, `--archive-output`, `--output` (with `--onefile` as an alias for `--output`), `--tauri-sidecar`, `--skip-compat-check` (keeping `--skip-glibc-check` as a backward-compatible alias).
+- `Packer.run()` (`src/py/vacpack/packer.py`): apply `spec.effective_target_settings(target)` (`uv_platform`, `max_glibc`), run `run_asset_stage`, `stage_python_distribution`, `install_dependencies`, `stage_companion_runtimes`, optional `compile_staged_bytecode`, `verify_staged_compat`, optional atomic `dir_output`, `archive_distribution`, and `assemble_onefile`.
+- `vacpack pack` (`src/py/vacpack/cli.py`): support `--config`, `--staging-dir`, `--project`, `--wheel`, `--requirements`, `--python`, `--python-dist`, `--python-url`, `--python-sha256`, `--platform`, `--max-glibc`, `--find-links`, `--offline`, `--no-index`, `--require-hashes`, `--compile-bytecode`, `--assets-cmd`, `--assets-mount`, `--runtime`, `--runtime-dist`, `--target`, `--launcher`, `--dir-output`, `--archive-output`, `--output` (with `--onefile` as an alias for `--output`), `--tauri-sidecar`, `--skip-compat-check` (keeping `--skip-glibc-check` as a backward-compatible alias).
 
 ## Edge Cases & Error Semantics
 

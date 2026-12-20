@@ -4,7 +4,7 @@ id: "ch01:t04"
 chapter_id: ch01-api-config-and-targets
 title: "Add lazy Hatchling onefile and vacpack builder plugin"
 description: "Register [project.entry-points.hatch] targets (onefile, vacpack) with lazy hatchling import so vacpack keeps zero runtime dependencies."
-status: draft
+status: stable
 state: pending
 priority: medium
 verification_strategy: unit
@@ -26,7 +26,7 @@ tests:
   - src/py/tests/unit/test_hatch_integration.py
   - src/py/tests/unit/test_tools.py
 estimated_loc: 160
-plan_revision: 2
+plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 commit: null
 sources:

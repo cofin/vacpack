@@ -4,7 +4,7 @@ id: "ch04:t04"
 chapter_id: ch04-signing-and-ci
 title: "Sync docs, CLI reference, examples, and OKF knowledge"
 description: "Update all 18 user docs, CLI reference, examples, OKF knowledge chapters, and project skills in present tense and verify with make docs and flow okf validate."
-status: draft
+status: stable
 state: pending
 priority: medium
 verification_strategy: docs
@@ -51,7 +51,7 @@ files:
 tests:
   - src/py/tests/unit/test_docs_sync.py
 estimated_loc: 260
-plan_revision: 2
+plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 commit: null
 sources:

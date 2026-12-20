@@ -4,7 +4,7 @@ id: "ch03:t03"
 chapter_id: ch03-cross-platform-launcher
 title: "Add Mach-O and PE Authenticode-aware trailer reader"
 description: "Use Go stdlib debug/macho and debug/pe to locate VACPCK01 trailers inside Mach-O __VACPACK/__payload segments and Authenticode-signed PE overlays."
-status: draft
+status: stable
 state: pending
 priority: high
 verification_strategy: unit
@@ -21,7 +21,7 @@ files:
 tests:
   - src/go/launcher/trailer_format_test.go
 estimated_loc: 220
-plan_revision: 2
+plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 commit: null
 sources:

@@ -3,8 +3,8 @@ type: Spec
 flow_id: cross-platform-api-and-signing
 title: "Cross-Platform Packaging, Standalone API, Companion Runtimes & Binary Signing"
 description: "Extend vacpack to Linux (gnu/musl), macOS, and Windows with a layered Python API, Hatch builder target, opt-in bun/node companion runtimes, and native binary signing."
-status: draft
-state: draft
+status: stable
+state: planned
 has_chapters: true
 chapters:
   - ch01-api-config-and-targets
@@ -15,7 +15,7 @@ current_chapter: ch01-api-config-and-targets
 last_reviewed_chapter: null
 planning_quality: standard
 planning_degraded_reason: null
-plan_revision: 2
+plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 current_task: null
 last_verified_checkpoint: null
@@ -23,7 +23,10 @@ last_reviewed_commit: null
 generated:
   by: "agent:flow-spec"
   at: "2026-12-20T20:22:00Z"
-verified: []
+verified:
+  - by: "human:user"
+    at: "2026-12-20T20:43:00Z"
+    commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 sources:
   - id: pyproject
     resource: "repo:pyproject.toml"
@@ -74,7 +77,7 @@ tags:
 ### Functional Requirements
 
 - **R1 (8-Target Registry & OS-Standard Caches)**: Support `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `x86_64-apple-darwin`, `aarch64-apple-darwin`, `x86_64-pc-windows-msvc`, and `aarch64-pc-windows-msvc` with friendly aliases, native `guess_target()`, and OS-standard `default_runtime_base()` matching Go `os.UserCacheDir()`.[^targets][^cache]
-- **R2 (Layered Python API, `[tool.vacpack]`, Plugins & Hatch Target)**: Provide `PackSpec`, `PythonDistSpec`, `AssetSpec`, `RuntimeSpec`, `SignConfig`, `PackContext`, `PackResult`, `Packer`, and `pack()`, declarative `[tool.vacpack]` loading (Python 3.9–3.15 without runtime deps), `VacpackPlugin` protocol with `vacpack.plugins` entry-point discovery, Tauri sidecar naming (`<name>-<target_triple>[.exe]`), and `[project.entry-points.hatch]` builder targets (`onefile`, `vacpack`).[^pyproject][^bundler]
+- **R2 (Layered Python API, `[tool.vacpack]`, Plugins & Hatch Target)**: Provide `PackSpec`, `TargetOverride`, `PythonDistSpec`, `AssetSpec`, `RuntimeSpec`, `SignConfig`, `PackContext`, `PackResult`, `Packer`, and `pack()` (including per-project and per-target `uv_platform`/`max_glibc` overrides, offline wheelhouse flags, optional `dir_output`, and optional bytecode precompilation), declarative `[tool.vacpack]` loading (Python 3.9–3.15 without runtime deps), `VacpackPlugin` protocol with `vacpack.plugins` entry-point discovery, Tauri sidecar naming (`<name>-<target_triple>[.exe]`), and `[project.entry-points.hatch]` builder targets (`onefile`, `vacpack`).[^pyproject][^bundler]
 - **R3 (Base Distribution, Assets & Companion Runtimes)**: Stage pinned `python-build-standalone` (`3.11`–`3.15`, `3.14t`/`3.15t`) or local `--python-dist` directories/archives, install wheels/projects/requirements via `uv`, execute build-time asset hooks and filtered static mounts, stage opt-in `bun`/`node` (or custom) runtimes under `runtimes/<name>/`, and enforce pure-Python ELF/Mach-O/PE compatibility checks.[^targets][^bundler]
 - **R4 (Cross-Platform Static Go Launcher)**: Keep Go 1.24+ stdlib-only (`CGO_ENABLED=0`), add Windows `LockFileEx` locking, Job Object child management, rename retry, Windows tar confinement, case-insensitive Windows env handling, dual POSIX/Windows `certifi` fallback, `LaunchConfig.path_prepend` and `extra_env` wiring, and format-aware trailer reading using `debug/macho` and `debug/pe`.[^launcher][^trailer]
 - **R5 (Native Binary Containers, Signing & Multi-OS CI)**: Embed macOS payloads in Mach-O `__VACPACK`/`__payload` before `__LINKEDIT` with `codesign` and pure-Python cross-host ad-hoc `LC_CODE_SIGNATURE`, parse PE Authenticode `DataDirectory[4]` by probing `pad` in `0..7` zero alignment bytes for the `VACPCK01` magic, expose `sign_artifact()` / `verify_signature()` / `vacpack sign` / `vacpack verify --check-signature`, build all 6 launchers in `Makefile` and multi-OS CI, and sync docs and OKF knowledge.[^bundler][^trailer]
@@ -82,7 +85,7 @@ tags:
 ### Shared Cross-Chapter Contracts
 
 - **Python 3.9–3.15 Typing & Zero-Dep Invariant**: All modules under `src/py/vacpack/` use `Optional[T]` and `Union[A, B]` from `typing`, PEP 585 generic builtins, quoted strings only for forward references, zero `from __future__ import annotations`, zero inline `#` comments, and `dependencies = []` in `pyproject.toml`.[^pyproject]
-- **`LaunchConfig` Wire Compatibility (`VACPCK01`)**: Retain the 48-byte `VACPCK01` trailer and `<I` length-prefixed JSON config; add optional `path_prepend: tuple[str, ...] = ()` and `extra_env: tuple[tuple[str, str], ...] = ()` (serialized as JSON `path_prepend: [...]` and `env: {...}`, omitted when empty so existing v1 payloads decode identically).[^trailer][^launcher]
+- **`LaunchConfig` Wire Compatibility (`VACPCK01`)**: Retain the 48-byte `VACPCK01` trailer and `<I` length-prefixed JSON config; add optional `path_prepend`, `extra_env` (with `${BUNDLE_ROOT}` expansion), `python_script`, `exec_relpath`, `working_dir`, and `python_path` (all omitted when empty so existing v1 payloads decode identically).[^trailer][^launcher]
 - **Mach-O & PE Payload Placement**: Linux ELF appends `[archive][config][trailer]` at EOF; Windows PE appends at EOF before Authenticode Certificate Table (`DataDirectory[4]`); macOS Mach-O stores `[archive][config][trailer]` inside `LC_SEGMENT_64(__VACPACK)` / `section_64(__payload)` immediately before `__LINKEDIT`.[^arch_doc]
 
 ### Non-Goals / Out-of-Scope
@@ -151,7 +154,7 @@ uv run --no-sync ruff check src/py tools && uv run --no-sync pytest src/py/tests
 
 ## 6. Current State & Remaining Plan Snapshot
 
-All 4 chapters and 15 task worksheets are drafted at `plan_revision: 2` against `plan_commit: 8ff40a26383a48901c634cecb77cdf97bdcb9040` after adopting all 9 independent spec review findings. `ch02-distro-assets-and-runtimes` and `ch03-cross-platform-launcher` execute in parallel once `ch01:t01`/`ch01:t02` land, converging into `ch04-signing-and-ci`.
+All 4 chapters and 15 task worksheets are approved and locked at `plan_revision: 3` against `plan_commit: 8ff40a26383a48901c634cecb77cdf97bdcb9040`. `ch02-distro-assets-and-runtimes` and `ch03-cross-platform-launcher` execute in parallel once `ch01:t01`/`ch01:t02` land, converging into `ch04-signing-and-ci`.
 
 [^pyproject]: `pyproject.toml`
 [^targets]: `src/py/vacpack/targets.py::TARGET_SPECS`

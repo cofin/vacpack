@@ -4,7 +4,7 @@ id: "ch04:t01"
 chapter_id: ch04-signing-and-ci
 title: "Implement pure-Python Mach-O __VACPACK injector and ad-hoc signer"
 description: "Create src/py/vacpack/macho.py to inject __VACPACK/__payload before __LINKEDIT, read payload bounds, and emit Apple-format ad-hoc LC_CODE_SIGNATURE."
-status: draft
+status: stable
 state: pending
 priority: high
 verification_strategy: unit
@@ -20,7 +20,7 @@ files:
 tests:
   - src/py/tests/unit/test_macho.py
 estimated_loc: 320
-plan_revision: 2
+plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 commit: null
 sources:

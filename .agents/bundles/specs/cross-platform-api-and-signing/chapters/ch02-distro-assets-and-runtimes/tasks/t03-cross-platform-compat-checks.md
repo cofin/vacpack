@@ -4,7 +4,7 @@ id: "ch02:t03"
 chapter_id: ch02-distro-assets-and-runtimes
 title: "Add pure-Python ELF, Mach-O, and PE compatibility checks"
 description: "Inspect staged native binaries for ELF64 arch/glibc/musl, Mach-O 64-bit/fat arch/min-macOS, and Windows PE machine type compatibility."
-status: draft
+status: stable
 state: pending
 priority: high
 verification_strategy: unit
@@ -21,7 +21,7 @@ files:
 tests:
   - src/py/tests/unit/test_compat.py
 estimated_loc: 240
-plan_revision: 2
+plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 commit: null
 sources:
@@ -56,7 +56,7 @@ Create `src/py/vacpack/compat.py` (and add `extract_elf_machine` to `src/py/vacp
 - `src/py/vacpack/compat.py`:
   - `extract_macho_info(path: Path) -> Optional[tuple[set[str], Optional[tuple[int, int]]]]`: parses Mach-O 64-bit (`MH_MAGIC_64` / `MH_CIGAM_64`) and universal fat (`FAT_MAGIC` / `FAT_CIGAM`) headers for CPU architectures (`"x86_64"`, `"aarch64"`) and minimum macOS version from `LC_BUILD_VERSION` (`0x32`) / `LC_VERSION_MIN_MACOSX` (`0x24`).
   - `extract_pe_machine(path: Path) -> Optional[str]`: parses `MZ` + `e_lfanew` + `PE\0\0` + `IMAGE_FILE_HEADER.Machine` (`0x8664` -> `"x86_64"`, `0xAA64` -> `"aarch64"`).
-  - `verify_staged_compat(staging_dir: Path, target: TargetSpec) -> list[str]`: scans regular non-symlink files under `staging_dir` and raises `VacpackError` listing every offending relative path when architecture, glibc ceiling (`gnu`), musl loader mismatch (`musl`), or minimum macOS version is violated.
+  - `verify_staged_compat(staging_dir: Path, target: TargetSpec, *, max_glibc: Optional[tuple[int, int]] = None) -> list[str]`: scans regular non-symlink files under `staging_dir` and raises `VacpackError` listing every offending relative path when architecture, glibc ceiling (`max_glibc` override or `target.max_glibc`), musl loader mismatch (`musl`), minimum macOS version, or non-relocatable host library paths (`/opt/homebrew/`, `/usr/local/`, `/Users/`, `/home/` in Mach-O `LC_LOAD_DYLIB` / ELF `DT_RUNPATH`) are violated.
 
 ## Edge Cases & Error Semantics
 

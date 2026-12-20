@@ -4,7 +4,7 @@ id: "ch03:t02"
 chapter_id: ch03-cross-platform-launcher
 title: "Add Windows locking, Job Object exec, and tar confinement"
 description: "Implement lock_windows.go using Win32 LockFileEx and Job Objects and extract/harden tar_extract.go against Windows path-escape and reserved-name vectors."
-status: draft
+status: stable
 state: pending
 priority: high
 verification_strategy: unit
@@ -23,7 +23,7 @@ files:
 tests:
   - src/go/launcher/tar_extract_test.go
 estimated_loc: 280
-plan_revision: 2
+plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 commit: null
 sources:

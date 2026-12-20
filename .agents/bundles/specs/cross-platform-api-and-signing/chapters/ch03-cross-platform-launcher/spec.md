@@ -4,14 +4,14 @@ parent_flow: cross-platform-api-and-signing
 chapter_id: ch03-cross-platform-launcher
 title: "Chapter 3: Cross-Platform Static Go Launcher & Format-Aware Trailer"
 description: "Extend the Go 1.24+ stdlib-only launcher for Linux, macOS, and Windows with OS-standard cache paths, Windows locking and Job Object execution, tar confinement, PATH/env wiring, and Mach-O/PE trailer reading."
-status: draft
-state: draft
+status: stable
+state: planned
 planning_status: complete
 depends_on_chapters:
   - ch01-api-config-and-targets
 planning_quality: standard
 planning_degraded_reason: null
-plan_revision: 2
+plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 current_task: null
 last_verified_checkpoint: null
@@ -19,7 +19,10 @@ last_reviewed_commit: null
 generated:
   by: "agent:flow-spec"
   at: "2026-12-20T20:22:00Z"
-verified: []
+verified:
+  - by: "human:user"
+    at: "2026-12-20T20:43:00Z"
+    commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 sources:
   - id: root_spec
     resource: "repo:.agents/bundles/specs/cross-platform-api-and-signing/spec.md"
@@ -118,7 +121,7 @@ cd src/go/launcher && go vet ./... && go test -race -v ./... && GOOS=windows GOA
 
 ## 6. Current State & Remaining Plan Snapshot
 
-Chapter 3 is drafted (`plan_revision: 2`). It executes in parallel with Chapter 2 after `ch01:t01` establishes the shared OS cache path contract.
+Chapter 3 is approved and locked (`plan_revision: 3`). It executes in parallel with Chapter 2 after `ch01:t01` establishes the shared OS cache path contract.
 
 [^root_spec]: `.agents/bundles/specs/cross-platform-api-and-signing/spec.md`
 [^launcher_main]: `src/go/launcher/main.go::readTrailer`

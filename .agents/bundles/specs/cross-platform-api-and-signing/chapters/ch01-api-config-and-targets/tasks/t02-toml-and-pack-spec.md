@@ -4,7 +4,7 @@ id: "ch01:t02"
 chapter_id: ch01-api-config-and-targets
 title: "Add PackSpec dataclasses and zero-dep TOML loader"
 description: "Create PackSpec, PythonDistSpec, AssetSpec, RuntimeSpec, SignConfig, PackResult, Tauri sidecar naming, and [tool.vacpack] pyproject.toml loader."
-status: draft
+status: stable
 state: pending
 priority: high
 verification_strategy: unit
@@ -24,7 +24,7 @@ tests:
   - src/py/tests/unit/test_spec.py
   - src/py/tests/unit/test_config.py
 estimated_loc: 280
-plan_revision: 2
+plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 commit: null
 sources:
@@ -60,9 +60,10 @@ Define the declarative packaging value objects in `src/py/vacpack/spec.py` and t
   - `AssetSpec`: `build_commands: tuple[tuple[str, ...], ...] = ()`, `cwd: Optional[Path] = None`, `mounts: tuple[tuple[Path, str], ...] = ()`, `exclude_patterns: tuple[str, ...] = ("*.map", "hot", ".vite/hot")`.
   - `RuntimeSpec`: `name: str`, `version: Optional[str] = None`, `local_path: Optional[Path] = None`, `url: Optional[str] = None`, `sha256: Optional[str] = None`, `bin_relpath: Optional[str] = None`.
   - `SignConfig`: `mode: Literal["auto", "adhoc", "sign", "none"] = "auto"`, `identity: Optional[str] = None`, `tool: Optional[str] = None`, `entitlements: Optional[Path] = None`, `notarize: bool = False`, `notary_profile: Optional[str] = None`, `sign_inner_macho: bool = False`, `timestamp_url: Optional[str] = None`.
-  - `PackSpec`: `app_name: str`, `module: str`, `target: Optional[Union[str, TargetSpec]] = None`, `staging_dir: Optional[Path] = None`, `project_dir: Optional[Path] = None`, `wheel: Optional[Path] = None`, `requirements: Optional[Path] = None`, `python: PythonDistSpec = PythonDistSpec()`, `assets: Optional[AssetSpec] = None`, `runtimes: tuple[RuntimeSpec, ...] = ()`, `archive_output: Optional[Path] = None`, `onefile_output: Optional[Path] = None`, `launcher_path: Optional[Path] = None`, `env_prefix: str = ""`, `extra_env: tuple[tuple[str, str], ...] = ()`, `path_prepend: tuple[str, ...] = ()`, `sign: SignConfig = SignConfig()`, `verify_compat: bool = True`, `tauri_sidecar: bool = False`, `discover_plugins: bool = True`, `allow_source: bool = False`, `index_url: Optional[str] = None`, `extra_index_urls: tuple[str, ...] = ()`.
-  - `PackResult` (frozen, `__slots__`): `app_name: str`, `target: TargetSpec`, `archive_path: Optional[Path]`, `archive_sha256: Optional[str]`, `onefile_path: Optional[Path]`, `onefile_sha256: Optional[str]`, `signature_path: Optional[Path]`, `signed: bool`.
-  - `format_tauri_sidecar_name(app_name: str, target: TargetSpec) -> str`.
+  - `TargetOverride`: `uv_platform: Optional[str] = None`, `max_glibc: Optional[tuple[int, int]] = None`.
+  - `PackSpec`: `app_name: str`, `module: str = ""`, `target: Optional[Union[str, TargetSpec]] = None`, `staging_dir: Optional[Path] = None`, `project_dir: Optional[Path] = None`, `wheel: Optional[Path] = None`, `requirements: Optional[Path] = None`, `python: PythonDistSpec = PythonDistSpec()`, `assets: Optional[AssetSpec] = None`, `runtimes: tuple[RuntimeSpec, ...] = ()`, `dir_output: Optional[Path] = None`, `archive_output: Optional[Path] = None`, `onefile_output: Optional[Path] = None`, `launcher_path: Optional[Path] = None`, `env_prefix: str = ""`, `extra_env: tuple[tuple[str, str], ...] = ()`, `path_prepend: tuple[str, ...] = ()`, `python_script: str = ""`, `exec_relpath: str = ""`, `working_dir: str = ""`, `python_path: tuple[str, ...] = ()`, `sign: SignConfig = SignConfig()`, `verify_compat: bool = True`, `tauri_sidecar: bool = False`, `discover_plugins: bool = True`, `allow_source: bool = False`, `find_links: tuple[Path, ...] = ()`, `offline: bool = False`, `no_index: bool = False`, `require_hashes: bool = False`, `compile_bytecode: Literal["none", "checked-hash", "unchecked-hash"] = "none"`, `index_url: Optional[str] = None`, `extra_index_urls: tuple[str, ...] = ()`, `uv_platform: Optional[str] = None`, `max_glibc: Optional[tuple[int, int]] = None`, `target_overrides: tuple[tuple[str, TargetOverride], ...] = ()`; helper `effective_target_settings(target: TargetSpec) -> tuple[str, Optional[tuple[int, int]]]`.
+  - `PackResult` (frozen, `__slots__`): `app_name: str`, `target: TargetSpec`, `dir_path: Optional[Path]`, `archive_path: Optional[Path]`, `archive_sha256: Optional[str]`, `onefile_path: Optional[Path]`, `onefile_sha256: Optional[str]`, `signature_path: Optional[Path]`, `signed: bool`.
+  - `format_tauri_sidecar_name(app_name: str, target: TargetSpec) -> str` (rejects unsafe chars and Windows reserved device names `CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`).
 - `src/py/vacpack/config.py`:
   - `load_toml_file(path: Path) -> dict[str, object]`: uses stdlib `tomllib` when available, else `tomli` if installed, else a zero-dep TOML subset parser supporting tables, nested dotted tables, `[[array]]` tables, quoted strings, booleans, ints, and string arrays.
   - `load_pack_spec(path: Optional[Path] = None, *, overrides: Optional[dict[str, object]] = None) -> PackSpec`: resolves `pyproject.toml` (falling back to `[project].name` and `[project.scripts]` module when omitted in `[tool.vacpack]`).

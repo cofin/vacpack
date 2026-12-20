@@ -4,14 +4,14 @@ parent_flow: cross-platform-api-and-signing
 chapter_id: ch02-distro-assets-and-runtimes
 title: "Chapter 2: Python Distros, Asset Hooks, Companion JS Runtimes & CLI"
 description: "Add pinned python-build-standalone and local --python-dist staging with uv wheel installation, asset build/mount integration, opt-in bun/node companion runtimes, cross-platform binary compatibility checks, and updated vacpack pack CLI."
-status: draft
-state: draft
+status: stable
+state: planned
 planning_status: complete
 depends_on_chapters:
   - ch01-api-config-and-targets
 planning_quality: standard
 planning_degraded_reason: null
-plan_revision: 2
+plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 current_task: null
 last_verified_checkpoint: null
@@ -19,7 +19,10 @@ last_reviewed_commit: null
 generated:
   by: "agent:flow-spec"
   at: "2026-12-20T20:22:00Z"
-verified: []
+verified:
+  - by: "human:user"
+    at: "2026-12-20T20:43:00Z"
+    commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 sources:
   - id: root_spec
     resource: "repo:.agents/bundles/specs/cross-platform-api-and-signing/spec.md"
@@ -116,7 +119,7 @@ uv run --no-sync ruff check src/py/vacpack src/py/tests && uv run --no-sync zuba
 
 ## 6. Current State & Remaining Plan Snapshot
 
-Chapter 2 is drafted (`plan_revision: 2`). Tasks `t01`, `t02`, and `t03` have disjoint file ownership and run in parallel after `ch01:t01`/`ch01:t02`, converging into `ch02:t04`.
+Chapter 2 is approved and locked (`plan_revision: 3`). Tasks `t01`, `t02`, and `t03` have disjoint file ownership and run in parallel after `ch01:t01`/`ch01:t02`, converging into `ch02:t04`.
 
 [^root_spec]: `.agents/bundles/specs/cross-platform-api-and-signing/spec.md`
 [^bundler]: `src/py/vacpack/bundler.py::archive_distribution`

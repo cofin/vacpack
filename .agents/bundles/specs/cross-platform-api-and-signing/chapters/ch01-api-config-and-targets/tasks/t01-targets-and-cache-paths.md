@@ -4,7 +4,7 @@ id: "ch01:t01"
 chapter_id: ch01-api-config-and-targets
 title: "Expand 8-target registry and OS-standard cache paths"
 description: "Add Linux musl, macOS, and Windows targets with aliases, native host detection, and OS-standard runtime cache resolution."
-status: draft
+status: stable
 state: pending
 priority: high
 verification_strategy: unit
@@ -24,7 +24,7 @@ tests:
   - src/py/tests/unit/test_targets.py
   - src/py/tests/unit/test_runtime_cache.py
 estimated_loc: 220
-plan_revision: 2
+plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 commit: null
 sources:
@@ -59,7 +59,7 @@ Expand `src/py/vacpack/targets.py` from 2 Linux targets to all 8 supported targe
 ## Symbol & Signature Contracts
 
 - `TargetSpec` in `src/py/vacpack/targets.py`: add fields `os_name`, `arch`, `abi`, `exe_suffix`, `python_relpath`, `min_macos_version: Optional[tuple[int, int]]`; widen `max_glibc` to `Optional[tuple[int, int]]`; keep explicit `__slots__`; add `@property launcher_filename -> str`.
-- `TARGET_SPECS`: all 8 canonical triples; `TARGET_ALIASES: Final[dict[str, str]]` mapping friendly aliases (`linux-x86_64`, `linux-x64`, `linux-arm64`, `linux-aarch64`, `linux-x86_64-musl`, `linux-arm64-musl`, `darwin-x86_64`, `darwin-arm64`, `macos-x86_64`, `macos-arm64`, `windows-x64`, `windows-x86_64`, `windows-arm64`, `windows-aarch64`).
+- `TARGET_SPECS`: all 8 canonical triples; `TARGET_ALIASES: Final[dict[str, str]]` mapping friendly aliases (`linux-x86_64`, `linux-x64`, `linux-arm64`, `linux-aarch64`, `linux-x86_64-musl`, `linux-arm64-musl`, `linux-aarch64-musl`, `darwin-x86_64`, `darwin-arm64`, `darwin-aarch64`, `macos-x86_64`, `macos-arm64`, `macos-aarch64`, `windows-x64`, `windows-x86_64`, `windows-arm64`, `windows-aarch64`); `TargetSpec.site_packages_relpath_for(python_version: str) -> str` for POSIX (`python/lib/python<ver>/site-packages`, including `3.14t`/`3.15t`) and Windows (`python/Lib/site-packages`).
 - `guess_target() -> str`: detect `linux` (default `gnu`), `darwin`, and `windows` on `x86_64`/`aarch64`.
 - `resolve_target(target: Optional[str] = None) -> TargetSpec`: handle `None`, `"host"`, `"native"`, aliases, and canonical triples.
 - `src/py/vacpack/bundler.py`: guard `if spec.max_glibc is not None:` inside `check_staged_glibc` before calling `verify_elf_glibc_ceiling` so non-glibc targets (`darwin`, `windows`, Linux `musl`) typecheck cleanly under strict `zuban`.
