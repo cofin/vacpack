@@ -30,7 +30,7 @@ sources:
     resource: "repo:src/py/vacpack/targets.py::TargetSpec"
     title: "Existing TargetSpec and TARGET_SPECS"
   - id: cache
-    resource: "repo:src/py/vacpack/runtime_cache.py::_resolve_base"
+    resource: "repo:src/py/vacpack/runtime_cache.py::RuntimeCache"
     title: "Existing runtime cache base resolution"
   - id: pyproject
     resource: "repo:pyproject.toml"
@@ -120,5 +120,5 @@ Chapter 1 is complete, independently reviewed (`python-packager-reviewer`), and 
 
 [^root_spec]: `.agents/bundles/specs/cross-platform-api-and-signing/spec.md`
 [^targets]: `src/py/vacpack/targets.py::TargetSpec`
-[^cache]: `src/py/vacpack/runtime_cache.py::_resolve_base`
+[^cache]: `src/py/vacpack/runtime_cache.py::RuntimeCache`
 [^pyproject]: `pyproject.toml`

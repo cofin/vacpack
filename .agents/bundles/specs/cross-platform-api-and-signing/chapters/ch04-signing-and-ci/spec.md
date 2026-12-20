@@ -15,7 +15,7 @@ planning_degraded_reason: null
 plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 current_task: null
-last_verified_checkpoint: "81e8e3afd6c4a5a6a1366743b990d9aeb0186b5d"
+last_verified_checkpoint: "69b413a76decb57de6ef1c6c9477b2749cc569df"
 last_reviewed_commit: "81e8e3afd6c4a5a6a1366743b990d9aeb0186b5d"
 generated:
   by: "agent:flow-spec"
@@ -114,8 +114,8 @@ Task `ch04:t04` updates all 18 files tracked in the root spec `## 3. Documentati
 
 - [x] [`81e8e3a`] `ch04:t01` — Implement pure-Python Mach-O `__VACPACK` injector and ad-hoc signer (`tasks/t01-macho-injector-and-adhoc-sign.md`)
 - [x] [`81e8e3a`] `ch04:t02` — Implement PE parser, signing facade, and CLI/bundler/trailer wiring (`tasks/t02-pe-parser-and-signing-facade.md`)
-- [x] [`81e8e3a`] `ch04:t03` — Update `Makefile`, `verify_wheels.py`, and multi-OS CI/release workflows (`tasks/t03-multi-os-build-and-ci.md`)
-- [x] [`81e8e3a`] `ch04:t04` — Sync all 18 docs, examples, and OKF/skill files (`tasks/t04-docs-and-okf-sync.md`)
+- [x] [`9bb7d9b`] `ch04:t03` — Update `Makefile`, `verify_wheels.py`, and multi-OS CI/release workflows (`tasks/t03-multi-os-build-and-ci.md`)
+- [x] [`69b413a`] `ch04:t04` — Sync all 18 docs, examples, and OKF/skill files (`tasks/t04-docs-and-okf-sync.md`)
 
 Fast chapter recovery check (`< 60s`):
 
@@ -125,7 +125,7 @@ uv run --no-sync ruff check src/py tools && uv run --no-sync zuban check src/py/
 
 ## 6. Current State & Remaining Plan Snapshot
 
-Chapter 4 is complete, independently reviewed (`python-packager-reviewer` and `code-reviewer`), and verified at commit `81e8e3afd6c4a5a6a1366743b990d9aeb0186b5d` (`62 passed`, `make lint-py`, `make docs`, `make release-smoke`, `zizmor --offline`).
+Chapter 4 is complete and verified at commit `69b413a76decb57de6ef1c6c9477b2749cc569df` (`63 passed`, `make lint-py`, `make docs`, `make release-smoke`, `zizmor --offline`), ready for final full-flow review and archive.
 
 [^root_spec]: `.agents/bundles/specs/cross-platform-api-and-signing/spec.md`
 [^makefile]: `Makefile`

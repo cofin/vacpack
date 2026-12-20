@@ -18,7 +18,7 @@ planning_degraded_reason: null
 plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 current_task: null
-last_verified_checkpoint: "81e8e3afd6c4a5a6a1366743b990d9aeb0186b5d"
+last_verified_checkpoint: "69b413a76decb57de6ef1c6c9477b2749cc569df"
 last_reviewed_commit: "81e8e3afd6c4a5a6a1366743b990d9aeb0186b5d"
 generated:
   by: "agent:flow-spec"
@@ -77,7 +77,7 @@ tags:
 ### Functional Requirements
 
 - **R1 (8-Target Registry & OS-Standard Caches)**: Support `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `x86_64-apple-darwin`, `aarch64-apple-darwin`, `x86_64-pc-windows-msvc`, and `aarch64-pc-windows-msvc` with friendly aliases, native `guess_target()`, and OS-standard `default_runtime_base()` matching Go `os.UserCacheDir()`.[^targets][^cache]
-- **R2 (Layered Python API, `[tool.vacpack]`, Plugins & Hatch Target)**: Provide `PackSpec`, `TargetOverride`, `PythonDistSpec`, `AssetSpec`, `RuntimeSpec`, `SignConfig`, `PackContext`, `PackResult`, `Packer`, and `pack()` (including per-project and per-target `uv_platform`/`max_glibc` overrides, offline wheelhouse flags, optional `dir_output`, and optional bytecode precompilation), declarative `[tool.vacpack]` loading (Python 3.9–3.15 without runtime deps), `VacpackPlugin` protocol with `vacpack.plugins` entry-point discovery, Tauri sidecar naming (`<name>-<target_triple>[.exe]`), and `[project.entry-points.hatch]` builder targets (`onefile`, `vacpack`).[^pyproject][^bundler]
+- **R2 (Layered Python API, `[tool.vacpack]`, Plugins & Hatch Target)**: Provide `PackConfig`, `TargetOverride`, `PythonConfig`, `AssetConfig`, `RuntimeConfig`, `SignConfig`, `PackContext`, `PackResult`, `Packer`, and `pack()` (including per-project and per-target `uv_platform`/`max_glibc` overrides, offline wheelhouse flags, optional `dir_output`, and optional bytecode precompilation), declarative `[tool.vacpack]` loading (Python 3.9–3.15 without runtime deps), `VacpackPlugin` protocol with `vacpack.plugins` entry-point discovery, Tauri sidecar naming (`<name>-<target_triple>[.exe]`), and `[project.entry-points.hatch]` builder targets (`onefile`, `vacpack`).[^pyproject][^bundler]
 - **R3 (Base Distribution, Assets & Companion Runtimes)**: Stage pinned `python-build-standalone` (`3.11`–`3.15`, `3.14t`/`3.15t`) or local `--python-dist` directories/archives, install wheels/projects/requirements via `uv`, execute build-time asset hooks and filtered static mounts, stage opt-in `bun`/`node` (or custom) runtimes under `runtimes/<name>/`, and enforce pure-Python ELF/Mach-O/PE compatibility checks.[^targets][^bundler]
 - **R4 (Cross-Platform Static Go Launcher)**: Keep Go 1.24+ stdlib-only (`CGO_ENABLED=0`), add Windows `LockFileEx` locking, Job Object child management, rename retry, Windows tar confinement, case-insensitive Windows env handling, dual POSIX/Windows `certifi` fallback, `LaunchConfig.path_prepend` and `extra_env` wiring, and format-aware trailer reading using `debug/macho` and `debug/pe`.[^launcher][^trailer]
 - **R5 (Native Binary Containers, Signing & Multi-OS CI)**: Embed macOS payloads in Mach-O `__VACPACK`/`__payload` before `__LINKEDIT` with `codesign` and pure-Python cross-host ad-hoc `LC_CODE_SIGNATURE`, parse PE Authenticode `DataDirectory[4]` by probing `pad` in `0..7` zero alignment bytes for the `VACPCK01` magic, expose `sign_artifact()` / `verify_signature()` / `vacpack sign` / `vacpack verify --check-signature`, build all 6 launchers in `Makefile` and multi-OS CI, and sync docs and OKF knowledge.[^bundler][^trailer]
@@ -90,7 +90,7 @@ tags:
 
 ### Non-Goals / Out-of-Scope
 
-- Bundling Deno as a built-in companion runtime (Deno joined Cloudflare in October 2026 and entered its final maintenance sunset; users can still pass any custom archive via `RuntimeSpec(local_path=...)`).
+- Bundling Deno as a built-in companion runtime (Deno joined Cloudflare in October 2026 and entered its final maintenance sunset; users can still pass any custom archive via `RuntimeConfig(local_path=...)`).
 - Replacing frontend JS bundlers (Vite/Bun/Rolldown); `vacpack` invokes project build commands and mounts compiled outputs.
 - Adding C/C++/Rust build dependencies (`LIEF`, `cargo`, `zig`) to `vacpack`'s Python wheel or runtime dependencies.
 - Generating macOS `.app` GUI bundles or Windows MSI/NSIS installers (single-file executables and `.tar.gz` archives remain the deliverables).
@@ -141,10 +141,10 @@ Checklist (`[18/18 files documented]`):
 
 ## 5. Implementation Plan
 
-- [x] [`d195c3c`] `ch01-api-config-and-targets` — Targets, OS cache paths, `[tool.vacpack]`, `PackSpec`/`Packer`, `VacpackPlugin`, Hatch extension (`t01`–`t04`)
+- [x] [`d195c3c`] `ch01-api-config-and-targets` — Targets, OS cache paths, `[tool.vacpack]`, `PackConfig`/`Packer`, `VacpackPlugin`, Hatch extension (`t01`–`t04`)
 - [x] [`29c860f`] `ch02-distro-assets-and-runtimes` — PBS/`--python-dist`/`uv` staging, asset hooks, `bun`/`node` runtimes, ELF/Mach-O/PE checks, CLI (`t01`–`t04`)
 - [x] [`125c52a`] `ch03-cross-platform-launcher` — Go `UserCacheDir`, Windows lock/Job Object/tar confinement, `debug/macho` & `debug/pe` trailer reader (`t01`–`t03`)
-- [x] [`81e8e3a`] `ch04-signing-and-ci` — Mach-O `__VACPACK` injector + cross-host ad-hoc signing, PE parser, signing facade, 6-launcher CI, docs & OKF sync (`t01`–`t04`)
+- [x] [`69b413a`] `ch04-signing-and-ci` — Mach-O `__VACPACK` injector + cross-host ad-hoc signing, PE parser, signing facade, 6-launcher CI, docs & OKF sync (`t01`–`t04`)
 
 Fast chapter recovery check (`< 60s`):
 
@@ -154,7 +154,7 @@ uv run --no-sync ruff check src/py tools && uv run --no-sync pytest src/py/tests
 
 ## 6. Current State & Remaining Plan Snapshot
 
-All 4 chapters (`ch01`–`ch04`) and all 15 tasks are complete, independently reviewed, and verified at commit `81e8e3afd6c4a5a6a1366743b990d9aeb0186b5d` (`[18/18 files documented]`).
+All 4 chapters (`ch01`–`ch04`) and all 15 tasks are complete and verified at commit `69b413a76decb57de6ef1c6c9477b2749cc569df` (`[18/18 files documented]`).
 
 [^pyproject]: `pyproject.toml`
 [^targets]: `src/py/vacpack/targets.py::TARGET_SPECS`

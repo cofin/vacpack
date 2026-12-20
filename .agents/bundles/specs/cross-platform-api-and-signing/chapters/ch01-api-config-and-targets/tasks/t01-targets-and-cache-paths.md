@@ -35,7 +35,7 @@ sources:
     resource: "repo:src/py/vacpack/targets.py::TARGET_SPECS"
     title: "Current target registry"
   - id: cache
-    resource: "repo:src/py/vacpack/runtime_cache.py::_resolve_base"
+    resource: "repo:src/py/vacpack/runtime_cache.py::RuntimeCache"
     title: "Current runtime cache resolver"
 tags:
   - targets
@@ -95,4 +95,4 @@ Preserve `Optional[T]` and `Union[A, B]` syntax for Python 3.9 compatibility.
 
 [^ch01]: `.agents/bundles/specs/cross-platform-api-and-signing/chapters/ch01-api-config-and-targets/spec.md`
 [^targets]: `src/py/vacpack/targets.py::TARGET_SPECS`
-[^cache]: `src/py/vacpack/runtime_cache.py::_resolve_base`
+[^cache]: `src/py/vacpack/runtime_cache.py::RuntimeCache`

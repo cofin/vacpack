@@ -53,7 +53,7 @@ tests:
 estimated_loc: 260
 plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
-commit: "81e8e3afd6c4a5a6a1366743b990d9aeb0186b5d"
+commit: "69b413a76decb57de6ef1c6c9477b2749cc569df"
 sources:
   - id: ch04
     resource: "repo:.agents/bundles/specs/cross-platform-api-and-signing/chapters/ch04-signing-and-ci/spec.md"
