@@ -1,0 +1,181 @@
+name: CI Full Matrix
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_macos:
+        description: Run native macOS (arm64) Go launcher, signing, and integration tests
+        type: boolean
+        default: true
+      run_windows:
+        description: Run native Windows (amd64) Go launcher and integration tests
+        type: boolean
+        default: true
+      run_python_matrix:
+        description: Run full Python 3.9–3.15 + 3.14t unit matrix on Linux
+        type: boolean
+        default: true
+  pull_request:
+    types: [labeled, synchronize]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ci-full-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  gate:
+    name: Resolve full-matrix gate
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    outputs:
+      should_run: ${{ steps.check.outputs.should_run }}
+      run_macos: ${{ steps.check.outputs.run_macos }}
+      run_windows: ${{ steps.check.outputs.run_windows }}
+      run_python_matrix: ${{ steps.check.outputs.run_python_matrix }}
+    steps:
+      - id: check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HAS_FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          HAS_MACOS_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'macos') }}
+          HAS_WINDOWS_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'windows') }}
+          IN_MACOS: ${{ inputs.run_macos }}
+          IN_WINDOWS: ${{ inputs.run_windows }}
+          IN_PY: ${{ inputs.run_python_matrix }}
+        run: |
+          set -euo pipefail
+          should_run="false"
+          run_macos="false"
+          run_windows="false"
+          run_python_matrix="false"
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            should_run="true"
+            run_macos="${IN_MACOS:-true}"
+            run_windows="${IN_WINDOWS:-true}"
+            run_python_matrix="${IN_PY:-true}"
+          elif [ "$HAS_FULL_LABEL" = "true" ]; then
+            should_run="true"
+            run_macos="true"
+            run_windows="true"
+            run_python_matrix="true"
+          elif [ "$HAS_MACOS_LABEL" = "true" ] || [ "$HAS_WINDOWS_LABEL" = "true" ]; then
+            should_run="true"
+            run_macos="$HAS_MACOS_LABEL"
+            run_windows="$HAS_WINDOWS_LABEL"
+            run_python_matrix="false"
+          fi
+
+          {
+            echo "should_run=${should_run}"
+            echo "run_macos=${run_macos}"
+            echo "run_windows=${run_windows}"
+            echo "run_python_matrix=${run_python_matrix}"
+          } >> "$GITHUB_OUTPUT"
+
+  test-windows:
+    name: Native Windows (Go launcher + integration)
+    needs: [gate]
+    if: needs.gate.outputs.should_run == 'true' && needs.gate.outputs.run_windows == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify Go toolchain
+        uses: ./.github/actions/setup-go
+
+      - name: Vet and test Go launcher
+        working-directory: src/go/launcher
+        run: |
+          go vet ./...
+          go test -race -v ./...
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Set up Python and run Windows unit + integration tests
+        run: |
+          uv python install 3.13
+          uv sync --frozen --no-default-groups --group test
+          uv run --no-sync pytest src/py/tests -q --tb=short
+
+  test-macos:
+    name: Native macOS arm64 (Go launcher + codesign + integration)
+    needs: [gate]
+    if: needs.gate.outputs.should_run == 'true' && needs.gate.outputs.run_macos == 'true'
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify Go toolchain
+        uses: ./.github/actions/setup-go
+
+      - name: Vet and test Go launcher
+        working-directory: src/go/launcher
+        run: |
+          go vet ./...
+          go test -race -v ./...
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Set up Python and run macOS unit + integration tests
+        run: |
+          uv python install 3.13
+          uv sync --frozen --no-default-groups --group test
+          uv run --no-sync pytest src/py/tests -q --tb=short
+
+  test-python-full:
+    name: "Full Python matrix (${{ matrix.python-version }})"
+    needs: [gate]
+    if: needs.gate.outputs.should_run == 'true' && needs.gate.outputs.run_python_matrix == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: ${{ matrix.python-version == '3.15' }}
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14", "3.14t", "3.15"]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Set up Python
+        env:
+          PYTHON_VERSION: ${{ matrix.python-version }}
+        run: uv python install "$PYTHON_VERSION"
+
+      - name: Install test dependencies
+        env:
+          UV_PYTHON: ${{ matrix.python-version }}
+        run: uv sync --frozen --no-default-groups --group test
+
+      - name: Run unit tests
+        run: uv run --no-sync pytest src/py/tests/unit -q --tb=short

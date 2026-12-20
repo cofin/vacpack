@@ -5,17 +5,233 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  ci-scope:
+    name: Detect CI scope
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    outputs:
+      run_python: ${{ steps.scope.outputs.run_python }}
+      run_go: ${{ steps.scope.outputs.run_go }}
+      run_docs: ${{ steps.scope.outputs.run_docs }}
+      run_wheel: ${{ steps.scope.outputs.run_wheel }}
+      python_matrix: ${{ steps.scope.outputs.python_matrix }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve changed paths and matrix scope
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref }}
+          HEAD_SHA: ${{ github.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          is_main="false"
+          if [ "$EVENT_NAME" = "push" ] && [ "$REF_NAME" = "refs/heads/main" ]; then
+            is_main="true"
+          fi
+          is_dispatch="false"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            is_dispatch="true"
+          fi
+
+          run_python="true"
+          run_go="true"
+          run_docs="true"
+          run_wheel="true"
+
+          base_sha=""
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            base_sha="$PR_BASE_SHA"
+          elif [ -n "${PUSH_BEFORE_SHA:-}" ] && [[ ! "$PUSH_BEFORE_SHA" =~ ^0+$ ]]; then
+            base_sha="$PUSH_BEFORE_SHA"
+          fi
+
+          if [ "$is_dispatch" = "false" ] && [ -n "$base_sha" ] && \
+             git cat-file -e "${base_sha}^{commit}" 2>/dev/null && \
+             git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
+            changed_files="$(git diff --name-only "$base_sha" "$HEAD_SHA")"
+            if [ -n "$changed_files" ]; then
+              run_python="false"
+              run_go="false"
+              run_docs="false"
+              run_wheel="false"
+
+              while IFS= read -r path; do
+                [ -z "$path" ] && continue
+                case "$path" in
+                  .agents/*)
+                    ;;
+                  docs/examples/*)
+                    run_python="true"
+                    run_docs="true"
+                    ;;
+                  docs/*|zensical.toml|tools/docs/*|README.md|CHANGELOG.md|.github/workflows/docs.yml)
+                    run_docs="true"
+                    ;;
+                  src/go/*|.github/actions/setup-go/*)
+                    run_go="true"
+                    run_wheel="true"
+                    ;;
+                  src/py/vacpack/trailer.py|src/py/vacpack/bundler.py|src/py/vacpack/macho.py|src/py/vacpack/pe.py|src/py/tests/integration/*)
+                    run_python="true"
+                    run_go="true"
+                    run_docs="true"
+                    run_wheel="true"
+                    ;;
+                  src/py/vacpack/*)
+                    run_python="true"
+                    run_docs="true"
+                    run_wheel="true"
+                    ;;
+                  src/py/*)
+                    run_python="true"
+                    run_wheel="true"
+                    ;;
+                  tools/scripts/*)
+                    run_python="true"
+                    run_wheel="true"
+                    ;;
+                  tools/*)
+                    run_python="true"
+                    ;;
+                  pyproject.toml|uv.lock|Makefile|.github/workflows/ci.yml|.github/workflows/release.yml|.github/zizmor.yml)
+                    run_python="true"
+                    run_go="true"
+                    run_docs="true"
+                    run_wheel="true"
+                    ;;
+                  .github/*)
+                    run_python="true"
+                    ;;
+                  *)
+                    run_python="true"
+                    ;;
+                esac
+              done <<< "$changed_files"
+            fi
+          fi
+
+          if [ "$is_main" = "true" ] || [ "$is_dispatch" = "true" ]; then
+            python_matrix='["3.9","3.10","3.11","3.12","3.14","3.15"]'
+          else
+            python_matrix='["3.9","3.14"]'
+          fi
+
+          {
+            echo "run_python=${run_python}"
+            echo "run_go=${run_go}"
+            echo "run_docs=${run_docs}"
+            echo "run_wheel=${run_wheel}"
+            echo "python_matrix=${python_matrix}"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Scope: run_python=${run_python} run_go=${run_go} run_docs=${run_docs} run_wheel=${run_wheel} python_matrix=${python_matrix}"
+
   quality:
     name: Quality (ruff, zuban, slotscheck, codespell, zizmor)
+    needs: [ci-scope]
+    if: needs.ci-scope.outputs.run_python == 'true' || needs.ci-scope.outputs.run_go == 'true'
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Set up Python
+        run: uv python install 3.13
+
+      - name: Cache lint virtualenv
+        id: venv-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .venv
+          key: venv-quality-${{ runner.os }}-py3.13-${{ hashFiles('pyproject.toml', 'uv.lock') }}
+          restore-keys: |
+            venv-quality-${{ runner.os }}-py3.13-
+
+      - name: Install lint dependencies
+        if: steps.venv-cache.outputs.cache-hit != 'true'
+        run: uv sync --frozen --no-default-groups --group lint
+
+      - name: Run Python quality checks and workflow audit
+        run: |
+          uv run --no-sync ruff check src/py tools
+          uv run --no-sync ruff format --check src/py tools
+          uv run --no-sync zuban check src/py/vacpack
+          uv run --no-sync zuban check --python-version 3.11 tools
+          uv run --no-sync slotscheck -m vacpack
+          uv run --no-sync codespell
+          uv run --no-sync python tools/hooks/no_future_annotations.py src/py/vacpack/*.py src/py/vacpack/extensions/*.py
+          uv run --no-sync zizmor --offline .github/workflows .github/actions
+
+  docs-check:
+    name: Docs build & link check
+    needs: [ci-scope]
+    if: needs.ci-scope.outputs.run_docs == 'true'
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Set up Python
+        run: uv python install 3.13
+
+      - name: Cache docs virtualenv
+        id: venv-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .venv
+          key: venv-doc-${{ runner.os }}-py3.13-${{ hashFiles('pyproject.toml', 'uv.lock') }}
+          restore-keys: |
+            venv-doc-${{ runner.os }}-py3.13-
+
+      - name: Install docs dependencies
+        if: steps.venv-cache.outputs.cache-hit != 'true'
+        run: uv sync --frozen --no-default-groups --group doc
+
+      - name: Build and verify documentation
+        run: make docs
+
+  canary:
+    name: Canary (Linux py3.13 + Go launcher)
+    needs: [ci-scope]
+    if: needs.ci-scope.outputs.run_python == 'true' || needs.ci-scope.outputs.run_go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -33,36 +249,54 @@ jobs:
       - name: Set up Python
         run: uv python install 3.13
 
-      - name: Install lint dependencies
-        run: uv sync --frozen --no-default-groups --group lint
+      - name: Cache test virtualenv
+        id: venv-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .venv
+          key: venv-test-${{ runner.os }}-py3.13-${{ hashFiles('pyproject.toml', 'uv.lock') }}
+          restore-keys: |
+            venv-test-${{ runner.os }}-py3.13-
 
-      - name: Run Ruff check and format check
+      - name: Install test dependencies
+        if: steps.venv-cache.outputs.cache-hit != 'true'
+        run: uv sync --frozen --no-default-groups --group test
+
+      - name: Run Python 3.13 unit tests
+        run: uv run --no-sync pytest src/py/tests/unit -q --tb=short
+
+      - name: Install Go toolchain
+        if: needs.ci-scope.outputs.run_go == 'true'
+        uses: ./.github/actions/setup-go
+
+      - name: Vet, test, and cross-compile Go launcher (all 6 targets on Linux)
+        if: needs.ci-scope.outputs.run_go == 'true'
+        working-directory: src/go/launcher
         run: |
-          uv run --no-sync ruff check src/py tools
-          uv run --no-sync ruff format --check src/py tools
+          go vet ./...
+          go test -race -v ./...
+          for pair in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+            os="${pair%/*}"
+            arch="${pair#*/}"
+            CGO_ENABLED=0 GOOS="${os}" GOARCH="${arch}" go build -trimpath -ldflags="-s -w" -o /dev/null .
+          done
 
-      - name: Run zuban strict typecheck
-        run: |
-          uv run --no-sync zuban check src/py/vacpack
-          uv run --no-sync zuban check --python-version 3.11 tools
+      - name: Run Linux integration roundtrip tests
+        if: needs.ci-scope.outputs.run_go == 'true'
+        run: uv run --no-sync pytest src/py/tests/integration -q --tb=short
 
-      - name: Run slotscheck
-        run: uv run --no-sync slotscheck -m vacpack
-
-      - name: Run codespell
-        run: uv run --no-sync codespell
-
-      - name: Audit workflows with zizmor
-        run: uv run --no-sync zizmor --offline .github/workflows .github/actions
-
-  test-python:
+  test-python-matrix:
     name: "Python (${{ matrix.python-version }})"
+    needs: [ci-scope, quality, canary]
+    if: needs.ci-scope.outputs.run_python == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    continue-on-error: ${{ matrix.python-version == '3.15' }}
     strategy:
-      fail-fast: false
+      fail-fast: true
+      max-parallel: 3
       matrix:
-        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
+        python-version: ${{ fromJSON(needs.ci-scope.outputs.python_matrix) }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -80,7 +314,17 @@ jobs:
           PYTHON_VERSION: ${{ matrix.python-version }}
         run: uv python install "$PYTHON_VERSION"
 
+      - name: Cache test virtualenv
+        id: venv-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .venv
+          key: venv-test-${{ runner.os }}-py${{ matrix.python-version }}-${{ hashFiles('pyproject.toml', 'uv.lock') }}
+          restore-keys: |
+            venv-test-${{ runner.os }}-py${{ matrix.python-version }}-
+
       - name: Install test dependencies
+        if: steps.venv-cache.outputs.cache-hit != 'true'
         env:
           UV_PYTHON: ${{ matrix.python-version }}
         run: uv sync --frozen --no-default-groups --group test
@@ -88,45 +332,12 @@ jobs:
       - name: Run unit tests
         run: uv run --no-sync pytest src/py/tests/unit -q --tb=short
 
-  test-go:
-    name: "Go launcher (${{ matrix.os }})"
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-15, windows-latest]
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install Go toolchain
-        uses: ./.github/actions/setup-go
-
-      - name: Vet and test Go launcher
-        working-directory: src/go/launcher
-        run: |
-          go vet ./...
-          go test -race -v ./...
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: true
-          cache-dependency-glob: uv.lock
-
-      - name: Set up Python and run native roundtrip tests
-        run: |
-          uv python install 3.13
-          uv sync --frozen --no-default-groups --group test
-          uv run --no-sync pytest src/py/tests/integration -q --tb=short
-
   wheel-check:
-    name: Build launchers, wheel, and release smoke
+    name: Build 6 launchers, wheel, and release smoke
+    needs: [ci-scope, quality, canary]
+    if: needs.ci-scope.outputs.run_wheel == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -145,7 +356,17 @@ jobs:
       - name: Set up Python
         run: uv python install 3.13
 
+      - name: Cache build virtualenv
+        id: venv-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .venv
+          key: venv-build-${{ runner.os }}-py3.13-${{ hashFiles('pyproject.toml', 'uv.lock') }}
+          restore-keys: |
+            venv-build-${{ runner.os }}-py3.13-
+
       - name: Install build and test dependencies
+        if: steps.venv-cache.outputs.cache-hit != 'true'
         run: uv sync --frozen --no-default-groups --group build --group test
 
       - name: Build static native launchers and Python distributions
@@ -157,4 +378,3 @@ jobs:
         run: |
           uv run --no-sync python tools/scripts/verify_wheels.py --require-launchers dist/*.whl
           uv run --no-sync python -m tools.scripts.check_release --require-launchers
-          uv run --no-sync pytest src/py/tests/integration -q --tb=short

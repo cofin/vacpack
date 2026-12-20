@@ -37,6 +37,7 @@ jobs:
           path: |
             src/py/vacpack/_launchers/vacpack-launcher-*
             src/py/vacpack/_launchers/SHA256SUMS
+          retention-days: 1
           if-no-files-found: error
 
   build-wheel:
@@ -94,6 +95,7 @@ jobs:
         with:
           name: python-dist
           path: dist/*
+          retention-days: 1
           if-no-files-found: error
 
   publish-github-release:

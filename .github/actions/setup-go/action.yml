@@ -1,9 +1,9 @@
 name: "Setup Go Toolchain"
-description: "Install a SHA-256-pinned Go toolchain for building vacpack launcher stubs"
+description: "Provision a verified Go 1.24+ toolchain for building and testing vacpack launchers"
 
 inputs:
   go-version:
-    description: "Go release to install"
+    description: "Go release to install on Linux runners"
     required: false
     default: "1.27.5"
   sha256-amd64:
@@ -18,15 +18,16 @@ inputs:
 runs:
   using: "composite"
   steps:
-    - name: Cache Go toolchain
+    - name: Cache Go toolchain (Linux)
+      if: runner.os == 'Linux'
       id: cache-go
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: ~/.local/go-${{ inputs.go-version }}
         key: go-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ inputs.go-version }}
 
-    - name: Install Go
-      if: steps.cache-go.outputs.cache-hit != 'true'
+    - name: Install SHA-256-pinned Go toolchain (Linux)
+      if: runner.os == 'Linux' && steps.cache-go.outputs.cache-hit != 'true'
       shell: bash
       env:
         GO_VERSION: ${{ inputs.go-version }}
@@ -49,10 +50,36 @@ runs:
         mkdir -p "${INSTALL_DIR}"
         tar -xzf "${TMP_DIR}/${ARCHIVE}" -C "${INSTALL_DIR}" --strip-components=1
 
-    - name: Add Go to PATH
+    - name: Add Go to PATH (Linux)
+      if: runner.os == 'Linux'
       shell: bash
       env:
         GO_VERSION: ${{ inputs.go-version }}
       run: | # zizmor: ignore[github-env]
         echo "${HOME}/.local/go-${GO_VERSION}/bin" >> "$GITHUB_PATH"
         "${HOME}/.local/go-${GO_VERSION}/bin/go" version
+
+    - name: Verify preinstalled Go 1.24+ toolchain (macOS / Windows)
+      if: runner.os != 'Linux'
+      shell: bash
+      run: |
+        set -euo pipefail
+        if ! command -v go >/dev/null 2>&1; then
+          echo "Go toolchain not found on runner PATH" >&2
+          exit 1
+        fi
+        go_ver="$(go version)"
+        echo "${go_ver}"
+        python3 - "${go_ver}" <<'PY'
+        import re
+        import sys
+
+        match = re.search(r"go(\d+)\.(\d+)", sys.argv[1])
+        if match is None:
+            sys.stderr.write(f"Could not parse Go version: {sys.argv[1]}\n")
+            sys.exit(1)
+        major, minor = int(match.group(1)), int(match.group(2))
+        if (major, minor) < (1, 24):
+            sys.stderr.write(f"Go >= 1.24 required, found {major}.{minor}\n")
+            sys.exit(1)
+        PY

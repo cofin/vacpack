@@ -8,7 +8,8 @@ on:
       - "docs/**"
       - "zensical.toml"
       - "tools/docs/**"
-      - "src/py/vacpack/cli.py"
+      - "src/py/vacpack/**"
+      - "README.md"
       - "CHANGELOG.md"
   workflow_dispatch:
 
@@ -22,8 +23,8 @@ concurrency:
 jobs:
   build:
     name: Build and verify Zensical docs
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -39,7 +40,17 @@ jobs:
       - name: Set up Python
         run: uv python install 3.13
 
+      - name: Cache docs virtualenv
+        id: venv-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .venv
+          key: venv-doc-${{ runner.os }}-py3.13-${{ hashFiles('pyproject.toml', 'uv.lock') }}
+          restore-keys: |
+            venv-doc-${{ runner.os }}-py3.13-
+
       - name: Install docs dependencies
+        if: steps.venv-cache.outputs.cache-hit != 'true'
         run: uv sync --frozen --no-default-groups --group doc
 
       - name: Build and verify documentation
@@ -53,7 +64,7 @@ jobs:
   deploy:
     name: Deploy to GitHub Pages
     needs: [build]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 10
     permissions:
       pages: write
