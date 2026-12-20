@@ -5,7 +5,7 @@ chapter_id: ch04-signing-and-ci
 title: "Implement PE parser, signing facade, and CLI/bundler wiring"
 description: "Add src/py/vacpack/pe.py and src/py/vacpack/signing.py, wire Mach-O/PE container support into trailer.py and bundler.py, and add vacpack sign and verify --check-signature."
 status: stable
-state: pending
+state: completed
 priority: high
 verification_strategy: unit
 worksheet_format: full
@@ -33,7 +33,7 @@ tests:
 estimated_loc: 320
 plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
-commit: null
+commit: "81e8e3afd6c4a5a6a1366743b990d9aeb0186b5d"
 sources:
   - id: ch04
     resource: "repo:.agents/bundles/specs/cross-platform-api-and-signing/chapters/ch04-signing-and-ci/spec.md"

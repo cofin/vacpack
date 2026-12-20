@@ -5,7 +5,7 @@ chapter_id: ch04-signing-and-ci
 title: "Sync docs, CLI reference, examples, and OKF knowledge"
 description: "Update all 18 user docs, CLI reference, examples, OKF knowledge chapters, and project skills in present tense and verify with make docs and flow okf validate."
 status: stable
-state: pending
+state: completed
 priority: medium
 verification_strategy: docs
 worksheet_format: compact
@@ -53,7 +53,7 @@ tests:
 estimated_loc: 260
 plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
-commit: null
+commit: "81e8e3afd6c4a5a6a1366743b990d9aeb0186b5d"
 sources:
   - id: ch04
     resource: "repo:.agents/bundles/specs/cross-platform-api-and-signing/chapters/ch04-signing-and-ci/spec.md"

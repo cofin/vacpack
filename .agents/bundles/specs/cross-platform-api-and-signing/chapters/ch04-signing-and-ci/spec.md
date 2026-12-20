@@ -5,7 +5,7 @@ chapter_id: ch04-signing-and-ci
 title: "Chapter 4: Mach-O/PE Containers, Native Signing, Multi-OS CI & Docs Sync"
 description: "Implement pure-Python Mach-O __VACPACK segment injection and cross-host ad-hoc signing, PE Authenticode parsing, native signing facade, 6-launcher multi-OS CI, and full docs/OKF synchronization."
 status: stable
-state: planned
+state: completed
 planning_status: complete
 depends_on_chapters:
   - ch02-distro-assets-and-runtimes
@@ -15,8 +15,8 @@ planning_degraded_reason: null
 plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 current_task: null
-last_verified_checkpoint: null
-last_reviewed_commit: null
+last_verified_checkpoint: "81e8e3afd6c4a5a6a1366743b990d9aeb0186b5d"
+last_reviewed_commit: "81e8e3afd6c4a5a6a1366743b990d9aeb0186b5d"
 generated:
   by: "agent:flow-spec"
   at: "2026-12-20T20:22:00Z"
@@ -99,7 +99,7 @@ Appending payload bytes after `__LINKEDIT` on macOS breaks `codesign` and causes
 
 ## 3. Documentation & OKF Knowledge Plan
 
-Task `ch04:t04` updates all 18 files tracked in the root spec `## 3. Documentation & OKF Knowledge Plan` (`[0/18 files documented]`).
+Task `ch04:t04` updates all 18 files tracked in the root spec `## 3. Documentation & OKF Knowledge Plan` (`[18/18 files documented]`).
 
 ## 4. Requirement-to-Task Traceability Matrix
 
@@ -112,10 +112,10 @@ Task `ch04:t04` updates all 18 files tracked in the root spec `## 3. Documentati
 
 ## 5. Implementation Plan
 
-- [ ] `ch04:t01` — Implement pure-Python Mach-O `__VACPACK` injector and ad-hoc signer (`tasks/t01-macho-injector-and-adhoc-sign.md`)
-- [ ] `ch04:t02` — Implement PE parser, signing facade, and CLI/bundler/trailer wiring (`tasks/t02-pe-parser-and-signing-facade.md`)
-- [ ] `ch04:t03` — Update `Makefile`, `verify_wheels.py`, and multi-OS CI/release workflows (`tasks/t03-multi-os-build-and-ci.md`)
-- [ ] `ch04:t04` — Sync all 18 docs, examples, and OKF/skill files (`tasks/t04-docs-and-okf-sync.md`)
+- [x] [`81e8e3a`] `ch04:t01` — Implement pure-Python Mach-O `__VACPACK` injector and ad-hoc signer (`tasks/t01-macho-injector-and-adhoc-sign.md`)
+- [x] [`81e8e3a`] `ch04:t02` — Implement PE parser, signing facade, and CLI/bundler/trailer wiring (`tasks/t02-pe-parser-and-signing-facade.md`)
+- [x] [`81e8e3a`] `ch04:t03` — Update `Makefile`, `verify_wheels.py`, and multi-OS CI/release workflows (`tasks/t03-multi-os-build-and-ci.md`)
+- [x] [`81e8e3a`] `ch04:t04` — Sync all 18 docs, examples, and OKF/skill files (`tasks/t04-docs-and-okf-sync.md`)
 
 Fast chapter recovery check (`< 60s`):
 
@@ -125,7 +125,7 @@ uv run --no-sync ruff check src/py tools && uv run --no-sync zuban check src/py/
 
 ## 6. Current State & Remaining Plan Snapshot
 
-Chapter 4 is approved and locked (`plan_revision: 3`) and converges Chapters 2 and 3 into full cross-platform signing, multi-OS CI, and synchronized documentation.
+Chapter 4 is complete, independently reviewed (`python-packager-reviewer` and `code-reviewer`), and verified at commit `81e8e3afd6c4a5a6a1366743b990d9aeb0186b5d` (`62 passed`, `make lint-py`, `make docs`, `make release-smoke`, `zizmor --offline`).
 
 [^root_spec]: `.agents/bundles/specs/cross-platform-api-and-signing/spec.md`
 [^makefile]: `Makefile`

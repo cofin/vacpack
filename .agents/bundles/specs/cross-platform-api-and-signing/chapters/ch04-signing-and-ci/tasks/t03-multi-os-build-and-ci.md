@@ -5,7 +5,7 @@ chapter_id: ch04-signing-and-ci
 title: "Update Makefile, wheel checks, and multi-OS CI/release workflows"
 description: "Cross-compile all 6 native Go launchers, update verify_wheels.py for 6 launchers and optional extras, and add Ubuntu, macOS, and Windows CI/release matrix jobs."
 status: stable
-state: pending
+state: completed
 priority: high
 verification_strategy: unit
 worksheet_format: compact
@@ -29,7 +29,7 @@ tests:
 estimated_loc: 200
 plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
-commit: null
+commit: "81e8e3afd6c4a5a6a1366743b990d9aeb0186b5d"
 sources:
   - id: ch04
     resource: "repo:.agents/bundles/specs/cross-platform-api-and-signing/chapters/ch04-signing-and-ci/spec.md"

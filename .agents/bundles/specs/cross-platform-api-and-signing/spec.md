@@ -4,22 +4,22 @@ flow_id: cross-platform-api-and-signing
 title: "Cross-Platform Packaging, Standalone API, Companion Runtimes & Binary Signing"
 description: "Extend vacpack to Linux (gnu/musl), macOS, and Windows with a layered Python API, Hatch builder target, opt-in bun/node companion runtimes, and native binary signing."
 status: stable
-state: active
+state: completed
 has_chapters: true
 chapters:
   - ch01-api-config-and-targets
   - ch02-distro-assets-and-runtimes
   - ch03-cross-platform-launcher
   - ch04-signing-and-ci
-current_chapter: ch04-signing-and-ci
-last_reviewed_chapter: ch03-cross-platform-launcher
+current_chapter: null
+last_reviewed_chapter: ch04-signing-and-ci
 planning_quality: standard
 planning_degraded_reason: null
 plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 current_task: null
-last_verified_checkpoint: "125c52a215703a91e44769c65146bf0c65f4c85b"
-last_reviewed_commit: "125c52a215703a91e44769c65146bf0c65f4c85b"
+last_verified_checkpoint: "81e8e3afd6c4a5a6a1366743b990d9aeb0186b5d"
+last_reviewed_commit: "81e8e3afd6c4a5a6a1366743b990d9aeb0186b5d"
 generated:
   by: "agent:flow-spec"
   at: "2026-12-20T20:22:00Z"
@@ -63,7 +63,7 @@ tags:
 <!-- truth: start -->
 - Supports 8 targets (Linux x86_64/aarch64 gnu and musl, macOS x86_64/aarch64, Windows x86_64/aarch64) using 6 prebuilt static Go launchers (`CGO_ENABLED=0`; Linux binaries serve both gnu and musl) and Python 3.9–3.15 with zero runtime dependencies (`dependencies = []`).
 - Standardizes runtime caches with 1:1 Python/Go `os.UserCacheDir()` parity (`$XDG_CACHE_HOME`/`~/.cache/<app>/runtime`, `~/Library/Caches/<app>/runtime`, `%LOCALAPPDATA%\<app>\runtime`) with `<PREFIX>_RUNTIME_HOME` override and `<PREFIX>_RUNTIME_DIR` export.
-- Exposes a 3-layer API: low-level primitives, high-level `PackSpec`/`Packer`/`pack()`/`PackResult` with `[tool.vacpack]` loading, `VacpackPlugin` protocol (`vacpack.plugins` entry points), and a zero-runtime-dep Hatch builder plugin (`hatch build -t onefile` / `hatch build -t vacpack`).
+- Exposes a class-first 3-layer API: low-level primitives, high-level `PackConfig`/`Packer`/`pack()`/`PackResult` with `[tool.vacpack]` loading (`TomlReader`), `VacpackPlugin` protocol (`vacpack.plugins` entry points), and a zero-runtime-dep Hatch builder extension (`vacpack.extensions.hatch`: `hatch build -t onefile` / `hatch build -t vacpack`).
 - Adds base Python distribution staging (`python-build-standalone` `3.11`–`3.15` including `3.14t`/`3.15t` or local `--python-dist` + `uv` wheels), build-time asset hooks, and opt-in `bun`/`node` companion runtimes wired via `LaunchConfig.path_prepend` (Deno excluded due to October 2026 Cloudflare sunset).
 - Implements native signing across all OSes: pure-Python Mach-O `__VACPACK`/`__payload` injection + `codesign` / cross-host ad-hoc `LC_CODE_SIGNATURE`, PE `DataDirectory[4]` Authenticode-aware trailer parsing + `signtool`/`osslsigncode`, and Linux detached `cosign`/`gpg`.
 <!-- truth: end -->
@@ -108,26 +108,26 @@ tags:
 
 ## 3. Documentation & OKF Knowledge Plan
 
-Checklist (`[0/18 files documented]`):
+Checklist (`[18/18 files documented]`):
 
-- [ ] `README.md` (`ch04-signing-and-ci` / `ch04:t04`)
-- [ ] `docs/index.md` (`ch04-signing-and-ci` / `ch04:t04`)
-- [ ] `docs/getting-started/installation.md` (`ch04-signing-and-ci` / `ch04:t04`)
-- [ ] `docs/getting-started/cli.md` (`ch04-signing-and-ci` / `ch04:t04`)
-- [ ] `docs/usage/onefile.md` (`ch04-signing-and-ci` / `ch04:t04`)
-- [ ] `docs/reference/index.md` (`ch04-signing-and-ci` / `ch04:t04`)
-- [ ] `docs/reference/cli.md` (`ch04-signing-and-ci` / `ch04:t04`)
-- [ ] `docs/examples/pack_and_verify.py` (`ch04-signing-and-ci` / `ch04:t04`)
-- [ ] `tools/docs/generate_cli_docs.py` (`ch04-signing-and-ci` / `ch04:t04`)
-- [ ] `.agents/bundles/product/product.md` (`ch04-signing-and-ci` / `ch04:t04`)
-- [ ] `.agents/bundles/product/tech-stack.md` (`ch04-signing-and-ci` / `ch04:t04`)
-- [ ] `.agents/bundles/knowledge/architecture/launcher-and-trailer.md` (`ch04-signing-and-ci` / `ch04:t04`)
-- [ ] `.agents/bundles/knowledge/domains/packaging-and-runtime.md` (`ch04-signing-and-ci` / `ch04:t04`)
-- [ ] `.agents/bundles/knowledge/gotchas/binary-and-runtime.md` (`ch04-signing-and-ci` / `ch04:t04`)
-- [ ] `.agents/bundles/knowledge/testing/suite.md` (`ch04-signing-and-ci` / `ch04:t04`)
-- [ ] `.agents/bundles/knowledge/workflow.md` (`ch04-signing-and-ci` / `ch04:t04`)
-- [ ] `.agents/skills/python-packager/references/modules-and-contracts.md` (`ch04-signing-and-ci` / `ch04:t04`)
-- [ ] `.agents/skills/go-launcher/references/launcher-internals.md` (`ch04-signing-and-ci` / `ch04:t04`)
+- [x] `README.md` (`ch04-signing-and-ci` / `ch04:t04`)
+- [x] `docs/index.md` (`ch04-signing-and-ci` / `ch04:t04`)
+- [x] `docs/getting-started/installation.md` (`ch04-signing-and-ci` / `ch04:t04`)
+- [x] `docs/getting-started/cli.md` (`ch04-signing-and-ci` / `ch04:t04`)
+- [x] `docs/usage/onefile.md` (`ch04-signing-and-ci` / `ch04:t04`)
+- [x] `docs/reference/index.md` (`ch04-signing-and-ci` / `ch04:t04`)
+- [x] `docs/reference/cli.md` (`ch04-signing-and-ci` / `ch04:t04`)
+- [x] `docs/examples/pack_and_verify.py` (`ch04-signing-and-ci` / `ch04:t04`)
+- [x] `tools/docs/generate_cli_docs.py` (`ch04-signing-and-ci` / `ch04:t04`)
+- [x] `.agents/bundles/product/product.md` (`ch04-signing-and-ci` / `ch04:t04`)
+- [x] `.agents/bundles/product/tech-stack.md` (`ch04-signing-and-ci` / `ch04:t04`)
+- [x] `.agents/bundles/knowledge/architecture/launcher-and-trailer.md` (`ch04-signing-and-ci` / `ch04:t04`)
+- [x] `.agents/bundles/knowledge/domains/packaging-and-runtime.md` (`ch04-signing-and-ci` / `ch04:t04`)
+- [x] `.agents/bundles/knowledge/gotchas/binary-and-runtime.md` (`ch04-signing-and-ci` / `ch04:t04`)
+- [x] `.agents/bundles/knowledge/testing/suite.md` (`ch04-signing-and-ci` / `ch04:t04`)
+- [x] `.agents/bundles/knowledge/workflow.md` (`ch04-signing-and-ci` / `ch04:t04`)
+- [x] `.agents/skills/python-packager/references/modules-and-contracts.md` (`ch04-signing-and-ci` / `ch04:t04`)
+- [x] `.agents/skills/go-launcher/references/launcher-internals.md` (`ch04-signing-and-ci` / `ch04:t04`)
 
 ## 4. Requirement-to-Task Traceability Matrix
 
@@ -144,7 +144,7 @@ Checklist (`[0/18 files documented]`):
 - [x] [`d195c3c`] `ch01-api-config-and-targets` — Targets, OS cache paths, `[tool.vacpack]`, `PackSpec`/`Packer`, `VacpackPlugin`, Hatch extension (`t01`–`t04`)
 - [x] [`29c860f`] `ch02-distro-assets-and-runtimes` — PBS/`--python-dist`/`uv` staging, asset hooks, `bun`/`node` runtimes, ELF/Mach-O/PE checks, CLI (`t01`–`t04`)
 - [x] [`125c52a`] `ch03-cross-platform-launcher` — Go `UserCacheDir`, Windows lock/Job Object/tar confinement, `debug/macho` & `debug/pe` trailer reader (`t01`–`t03`)
-- [ ] `ch04-signing-and-ci` — Mach-O `__VACPACK` injector + cross-host ad-hoc signing, PE parser, signing facade, 6-launcher CI, docs & OKF sync (`t01`–`t04`)
+- [x] [`81e8e3a`] `ch04-signing-and-ci` — Mach-O `__VACPACK` injector + cross-host ad-hoc signing, PE parser, signing facade, 6-launcher CI, docs & OKF sync (`t01`–`t04`)
 
 Fast chapter recovery check (`< 60s`):
 
@@ -154,7 +154,7 @@ uv run --no-sync ruff check src/py tools && uv run --no-sync pytest src/py/tests
 
 ## 6. Current State & Remaining Plan Snapshot
 
-Chapters 1 (`d195c3c`), 2 (`29c860f`), and 3 (`125c52a`) are complete and reviewed. `ch04-signing-and-ci` is the final active chapter.
+All 4 chapters (`ch01`–`ch04`) and all 15 tasks are complete, independently reviewed, and verified at commit `81e8e3afd6c4a5a6a1366743b990d9aeb0186b5d` (`[18/18 files documented]`).
 
 [^pyproject]: `pyproject.toml`
 [^targets]: `src/py/vacpack/targets.py::TARGET_SPECS`
