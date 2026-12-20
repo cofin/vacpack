@@ -5,3 +5,4 @@
 - `GO-03`: Extraction rejects absolute paths, `..` traversal, escaping symlinks/hardlinks, and unsupported tar entry types.
 - `GO-04`: Host Python env vars and internal launcher env vars are scrubbed before `exec`.
 - `GO-05`: Platform-specific lock/exec calls stay isolated in build-tagged files (`lock_unix.go`).
+- `GO-06`: `extractTarSafely` creates regular files via `os.OpenRoot` with `O_EXCL` and validates symlinks in both creation and post-extraction `verifySymlinkWithin` passes.
