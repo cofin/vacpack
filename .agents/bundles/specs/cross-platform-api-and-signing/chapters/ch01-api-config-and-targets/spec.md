@@ -5,7 +5,7 @@ chapter_id: ch01-api-config-and-targets
 title: "Chapter 1: 8-Target Registry, OS Caches, Layered API, Plugins & Hatch Target"
 description: "Expand target and cache resolution to Linux (gnu/musl), macOS, and Windows and introduce the PackSpec/Packer API, [tool.vacpack] loader, VacpackPlugin protocol, and Hatch builder target."
 status: stable
-state: planned
+state: completed
 planning_status: complete
 depends_on_chapters: []
 planning_quality: standard
@@ -13,8 +13,8 @@ planning_degraded_reason: null
 plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 current_task: null
-last_verified_checkpoint: null
-last_reviewed_commit: null
+last_verified_checkpoint: "d195c3c138f93f4339061b4b3b480282d8086eec"
+last_reviewed_commit: "d195c3c138f93f4339061b4b3b480282d8086eec"
 generated:
   by: "agent:flow-spec"
   at: "2026-12-20T20:22:00Z"
@@ -48,8 +48,8 @@ tags:
 <!-- truth: start -->
 - Expands `TARGET_SPECS` to 8 targets (`linux/{x86_64,aarch64}` gnu and musl, `darwin/{x86_64,aarch64}`, `windows/{x86_64,aarch64}`), adds `TARGET_ALIASES`, and enables native `guess_target()` on Linux, macOS, and Windows.
 - Adds `default_runtime_base(app_name, *, env_prefix=None)` matching Go `os.UserCacheDir()` across Linux (`XDG_CACHE_HOME`/`~/.cache`), macOS (`~/Library/Caches`), and Windows (`%LOCALAPPDATA%`).
-- Introduces frozen `PackSpec`, `PythonDistSpec`, `AssetSpec`, `RuntimeSpec`, `SignConfig`, `PackContext`, `PackResult`, `[tool.vacpack]` loading (Python 3.9–3.15 zero-dep), `VacpackPlugin` protocol (`vacpack.plugins` entry points), `Packer`/`pack()`, and Tauri sidecar output naming.
-- Registers a zero-runtime-dep Hatch builder plugin (`[project.entry-points.hatch]`) enabling `hatch build -t onefile` and `hatch build -t vacpack`.
+- Introduces class-first `TargetSpec`, `RuntimeCache`, `TomlReader`, `PackSpec`, `PythonDistSpec`, `AssetSpec`, `RuntimeSpec`, `SignConfig`, `PackContext`, `PackResult`, `[tool.vacpack]` loading (stdlib `tomllib` on Python 3.11+ or optional `vacpack[toml]` on 3.9–3.10), `VacpackPlugin` protocol (`vacpack.plugins` entry points), `Packer`/`pack()`, and Tauri sidecar output naming.
+- Registers a zero-runtime-dep Hatch builder extension (`src/py/vacpack/extensions/hatch.py`, `[project.entry-points.hatch]`) enabling `hatch build -t onefile` and `hatch build -t vacpack`.
 <!-- truth: end -->
 
 ## 1. Specification, Context & Provenance
@@ -66,16 +66,16 @@ This chapter establishes the public Python API and cross-platform metadata found
   - `guess_target() -> str` detects Linux, macOS, and Windows `x86_64`/`aarch64` hosts cleanly.
 - **`src/py/vacpack/runtime_cache.py`**:
   - `default_runtime_base(app_name: str, *, env_prefix: Optional[str] = None, platform_name: Optional[str] = None) -> Path`: checks `<PREFIX>_RUNTIME_HOME` (expanding `~`, `~/`, `~\`), then `~/Library/Caches/<app>/runtime` on `darwin`, `%LOCALAPPDATA%\<app>\runtime` on `win32`, or `$XDG_CACHE_HOME/<app>/runtime` (fallback `~/.cache/<app>/runtime`) on POSIX.[^cache]
-- **`src/py/vacpack/spec.py` & `src/py/vacpack/config.py`**:
+- **`src/py/vacpack/config.py`**:
   - Frozen dataclasses: `TargetOverride`, `PythonDistSpec`, `AssetSpec`, `RuntimeSpec`, `SignConfig`, `PackSpec` (including top-level and per-target `uv_platform`/`max_glibc` overrides, offline wheelhouse flags, `dir_output`, `compile_bytecode`, and launcher invocation modes `python_script`/`exec_relpath`/`working_dir`/`python_path`), `PackResult`, and helper `format_tauri_sidecar_name(app_name: str, target: TargetSpec) -> str`.
-  - `load_pack_spec(path: Optional[Path] = None, *, overrides: Optional[dict[str, object]] = None) -> PackSpec` reads `[project]` and `[tool.vacpack]` from `pyproject.toml` using stdlib `tomllib` (3.11+), optional `tomli` if present, or a minimal stdlib TOML subset parser (tables, strings, bools, ints, string arrays, inline tables) on Python 3.9–3.10.
+  - `TomlReader` and `load_pack_spec(path: Optional[Path] = None, *, overrides: Optional[Mapping[str, object]] = None) -> PackSpec` read `[project]` and `[tool.vacpack]` from `pyproject.toml` using stdlib `tomllib` (3.11+) or optional `tomli` (`pip install 'vacpack[toml]'`) on Python 3.9–3.10.
 - **`src/py/vacpack/plugins.py` & `src/py/vacpack/packer.py`**:
   - `PackContext` (mutable execution context holding `spec`, `target`, `work_dir`, `staging_dir`, `site_packages`, `launch_config`, `extra_env`, `path_prepend`, `metadata`).
   - `VacpackPlugin(Protocol)`: `name: str`, `configure(self, spec: PackSpec) -> PackSpec`, `before_stage(self, ctx: PackContext) -> None`, `after_stage(self, ctx: PackContext) -> None`, `after_pack(self, ctx: PackContext, result: PackResult) -> None`.
-  - `discover_plugins() -> tuple[VacpackPlugin, ...]` loads `importlib.metadata.entry_points(group="vacpack.plugins")` (handling Python 3.9 `entry_points().get(...)` and 3.10+ `entry_points(group=...)`).
+  - `PluginRegistry` and `discover_plugins() -> tuple[VacpackPlugin, ...]` load `importlib.metadata.entry_points(group="vacpack.plugins")` (handling Python 3.9 `entry_points().get(...)` and 3.10+ `entry_points(group=...)`).
   - `Packer(spec: PackSpec, *, plugins: Optional[Sequence[VacpackPlugin]] = None)` and `pack(spec: PackSpec, *, plugins: Optional[Sequence[VacpackPlugin]] = None) -> PackResult`.
-- **`src/py/vacpack/integrations/hatch.py`**:
-  - Lazy-imports `hatchling` inside `hatch_register_builder()` so `vacpack` retains `dependencies = []` while registering `VacpackBuilder` (`PLUGIN_NAME = "vacpack"`) and `OnefileBuilder` (`PLUGIN_NAME = "onefile"`) under `[project.entry-points.hatch]` in `pyproject.toml`.[^pyproject]
+- **`src/py/vacpack/extensions/hatch.py`**:
+  - Lazy-imports `hatchling` inside `HatchBuildRunner` and decorates `hatch_register_builder()` with Hatch's `pluggy` `hatch_impl` marker so `vacpack` retains `dependencies = []` while registering `VacpackBuilder` (`PLUGIN_NAME = "vacpack"`) and `OnefileBuilder` (`PLUGIN_NAME = "onefile"`) under `[project.entry-points.hatch]` in `pyproject.toml`.[^pyproject]
 
 ### Non-Goals / Out-of-Scope
 
@@ -97,26 +97,26 @@ Documentation and OKF knowledge updates for all chapters are owned by `ch04:t04`
 | Contract | Task | Tests |
 | :--- | :--- | :--- |
 | 8-target registry, aliases, `guess_target()`, `default_runtime_base()` | `ch01:t01` | `test_targets.py`, `test_runtime_cache.py` |
-| `PackSpec` dataclasses, Tauri naming, `[tool.vacpack]` TOML loader | `ch01:t02` | `test_config.py`, `test_spec.py` |
+| `PackSpec` dataclasses, Tauri naming, `[tool.vacpack]` TOML loader | `ch01:t02` | `test_config.py` |
 | `VacpackPlugin`, entry-point discovery, `Packer`, `pack()`, exports | `ch01:t03` | `test_plugins.py`, `test_packer.py` |
-| Hatch `onefile`/`vacpack` builder plugin and entry points | `ch01:t04` | `test_hatch_integration.py` |
+| Hatch `onefile`/`vacpack` builder extension and entry points | `ch01:t04` | `test_hatch_extension.py`, `test_tools.py` |
 
 ## 5. Implementation Plan
 
-- [ ] `ch01:t01` — Expand target specs and OS-standard runtime cache paths (`tasks/t01-targets-and-cache-paths.md`)
-- [ ] `ch01:t02` — Add `PackSpec` models and zero-dep `[tool.vacpack]` TOML loader (`tasks/t02-toml-and-pack-spec.md`)
-- [ ] `ch01:t03` — Add `VacpackPlugin` protocol, entry-point loader, and `Packer` (`tasks/t03-plugin-protocol-and-packer.md`)
-- [ ] `ch01:t04` — Add lazy Hatchling builder integration (`tasks/t04-hatch-builder-integration.md`)
+- [x] [`d195c3c`] `ch01:t01` — Expand target specs and OS-standard runtime cache paths (`tasks/t01-targets-and-cache-paths.md`)
+- [x] [`d195c3c`] `ch01:t02` — Add `PackSpec` models and `[tool.vacpack]` TOML loader (`tasks/t02-toml-and-pack-spec.md`)
+- [x] [`d195c3c`] `ch01:t03` — Add `VacpackPlugin` protocol, entry-point loader, and `Packer` (`tasks/t03-plugin-protocol-and-packer.md`)
+- [x] [`d195c3c`] `ch01:t04` — Add lazy Hatchling builder extension (`tasks/t04-hatch-builder-integration.md`)
 
 Fast chapter recovery check (`< 60s`):
 
 ```bash
-uv run --no-sync ruff check src/py/vacpack src/py/tests && uv run --no-sync zuban check src/py/vacpack && uv run --no-sync slotscheck -m vacpack && uv run --no-sync pytest src/py/tests/unit/test_targets.py src/py/tests/unit/test_runtime_cache.py src/py/tests/unit/test_config.py src/py/tests/unit/test_spec.py src/py/tests/unit/test_plugins.py src/py/tests/unit/test_packer.py src/py/tests/unit/test_hatch_integration.py -q --tb=short
+uv run --no-sync ruff check src/py/vacpack src/py/tests && uv run --no-sync zuban check src/py/vacpack && uv run --no-sync slotscheck -m vacpack && uv run --no-sync pytest src/py/tests/unit/test_targets.py src/py/tests/unit/test_runtime_cache.py src/py/tests/unit/test_config.py src/py/tests/unit/test_plugins.py src/py/tests/unit/test_packer.py src/py/tests/unit/test_hatch_extension.py src/py/tests/unit/test_tools.py -q --tb=short
 ```
 
 ## 6. Current State & Remaining Plan Snapshot
 
-Chapter 1 is approved and locked (`plan_revision: 3`) with 4 tasks ready for implementation.
+Chapter 1 is complete, independently reviewed (`python-packager-reviewer`), and verified at commit `d195c3c138f93f4339061b4b3b480282d8086eec` (`41 passed`, `make lint-py`, `make build-wheel`, `make verify-wheels`).
 
 [^root_spec]: `.agents/bundles/specs/cross-platform-api-and-signing/spec.md`
 [^targets]: `src/py/vacpack/targets.py::TargetSpec`

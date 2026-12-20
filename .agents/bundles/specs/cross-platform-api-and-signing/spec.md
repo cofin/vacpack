@@ -4,22 +4,22 @@ flow_id: cross-platform-api-and-signing
 title: "Cross-Platform Packaging, Standalone API, Companion Runtimes & Binary Signing"
 description: "Extend vacpack to Linux (gnu/musl), macOS, and Windows with a layered Python API, Hatch builder target, opt-in bun/node companion runtimes, and native binary signing."
 status: stable
-state: planned
+state: active
 has_chapters: true
 chapters:
   - ch01-api-config-and-targets
   - ch02-distro-assets-and-runtimes
   - ch03-cross-platform-launcher
   - ch04-signing-and-ci
-current_chapter: ch01-api-config-and-targets
-last_reviewed_chapter: null
+current_chapter: ch02-distro-assets-and-runtimes
+last_reviewed_chapter: ch01-api-config-and-targets
 planning_quality: standard
 planning_degraded_reason: null
 plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 current_task: null
-last_verified_checkpoint: null
-last_reviewed_commit: null
+last_verified_checkpoint: "d195c3c138f93f4339061b4b3b480282d8086eec"
+last_reviewed_commit: "d195c3c138f93f4339061b4b3b480282d8086eec"
 generated:
   by: "agent:flow-spec"
   at: "2026-12-20T20:22:00Z"
@@ -141,7 +141,7 @@ Checklist (`[0/18 files documented]`):
 
 ## 5. Implementation Plan
 
-- [ ] `ch01-api-config-and-targets` — Targets, OS cache paths, `[tool.vacpack]`, `PackSpec`/`Packer`, `VacpackPlugin`, Hatch target (`t01`–`t04`)
+- [x] [`d195c3c`] `ch01-api-config-and-targets` — Targets, OS cache paths, `[tool.vacpack]`, `PackSpec`/`Packer`, `VacpackPlugin`, Hatch extension (`t01`–`t04`)
 - [ ] `ch02-distro-assets-and-runtimes` — PBS/`--python-dist`/`uv` staging, asset hooks, `bun`/`node` runtimes, ELF/Mach-O/PE checks, CLI (`t01`–`t04`, parallel with `ch03`)
 - [ ] `ch03-cross-platform-launcher` — Go `UserCacheDir`, Windows lock/Job Object/tar confinement, `debug/macho` & `debug/pe` trailer reader (`t01`–`t03`, parallel with `ch02`)
 - [ ] `ch04-signing-and-ci` — Mach-O `__VACPACK` injector + cross-host ad-hoc signing, PE parser, signing facade, 6-launcher CI, docs & OKF sync (`t01`–`t04`)
@@ -154,7 +154,7 @@ uv run --no-sync ruff check src/py tools && uv run --no-sync pytest src/py/tests
 
 ## 6. Current State & Remaining Plan Snapshot
 
-All 4 chapters and 15 task worksheets are approved and locked at `plan_revision: 3` against `plan_commit: 8ff40a26383a48901c634cecb77cdf97bdcb9040`. `ch02-distro-assets-and-runtimes` and `ch03-cross-platform-launcher` execute in parallel once `ch01:t01`/`ch01:t02` land, converging into `ch04-signing-and-ci`.
+Chapter 1 (`ch01-api-config-and-targets`) is complete and reviewed at `d195c3c138f93f4339061b4b3b480282d8086eec`. `ch02-distro-assets-and-runtimes` is the active chapter, followed by `ch03-cross-platform-launcher` and `ch04-signing-and-ci`.
 
 [^pyproject]: `pyproject.toml`
 [^targets]: `src/py/vacpack/targets.py::TARGET_SPECS`

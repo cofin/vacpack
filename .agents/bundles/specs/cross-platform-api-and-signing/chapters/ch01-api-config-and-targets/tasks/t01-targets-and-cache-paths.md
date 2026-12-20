@@ -5,7 +5,7 @@ chapter_id: ch01-api-config-and-targets
 title: "Expand 8-target registry and OS-standard cache paths"
 description: "Add Linux musl, macOS, and Windows targets with aliases, native host detection, and OS-standard runtime cache resolution."
 status: stable
-state: pending
+state: completed
 priority: high
 verification_strategy: unit
 worksheet_format: full
@@ -26,7 +26,7 @@ tests:
 estimated_loc: 220
 plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
-commit: null
+commit: "d195c3c138f93f4339061b4b3b480282d8086eec"
 sources:
   - id: ch01
     resource: "repo:.agents/bundles/specs/cross-platform-api-and-signing/chapters/ch01-api-config-and-targets/spec.md"

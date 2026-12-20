@@ -5,7 +5,7 @@ chapter_id: ch01-api-config-and-targets
 title: "Add PackSpec dataclasses and zero-dep TOML loader"
 description: "Create PackSpec, PythonDistSpec, AssetSpec, RuntimeSpec, SignConfig, PackResult, Tauri sidecar naming, and [tool.vacpack] pyproject.toml loader."
 status: stable
-state: pending
+state: completed
 priority: high
 verification_strategy: unit
 worksheet_format: full
@@ -17,16 +17,14 @@ read_set:
   - src/py/vacpack/exceptions.py
   - pyproject.toml
 files:
-  - src/py/vacpack/spec.py
   - src/py/vacpack/config.py
   - pyproject.toml
 tests:
-  - src/py/tests/unit/test_spec.py
   - src/py/tests/unit/test_config.py
 estimated_loc: 280
 plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
-commit: null
+commit: "d195c3c138f93f4339061b4b3b480282d8086eec"
 sources:
   - id: ch01
     resource: "repo:.agents/bundles/specs/cross-platform-api-and-signing/chapters/ch01-api-config-and-targets/spec.md"
@@ -44,7 +42,7 @@ tags:
 
 ## Objective & Scope Boundary
 
-Define the declarative packaging value objects in `src/py/vacpack/spec.py` and the Python 3.9–3.15 zero-dependency `[tool.vacpack]` loader in `src/py/vacpack/config.py`.[^ch01][^pyproject]
+Define the declarative packaging value objects and the `[tool.vacpack]` TOML loader (`TomlReader`, `PackSpec`, `PackResult`) in `src/py/vacpack/config.py`, backed by stdlib `tomllib` (Python 3.11+) and the optional `vacpack[toml]` (`tomli`) extra on Python 3.9–3.10.[^ch01][^pyproject]
 
 ## Bounded Read Manifest
 
@@ -65,8 +63,8 @@ Define the declarative packaging value objects in `src/py/vacpack/spec.py` and t
   - `PackResult` (frozen, `__slots__`): `app_name: str`, `target: TargetSpec`, `dir_path: Optional[Path]`, `archive_path: Optional[Path]`, `archive_sha256: Optional[str]`, `onefile_path: Optional[Path]`, `onefile_sha256: Optional[str]`, `signature_path: Optional[Path]`, `signed: bool`.
   - `format_tauri_sidecar_name(app_name: str, target: TargetSpec) -> str` (rejects unsafe chars and Windows reserved device names `CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`).
 - `src/py/vacpack/config.py`:
-  - `load_toml_file(path: Path) -> dict[str, object]`: uses stdlib `tomllib` when available, else `tomli` if installed, else a zero-dep TOML subset parser supporting tables, nested dotted tables, `[[array]]` tables, quoted strings, booleans, ints, and string arrays.
-  - `load_pack_spec(path: Optional[Path] = None, *, overrides: Optional[dict[str, object]] = None) -> PackSpec`: resolves `pyproject.toml` (falling back to `[project].name` and `[project.scripts]` module when omitted in `[tool.vacpack]`).
+  - `TomlReader.load(path)` / `TomlReader.loads(content)` and `load_toml_file(path)`: use stdlib `tomllib` on Python 3.11+ or optional `tomli` (`pip install 'vacpack[toml]'`) on Python 3.9–3.10.
+  - `load_pack_spec(path: Optional[Path] = None, *, overrides: Optional[Mapping[str, object]] = None) -> PackSpec`: resolves `pyproject.toml` (falling back to `[project].name` and `[project.scripts]` module when omitted in `[tool.vacpack]`).
 
 ## Edge Cases & Error Semantics
 
