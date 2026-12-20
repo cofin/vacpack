@@ -133,7 +133,7 @@ class ArchiveExtractor:
 
     @staticmethod
     def _validate_link_target(dest_root: Path, member_path: Path, linkname: str, *, is_symlink: bool) -> None:
-        if not linkname or linkname.startswith("/") or "\\" in linkname or "\x00" in linkname:
+        if not linkname or linkname.startswith("/") or "\\" in linkname or ":" in linkname or "\x00" in linkname:
             msg = f"Unsafe archive link target: {linkname!r}"
             raise VacpackIntegrityError(msg)
         base = member_path.parent if is_symlink else dest_root
@@ -150,6 +150,9 @@ class ArchiveExtractor:
         if member.isdir():
             target_path.mkdir(parents=True, exist_ok=True)
             return
+        if target_path == dest_root:
+            msg = f"Refusing non-directory archive member at extraction root: {member.name!r}"
+            raise VacpackIntegrityError(msg)
         if member.isfile():
             target_path.parent.mkdir(parents=True, exist_ok=True)
             extracted = tar.extractfile(member)

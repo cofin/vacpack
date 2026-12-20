@@ -10,7 +10,7 @@ from typing import Final, Optional
 from vacpack.bundler import OnefileBundler
 from vacpack.config import RuntimeSpec
 from vacpack.distro import ArchiveExtractor
-from vacpack.exceptions import VacpackError
+from vacpack.exceptions import VacpackError, VacpackIntegrityError
 from vacpack.runtime_cache import RuntimeCache
 from vacpack.targets import ArtifactPin, TargetSpec
 
@@ -155,20 +155,37 @@ class RuntimeStager:
         return extract_dir
 
     @staticmethod
+    def _validate_runtime_name(name: str) -> str:
+        if not name or name in {".", ".."} or any(ch in name for ch in "/\\:\x00"):
+            msg = f"Invalid companion runtime name: {name!r}"
+            raise VacpackIntegrityError(msg)
+        return name
+
+    @staticmethod
     def _find_runtime_bin_dir(runtime_root: Path, runtime: RuntimeSpec, target: TargetSpec) -> str:
         rel_root = f"runtimes/{runtime.name}"
+        resolved_root = runtime_root.resolve()
         if runtime.bin_relpath:
-            explicit = runtime_root / runtime.bin_relpath
+            normalized = runtime.bin_relpath.replace("\\", "/")
+            if normalized.startswith("/") or ":" in normalized or "\x00" in normalized:
+                msg = f"Invalid companion runtime bin_relpath: {runtime.bin_relpath!r}"
+                raise VacpackIntegrityError(msg)
+            explicit = (resolved_root / normalized).resolve()
+            try:
+                explicit.relative_to(resolved_root)
+            except ValueError as exc:
+                msg = f"Companion runtime bin_relpath escapes runtime root: {runtime.bin_relpath!r}"
+                raise VacpackIntegrityError(msg) from exc
             if not explicit.is_file():
                 msg = f"Companion runtime {runtime.name!r} missing expected executable {runtime.bin_relpath!r}"
                 raise VacpackError(msg)
-            parent_rel = explicit.parent.relative_to(runtime_root).as_posix()
+            parent_rel = explicit.parent.relative_to(resolved_root).as_posix()
             return f"{rel_root}/{parent_rel}" if parent_rel != "." else rel_root
 
         exe_name = f"{runtime.name}{target.exe_suffix}"
-        for candidate in (runtime_root / "bin" / exe_name, runtime_root / exe_name):
+        for candidate in (resolved_root / "bin" / exe_name, resolved_root / exe_name):
             if candidate.is_file():
-                parent_rel = candidate.parent.relative_to(runtime_root).as_posix()
+                parent_rel = candidate.parent.relative_to(resolved_root).as_posix()
                 return f"{rel_root}/{parent_rel}" if parent_rel != "." else rel_root
 
         msg = f"Companion runtime {runtime.name!r} staged without executable {exe_name!r} in {runtime_root}"
@@ -227,8 +244,15 @@ class RuntimeStager:
         """Stage companion runtimes under ``staging_dir / 'runtimes'`` and return ``path_prepend`` dirs."""
         prepends: list[str] = []
         resolved_cache = cls._default_cache_dir(cache_dir)
+        runtimes_root = (staging_dir / "runtimes").resolve()
         for runtime in runtimes:
-            runtime_dest = staging_dir / "runtimes" / runtime.name
+            safe_name = cls._validate_runtime_name(runtime.name)
+            runtime_dest = (runtimes_root / safe_name).resolve()
+            try:
+                runtime_dest.relative_to(runtimes_root)
+            except ValueError as exc:
+                msg = f"Companion runtime name escapes staging root: {runtime.name!r}"
+                raise VacpackIntegrityError(msg) from exc
             if runtime_dest.exists():
                 shutil.rmtree(runtime_dest)
             runtime_dest.mkdir(parents=True, exist_ok=True)

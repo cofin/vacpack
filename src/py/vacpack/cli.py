@@ -145,7 +145,7 @@ class CliApp:
             if ":" not in entry:
                 msg = f"Invalid --assets-mount value {entry!r} (expected SRC:DEST)"
                 raise VacpackError(msg)
-            src_str, dst_str = entry.split(":", 1)
+            src_str, dst_str = entry.rsplit(":", 1)
             parsed_mounts.append((Path(src_str), dst_str))
         return AssetSpec(
             build_commands=(base.build_commands if base else ()) + parsed_cmds,

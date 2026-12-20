@@ -81,13 +81,17 @@ def test_archive_distribution_rejects_windows_symlinks_and_preserves_posix_exec_
     py_bin = staging / "python" / "bin" / "python3"
     py_bin.write_text("#!/bin/sh\n", encoding="utf-8")
     py_bin.chmod(0o644)
+    (staging / "runtimes" / "bun").mkdir(parents=True)
+    bun_bin = staging / "runtimes" / "bun" / "bun"
+    bun_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    bun_bin.chmod(0o644)
 
     archive_path, _ = archive_distribution(
         staging, tmp_path / "posix.tar.gz", root_name="demo", target=resolve_target("linux-x64")
     )
     with tarfile.open(archive_path, "r:gz") as tar:
-        member = tar.getmember("demo/python/bin/python3")
-        assert member.mode & 0o777 == 0o755
+        assert tar.getmember("demo/python/bin/python3").mode & 0o777 == 0o755
+        assert tar.getmember("demo/runtimes/bun/bun").mode & 0o777 == 0o755
 
     (staging / "link").symlink_to(py_bin)
     with pytest.raises(VacpackError, match="Symlinks are not supported when targeting Windows"):

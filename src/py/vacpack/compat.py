@@ -29,6 +29,7 @@ _LC_BUILD_VERSION: Final[int] = 0x32
 _DYLIB_CMDS: Final[frozenset[int]] = frozenset({_LC_LOAD_DYLIB, _LC_LOAD_WEAK_DYLIB, _LC_REEXPORT_DYLIB})
 
 _MACHO_HEADER_64_SIZE: Final[int] = 32
+_MACHO_MAGIC_SIZE: Final[int] = 4
 _MACHO_MIN_BYTES: Final[int] = 8
 _LC_HDR_SIZE: Final[int] = 8
 _LC_VER_MIN_SIZE: Final[int] = 16
@@ -91,54 +92,52 @@ class CompatibilityChecker:
         return arch, min_macos, dylibs
 
     @classmethod
-    def _inspect_macho_full(cls, path: Path) -> Optional[tuple[set[str], Optional[tuple[int, int]], list[str]]]:
+    def _inspect_macho_full(cls, path: Path) -> Optional[dict[str, tuple[Optional[tuple[int, int]], list[str]]]]:
+        with path.open("rb") as stream:
+            prefix = stream.read(_MACHO_MAGIC_SIZE)
+        if len(prefix) < _MACHO_MAGIC_SIZE:
+            return None
+        magic = struct.unpack_from(">I", prefix, 0)[0]
+        if magic not in {_MH_MAGIC_64, _MH_CIGAM_64, _FAT_MAGIC, _FAT_CIGAM, _FAT_MAGIC_64, _FAT_CIGAM_64}:
+            return None
         data = path.read_bytes()
         if len(data) < _MACHO_MIN_BYTES:
             return None
-        magic = struct.unpack_from(">I", data, 0)[0]
         if magic in {_MH_MAGIC_64, _MH_CIGAM_64}:
             parsed = cls._parse_macho_slice(data, 0)
             if parsed is None:
                 return None
             arch, min_macos, dylibs = parsed
-            return {arch}, min_macos, dylibs
+            return {arch: (min_macos, dylibs)}
 
-        if magic in {_FAT_MAGIC, _FAT_CIGAM, _FAT_MAGIC_64, _FAT_CIGAM_64}:
-            endian = ">" if magic in {_FAT_MAGIC, _FAT_MAGIC_64} else "<"
-            is_fat64 = magic in {_FAT_MAGIC_64, _FAT_CIGAM_64}
-            nfat = struct.unpack_from(f"{endian}I", data, 4)[0]
-            entry_size = 32 if is_fat64 else 20
-            arches: set[str] = set()
-            min_macos: Optional[tuple[int, int]] = None
-            dylibs: list[str] = []
-            for idx in range(nfat):
-                off = _MACHO_MIN_BYTES + idx * entry_size
-                if off + entry_size > len(data):
-                    break
-                slice_off = (
-                    struct.unpack_from(f"{endian}Q", data, off + _MACHO_MIN_BYTES)[0]
-                    if is_fat64
-                    else struct.unpack_from(f"{endian}I", data, off + _MACHO_MIN_BYTES)[0]
-                )
-                parsed = cls._parse_macho_slice(data, slice_off)
-                if parsed is not None:
-                    arch, slice_min, slice_dylibs = parsed
-                    arches.add(arch)
-                    if slice_min is not None and (min_macos is None or slice_min > min_macos):
-                        min_macos = slice_min
-                    dylibs.extend(slice_dylibs)
-            if arches:
-                return arches, min_macos, dylibs
-        return None
+        endian = ">" if magic in {_FAT_MAGIC, _FAT_MAGIC_64} else "<"
+        is_fat64 = magic in {_FAT_MAGIC_64, _FAT_CIGAM_64}
+        nfat = struct.unpack_from(f"{endian}I", data, 4)[0]
+        entry_size = 32 if is_fat64 else 20
+        slices: dict[str, tuple[Optional[tuple[int, int]], list[str]]] = {}
+        for idx in range(nfat):
+            off = _MACHO_MIN_BYTES + idx * entry_size
+            if off + entry_size > len(data):
+                break
+            slice_off = (
+                struct.unpack_from(f"{endian}Q", data, off + _MACHO_MIN_BYTES)[0]
+                if is_fat64
+                else struct.unpack_from(f"{endian}I", data, off + _MACHO_MIN_BYTES)[0]
+            )
+            parsed = cls._parse_macho_slice(data, slice_off)
+            if parsed is not None:
+                arch, slice_min, slice_dylibs = parsed
+                slices[arch] = (slice_min, slice_dylibs)
+        return slices or None
 
     @classmethod
     def extract_macho_info(cls, path: Path) -> Optional[tuple[set[str], Optional[tuple[int, int]]]]:
         """Return ``(architectures, min_macos_version)`` for a Mach-O 64-bit or fat binary."""
-        full = cls._inspect_macho_full(path)
-        if full is None:
+        slices = cls._inspect_macho_full(path)
+        if slices is None:
             return None
-        arches, min_macos, _ = full
-        return arches, min_macos
+        mins = [min_ver for min_ver, _ in slices.values() if min_ver is not None]
+        return set(slices), (min(mins) if mins else None)
 
     @staticmethod
     def extract_pe_machine(path: Path) -> Optional[str]:
@@ -184,12 +183,13 @@ class CompatibilityChecker:
 
     @classmethod
     def _check_darwin_binary(cls, path: Path, rel: str, target: TargetSpec, violations: list[str]) -> bool:
-        full = cls._inspect_macho_full(path)
-        if full is None:
+        slices = cls._inspect_macho_full(path)
+        if slices is None:
             return False
-        arches, min_macos, dylibs = full
-        if target.arch not in arches:
-            violations.append(f"{rel}: Mach-O arches {sorted(arches)} do not include target {target.arch}")
+        if target.arch not in slices:
+            violations.append(f"{rel}: Mach-O arches {sorted(slices)} do not include target {target.arch}")
+            return True
+        min_macos, dylibs = slices[target.arch]
         if target.min_macos_version is not None and min_macos is not None and min_macos > target.min_macos_version:
             violations.append(
                 f"{rel}: requires macOS {min_macos[0]}.{min_macos[1]} "

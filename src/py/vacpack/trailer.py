@@ -36,10 +36,13 @@ _HASH_CHUNK_SIZE: Final[int] = 1024 * 1024
 _SHA256_DIGEST_SIZE: Final[int] = 32
 
 
-def _validate_rel_posix(value: str, field_name: str) -> str:
+def _validate_rel_posix(value: str, field_name: str, *, allow_empty: bool = True) -> str:
     if not value:
-        return ""
-    if value.startswith("/") or "\\" in value or "\x00" in value:
+        if allow_empty:
+            return ""
+        msg = f"Invalid {field_name} path (must be non-empty relative POSIX): {value!r}"
+        raise VacpackIntegrityError(msg)
+    if value.startswith("/") or "\\" in value or ":" in value or "\x00" in value:
         msg = f"Invalid {field_name} path (must be relative POSIX): {value!r}"
         raise VacpackIntegrityError(msg)
     parts = [part for part in value.split("/") if part not in {"", "."}]
@@ -81,8 +84,8 @@ class LaunchConfig:
             msg = "python_minor must be non-empty"
             raise VacpackIntegrityError(msg)
 
-        norm_prepend = tuple(_validate_rel_posix(item, "path_prepend") for item in self.path_prepend)
-        norm_pypath = tuple(_validate_rel_posix(item, "python_path") for item in self.python_path)
+        norm_prepend = tuple(_validate_rel_posix(item, "path_prepend", allow_empty=False) for item in self.path_prepend)
+        norm_pypath = tuple(_validate_rel_posix(item, "python_path", allow_empty=False) for item in self.python_path)
         norm_script = _validate_rel_posix(self.python_script, "python_script")
         norm_exec = _validate_rel_posix(self.exec_relpath, "exec_relpath")
         norm_workdir = _validate_rel_posix(self.working_dir, "working_dir")

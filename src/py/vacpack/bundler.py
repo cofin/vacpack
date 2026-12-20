@@ -97,6 +97,8 @@ class OnefileBundler:
             return True
         if len(parts) == _PYTHON_BIN_PARTS and parts[0] == "python" and parts[1] == "bin":
             return True
+        if len(parts) == _PYTHON_BIN_PARTS and parts[0] == "runtimes" and parts[2] == parts[1]:
+            return True
         return len(parts) == _RUNTIME_BIN_PARTS and parts[0] == "runtimes" and parts[2] == "bin"
 
     @classmethod

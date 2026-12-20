@@ -87,6 +87,24 @@ def test_compat_checks_darwin_macho_and_host_dylib_leaks(tmp_path: Path) -> None
     with pytest.raises(VacpackError, match="non-Mach-O native binary"):
         verify_staged_compat(wrong_os, darwin_arm64)
 
+    x64_slice = _build_synthetic_macho64(0x01000007, min_macos=(10, 15))
+    arm_slice = _build_synthetic_macho64(0x0100000C, min_macos=(11, 0))
+    fat_header_size = 8 + 2 * 20
+    x64_off = fat_header_size
+    arm_off = x64_off + len(x64_slice)
+    fat_bytes = (
+        struct.pack(">II", 0xCAFEBABE, 2)
+        + struct.pack(">IIIII", 0x01000007, 0, x64_off, len(x64_slice), 0)
+        + struct.pack(">IIIII", 0x0100000C, 0, arm_off, len(arm_slice), 0)
+        + x64_slice
+        + arm_slice
+    )
+    fat_dir = tmp_path / "fat_darwin"
+    fat_dir.mkdir()
+    (fat_dir / "universal2.so").write_bytes(fat_bytes)
+    assert verify_staged_compat(fat_dir, TargetSpec.resolve("darwin-x64")) == []
+    assert verify_staged_compat(fat_dir, darwin_arm64) == []
+
 
 def test_compat_checks_windows_pe_machine(tmp_path: Path) -> None:
     win_x64 = TargetSpec.resolve("windows-x64")

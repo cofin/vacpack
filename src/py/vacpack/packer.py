@@ -156,6 +156,16 @@ class Packer:
                 site_packages, target, spec, uv_platform=effective_uv_platform, python_executable=python_exe
             )
             if spec.compile_bytecode != "none":
+                try:
+                    host_triple = TargetSpec.detect_host()
+                except VacpackError:
+                    host_triple = None
+                if host_triple != target.target_triple:
+                    msg = (
+                        f"compile_bytecode={spec.compile_bytecode!r} is only supported on native host builds "
+                        f"(host {host_triple or 'unknown'}, target {target.target_triple})."
+                    )
+                    raise VacpackError(msg)
                 DistributionStager.compile_bytecode(python_exe, python_root, mode=spec.compile_bytecode)
 
         if spec.runtimes:

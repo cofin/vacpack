@@ -97,3 +97,5 @@ def test_launch_config_v1_ext_fields_and_legacy_compat() -> None:
 
     with pytest.raises(VacpackIntegrityError, match="escapes bundle root"):
         LaunchConfig(app_name="demo", python_module="demo.cli", path_prepend=("../bad",)).normalized()
+    with pytest.raises(VacpackIntegrityError, match="non-empty relative POSIX"):
+        LaunchConfig(app_name="demo", python_module="demo.cli", path_prepend=("",)).normalized()

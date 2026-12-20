@@ -41,7 +41,8 @@ class AssetStager:
 
     @staticmethod
     def _validate_confined_source(project_root: Path, src_path: Path) -> Path:
-        resolved = src_path.resolve()
+        candidate = src_path if src_path.is_absolute() else (project_root / src_path)
+        resolved = candidate.resolve()
         try:
             resolved.relative_to(project_root)
         except ValueError as exc:
