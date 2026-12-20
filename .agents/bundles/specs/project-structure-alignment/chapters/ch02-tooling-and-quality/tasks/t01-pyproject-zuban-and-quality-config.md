@@ -52,9 +52,9 @@ Upgrade `pyproject.toml`[^pyproject] to Cody's modern library quality stack (`zu
   - `build = ["bump-my-version>=1.2.0", "twine>=6.1.0"]`
   - `dev = [{ include-group = "lint" }, { include-group = "test" }, { include-group = "doc" }, { include-group = "build" }]`
 - `[tool.uv]`: `exclude-newer = "7 days"` with `[tool.uv.exclude-newer-package]` (`ruff = false`, `zuban = false`, `uv-build = false`).
-- `[tool.uv.build-backend]`: `module-root = "src/py"`, `module-name = "vacpack"`, preserve `wheel-exclude = ["**/.DS_Store", "**/.gitkeep"]`, and `source-exclude` excludes `.agents/**`, `.github/**`, `docs/**`, `tools/**`, `site/**`, `.cache/**`, `**/.DS_Store`, `**/__pycache__`.
+- `[tool.uv.build-backend]`: `module-root = "src/py"`, `module-name = "vacpack"`, preserve `wheel-exclude = ["**/.DS_Store", "**/.gitkeep"]`, and root-anchored `source-exclude` excludes `/.agents/**`, `/.github/**`, `/docs/**`, `/tools/**`, `/site/**`, `/.cache/**`, `**/.DS_Store`, `**/__pycache__`.
 - `[tool.zuban]`: `mode = "default"`, `python_version = "3.11"`, `python_executable = ".venv/bin/python"`, `mypy_path = ["src/py"]`, `strict = true`, `disallow_untyped_defs = true`, `warn_unreachable = true`, `untyped_strict_optional = true`, `exclude_gitignore = true` (remove `[tool.mypy]`).
-- `[tool.ruff]`: `line-length = 120`, `target-version = "py311"`, `src = ["src/py", "tools"]`, `select = ["ALL"]`, `ignore = ["COM812", "ISC001", "D203", "D213", "D100", "D104", "D107", "TD", "FIX"]`, `flake8-tidy-imports.ban-relative-imports = "all"`, `pydocstyle.convention = "google"`, `format.preview = true`, `format.skip-magic-trailing-comma = true`, `format.docstring-code-format = true`, and explicit `per-file-ignores`:
+- `[tool.ruff]`: `line-length = 120`, `target-version = "py311"`, `src = ["src/py", "tools"]`, `select = ["ALL"]`, `ignore = ["COM812", "ISC001", "D203", "D213", "D100", "D104", "D107", "TD", "FIX", "CPY001"]`, `pylint.max-args = 6`, `isort.known-first-party = ["vacpack", "tools", "tests"]`, `isort.split-on-trailing-comma = false`, `flake8-tidy-imports.ban-relative-imports = "all"`, `pydocstyle.convention = "google"`, `format.preview = true`, `format.skip-magic-trailing-comma = true`, `format.docstring-code-format = true`, and explicit `per-file-ignores`:
   - `"src/py/vacpack/bundler.py" = ["S603"]` (verified `subprocess.run` for `go build`)
   - `"src/py/vacpack/cli.py" = ["T201"]` (CLI stdout output)
   - `"src/py/tests/**" = ["S101", "PLR2004", "SLF001", "D", "ANN", "S603", "S607"]`
@@ -63,7 +63,7 @@ Upgrade `pyproject.toml`[^pyproject] to Cody's modern library quality stack (`zu
 - `[tool.codespell]`: `skip = "uv.lock,site,.git,*.tar.gz"`.
 - `[tool.coverage.run]` (`source_pkgs = ["vacpack"]`, `branch = true`) and `[tool.coverage.report]` (`show_missing = true`).
 - `[tool.pytest.ini_options]`: preserve `pythonpath = ["src/py", "."]` (enabling `tools.*` imports in `test_tools.py`) and `testpaths = ["src/py/tests"]`, `addopts = "--strict-markers --strict-config"`, and `markers = ["unit: fast isolated unit tests", "integration: end-to-end tests requiring Go or Linux host"]`.
-- `[tool.bumpversion]`: `current_version = "0.1.0"`, with scoped `[[tool.bumpversion.files]]` for `pyproject.toml` (`search = 'version = "{current_version}"'`), `src/py/vacpack/__metadata__.py` (`search = '__version__: Final[str] = "{current_version}"'`), and `uv.lock` (`search = 'name = "vacpack"\nversion = "{current_version}"'`, `replace = 'name = "vacpack"\nversion = "{new_version}"'`).
+- `[tool.bumpversion]`: `current_version = "0.1.0"`, with scoped `[[tool.bumpversion.files]]` for `pyproject.toml` (`search = 'version = "{current_version}"'`), `src/py/vacpack/__metadata__.py` (`search = '__version__: Final[str] = "{current_version}"'`), and `uv.lock` (TOML basic string `search = "name = \"vacpack\"\nversion = \"{current_version}\""`, `replace = "name = \"vacpack\"\nversion = \"{new_version}\""`).
 
 ## Edge Cases & Error Semantics
 

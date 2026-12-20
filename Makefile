@@ -58,6 +58,7 @@ destroy: ## Remove virtualenv and uv.toml
 clean: ## Remove build, test, docs, and cache artifacts
 	@echo "$(INFO) Cleaning artifacts and caches..."
 	@rm -rf $(DIST_DIR) build $(STUB_OUT_DIR) site .cache .pytest_cache .ruff_cache .mypy_cache .coverage htmlcov coverage.xml
+	@find src tools -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
 	@echo "$(OK) Clean complete"
 
 .PHONY: upgrade

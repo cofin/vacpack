@@ -195,5 +195,5 @@ replace = '__version__: Final[str] = "{new_version}"'
 
 [[tool.bumpversion.files]]
 filename = "uv.lock"
-search = 'name = "vacpack"\nversion = "{current_version}"'
-replace = 'name = "vacpack"\nversion = "{new_version}"'
+search = "name = \"vacpack\"\nversion = \"{current_version}\""
+replace = "name = \"vacpack\"\nversion = \"{new_version}\""

@@ -8,9 +8,8 @@ NC='\033[0m'
 INFO="${BLUE}ℹ${NC}"
 OK="${GREEN}✓${NC}"
 
-rm -f uv.toml
-
 if [ -f "/etc/os-release" ] && grep -q "rodete" /etc/os-release; then
+    rm -f uv.toml
     echo -e "${INFO} Detected internal environment (Rodete)."
     echo -e "${INFO} Creating uv.toml to configure public PyPI registry..."
     cat <<'EOF' > uv.toml
