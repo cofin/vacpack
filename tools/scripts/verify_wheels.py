@@ -30,7 +30,7 @@ def _check_metadata(zf: zipfile.ZipFile, names: set[str]) -> list[str]:
             break
         if line == "Name: vacpack":
             name_ok = True
-        elif line.startswith("Requires-Dist:"):
+        elif line.startswith("Requires-Dist:") and "; extra ==" not in line:
             violations.append(f"Unexpected runtime dependency in METADATA: {line}")
     if not name_ok:
         violations.append("METADATA missing 'Name: vacpack'")

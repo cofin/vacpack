@@ -45,6 +45,17 @@ def test_verify_wheel_accepts_valid_wheel_and_rejects_leaks_or_deps(tmp_path: Pa
     launcher_wheel = _write_wheel(tmp_path / "vacpack-launchers.whl", with_launchers)
     assert verify_wheel(launcher_wheel, require_launchers=True) == []
 
+    extra_only_wheel = _write_wheel(
+        tmp_path / "vacpack-extra.whl",
+        {
+            **valid_entries,
+            "vacpack-0.1.0.dist-info/METADATA": (
+                base_metadata + b'Requires-Dist: hatchling>=1.26.0; extra == "hatch"\n'
+            ),
+        },
+    )
+    assert verify_wheel(extra_only_wheel) == []
+
     bad_wheel = _write_wheel(
         tmp_path / "vacpack-bad.whl",
         {

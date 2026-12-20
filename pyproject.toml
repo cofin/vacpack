@@ -30,6 +30,10 @@ classifiers = [
 ]
 dependencies = []
 
+[project.optional-dependencies]
+hatch = ["hatchling>=1.26.0"]
+toml = ["tomli>=2.0.1; python_version < '3.11'"]
+
 [project.urls]
 Homepage = "https://github.com/calderous/vacpack"
 Documentation = "https://calderous.github.io/vacpack/"
@@ -39,6 +43,9 @@ Changelog = "https://github.com/calderous/vacpack/blob/main/CHANGELOG.md"
 
 [project.scripts]
 vacpack = "vacpack.cli:main"
+
+[project.entry-points.hatch]
+vacpack = "vacpack.integrations.hatch"
 
 [dependency-groups]
 lint = [
@@ -161,7 +168,7 @@ split-on-trailing-comma = false
 strict-imports = true
 require-superclass = true
 require-subclass = true
-exclude-classes = "vacpack\\.(bundler:PackConfig|trailer:LaunchConfig)"
+exclude-classes = "vacpack\\.(bundler:PackConfig|trailer:LaunchConfig|plugins:PackContext|config:(TargetOverride|PythonDistSpec|AssetSpec|RuntimeSpec|SignConfig|PackSpec))"
 
 [tool.codespell]
 skip = "uv.lock,site,.git,*.tar.gz"

@@ -17,6 +17,7 @@ __all__ = (
     "TRAILER_SIZE",
     "TRAILER_STRUCT",
     "LaunchConfig",
+    "TrailerCodec",
     "TrailerInfo",
     "encode_trailer",
     "extract_payload_archive",
@@ -46,14 +47,7 @@ class LaunchConfig:
     extension_subdir: str = ""
 
     def normalized(self) -> "LaunchConfig":
-        """Validate required fields and return a copy with defaulted env and extension paths.
-
-        Returns:
-            Normalized ``LaunchConfig``.
-
-        Raises:
-            VacpackIntegrityError: When required fields are missing or contain invalid characters.
-        """
+        """Validate required fields and return a copy with defaulted env and extension paths."""
         if not self.app_name or any(ch in self.app_name for ch in "/\\ \t\r\n"):
             msg = f"Invalid app_name: {self.app_name!r}"
             raise VacpackIntegrityError(msg)
@@ -121,121 +115,118 @@ class TrailerInfo:
     launcher_size: int
 
 
+class TrailerCodec:
+    """Encode, verify, and extract ``VACPCK01`` onefile trailers."""
+
+    __slots__ = ()
+
+    @staticmethod
+    def encode(payload_size: int, payload_sha256: bytes, config: LaunchConfig) -> bytes:
+        """Encode the config block, 4-byte config length, and 48-byte VACPCK01 trailer."""
+        if payload_size <= 0:
+            msg = f"payload_size must be positive, got {payload_size}"
+            raise VacpackIntegrityError(msg)
+        if len(payload_sha256) != _SHA256_DIGEST_SIZE:
+            msg = f"payload_sha256 must be {_SHA256_DIGEST_SIZE} raw bytes, got {len(payload_sha256)}"
+            raise VacpackIntegrityError(msg)
+        cfg_bytes = config.to_json_bytes()
+        return (
+            cfg_bytes
+            + CONFIG_LEN_STRUCT.pack(len(cfg_bytes))
+            + TRAILER_STRUCT.pack(TRAILER_MAGIC, payload_size, payload_sha256)
+        )
+
+    @staticmethod
+    def verify(binary_path: Path) -> TrailerInfo:
+        """Parse and verify the trailer, config block, and payload SHA-256 of a onefile binary."""
+        if not binary_path.is_file():
+            msg = f"Onefile executable does not exist: {binary_path}"
+            raise VacpackIntegrityError(msg)
+        file_size = binary_path.stat().st_size
+        min_size = TRAILER_SIZE + CONFIG_LEN_SIZE
+        if file_size < min_size:
+            msg = f"Executable too small ({file_size} bytes) for VACPCK01 trailer"
+            raise VacpackIntegrityError(msg)
+
+        with binary_path.open("rb") as stream:
+            trailer_start = file_size - TRAILER_SIZE
+            stream.seek(trailer_start)
+            magic, payload_size, expected_digest = TRAILER_STRUCT.unpack(stream.read(TRAILER_SIZE))
+            if magic != TRAILER_MAGIC:
+                msg = f"Missing {TRAILER_MAGIC.decode('ascii')} trailer magic in {binary_path}"
+                raise VacpackIntegrityError(msg)
+
+            config_len_start = trailer_start - CONFIG_LEN_SIZE
+            stream.seek(config_len_start)
+            (config_size,) = CONFIG_LEN_STRUCT.unpack(stream.read(CONFIG_LEN_SIZE))
+            if config_size == 0 or config_size > MAX_CONFIG_SIZE or config_size > config_len_start:
+                msg = f"Invalid launch config size {config_size} in {binary_path}"
+                raise VacpackIntegrityError(msg)
+
+            config_start = config_len_start - config_size
+            stream.seek(config_start)
+            config = LaunchConfig.from_json_bytes(stream.read(config_size))
+
+            if payload_size == 0 or payload_size > config_start:
+                msg = f"Invalid payload size {payload_size} in {binary_path}"
+                raise VacpackIntegrityError(msg)
+
+            payload_offset = config_start - payload_size
+            stream.seek(payload_offset)
+            hasher = hashlib.sha256()
+            remaining = payload_size
+            while remaining > 0:
+                chunk = stream.read(min(_HASH_CHUNK_SIZE, remaining))
+                if not chunk:
+                    msg = f"Unexpected EOF while hashing payload in {binary_path}"
+                    raise VacpackIntegrityError(msg)
+                hasher.update(chunk)
+                remaining -= len(chunk)
+
+        actual_digest = hasher.digest()
+        if actual_digest != expected_digest:
+            msg = (
+                f"Payload SHA-256 mismatch in {binary_path}: "
+                f"expected {expected_digest.hex()}, got {actual_digest.hex()}"
+            )
+            raise VacpackIntegrityError(msg)
+
+        return TrailerInfo(
+            payload_offset=payload_offset,
+            payload_size=payload_size,
+            sha256=actual_digest.hex(),
+            config=config,
+            launcher_size=payload_offset,
+        )
+
+    @classmethod
+    def extract_archive(cls, binary_path: Path, destination: Path) -> TrailerInfo:
+        """Verify a onefile binary and copy its embedded ``.tar.gz`` payload to ``destination``."""
+        info = cls.verify(binary_path)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with binary_path.open("rb") as src, destination.open("wb") as dst:
+            src.seek(info.payload_offset)
+            remaining = info.payload_size
+            while remaining > 0:
+                chunk = src.read(min(_HASH_CHUNK_SIZE, remaining))
+                if not chunk:
+                    msg = f"Unexpected EOF while extracting payload from {binary_path}"
+                    raise VacpackIntegrityError(msg)
+                dst.write(chunk)
+                remaining -= len(chunk)
+        return info
+
+
 def encode_trailer(payload_size: int, payload_sha256: bytes, config: LaunchConfig) -> bytes:
-    """Encode the config block, 4-byte config length, and 48-byte VACPCK01 trailer.
-
-    Args:
-        payload_size: Byte length of the appended payload archive.
-        payload_sha256: Raw 32-byte SHA-256 digest of the payload archive.
-        config: Application launch metadata.
-
-    Returns:
-        Byte sequence to append immediately after the payload archive.
-    """
-    if payload_size <= 0:
-        msg = f"payload_size must be positive, got {payload_size}"
-        raise VacpackIntegrityError(msg)
-    if len(payload_sha256) != _SHA256_DIGEST_SIZE:
-        msg = f"payload_sha256 must be {_SHA256_DIGEST_SIZE} raw bytes, got {len(payload_sha256)}"
-        raise VacpackIntegrityError(msg)
-    cfg_bytes = config.to_json_bytes()
-    return (
-        cfg_bytes
-        + CONFIG_LEN_STRUCT.pack(len(cfg_bytes))
-        + TRAILER_STRUCT.pack(TRAILER_MAGIC, payload_size, payload_sha256)
-    )
+    """Encode the config block, 4-byte config length, and 48-byte VACPCK01 trailer."""
+    return TrailerCodec.encode(payload_size, payload_sha256, config)
 
 
 def verify_onefile_trailer(binary_path: Path) -> TrailerInfo:
-    """Parse and verify the trailer, config block, and payload SHA-256 of a onefile binary.
-
-    Args:
-        binary_path: Path to the assembled executable.
-
-    Returns:
-        Verified ``TrailerInfo``.
-
-    Raises:
-        VacpackIntegrityError: When the file is truncated, malformed, or fails SHA-256 verification.
-    """
-    if not binary_path.is_file():
-        msg = f"Onefile executable does not exist: {binary_path}"
-        raise VacpackIntegrityError(msg)
-    file_size = binary_path.stat().st_size
-    min_size = TRAILER_SIZE + CONFIG_LEN_SIZE
-    if file_size < min_size:
-        msg = f"Executable too small ({file_size} bytes) for VACPCK01 trailer"
-        raise VacpackIntegrityError(msg)
-
-    with binary_path.open("rb") as stream:
-        trailer_start = file_size - TRAILER_SIZE
-        stream.seek(trailer_start)
-        magic, payload_size, expected_digest = TRAILER_STRUCT.unpack(stream.read(TRAILER_SIZE))
-        if magic != TRAILER_MAGIC:
-            msg = f"Missing {TRAILER_MAGIC.decode('ascii')} trailer magic in {binary_path}"
-            raise VacpackIntegrityError(msg)
-
-        config_len_start = trailer_start - CONFIG_LEN_SIZE
-        stream.seek(config_len_start)
-        (config_size,) = CONFIG_LEN_STRUCT.unpack(stream.read(CONFIG_LEN_SIZE))
-        if config_size == 0 or config_size > MAX_CONFIG_SIZE or config_size > config_len_start:
-            msg = f"Invalid launch config size {config_size} in {binary_path}"
-            raise VacpackIntegrityError(msg)
-
-        config_start = config_len_start - config_size
-        stream.seek(config_start)
-        config = LaunchConfig.from_json_bytes(stream.read(config_size))
-
-        if payload_size == 0 or payload_size > config_start:
-            msg = f"Invalid payload size {payload_size} in {binary_path}"
-            raise VacpackIntegrityError(msg)
-
-        payload_offset = config_start - payload_size
-        stream.seek(payload_offset)
-        hasher = hashlib.sha256()
-        remaining = payload_size
-        while remaining > 0:
-            chunk = stream.read(min(_HASH_CHUNK_SIZE, remaining))
-            if not chunk:
-                msg = f"Unexpected EOF while hashing payload in {binary_path}"
-                raise VacpackIntegrityError(msg)
-            hasher.update(chunk)
-            remaining -= len(chunk)
-
-    actual_digest = hasher.digest()
-    if actual_digest != expected_digest:
-        msg = f"Payload SHA-256 mismatch in {binary_path}: expected {expected_digest.hex()}, got {actual_digest.hex()}"
-        raise VacpackIntegrityError(msg)
-
-    return TrailerInfo(
-        payload_offset=payload_offset,
-        payload_size=payload_size,
-        sha256=actual_digest.hex(),
-        config=config,
-        launcher_size=payload_offset,
-    )
+    """Parse and verify the trailer, config block, and payload SHA-256 of a onefile binary."""
+    return TrailerCodec.verify(binary_path)
 
 
 def extract_payload_archive(binary_path: Path, destination: Path) -> TrailerInfo:
-    """Verify a onefile binary and copy its embedded ``.tar.gz`` payload to ``destination``.
-
-    Args:
-        binary_path: Path to the assembled executable.
-        destination: Output file path for the extracted ``.tar.gz`` archive.
-
-    Returns:
-        Verified ``TrailerInfo``.
-    """
-    info = verify_onefile_trailer(binary_path)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with binary_path.open("rb") as src, destination.open("wb") as dst:
-        src.seek(info.payload_offset)
-        remaining = info.payload_size
-        while remaining > 0:
-            chunk = src.read(min(_HASH_CHUNK_SIZE, remaining))
-            if not chunk:
-                msg = f"Unexpected EOF while extracting payload from {binary_path}"
-                raise VacpackIntegrityError(msg)
-            dst.write(chunk)
-            remaining -= len(chunk)
-    return info
+    """Verify a onefile binary and copy its embedded ``.tar.gz`` payload to ``destination``."""
+    return TrailerCodec.extract_archive(binary_path, destination)

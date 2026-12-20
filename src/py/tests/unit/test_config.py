@@ -1,0 +1,118 @@
+"""Unit tests for class-based PackSpec, TomlReader, and [tool.vacpack] loading."""
+
+import sys
+from pathlib import Path
+
+import pytest
+
+from vacpack.config import (
+    PackSpec,
+    PythonDistSpec,
+    TargetOverride,
+    TomlReader,
+    format_tauri_sidecar_name,
+    load_pack_spec,
+    parse_glibc_version,
+)
+from vacpack.exceptions import VacpackError
+from vacpack.targets import TargetSpec
+
+_SAMPLE_TOML = """
+[project]
+name = "acme-app"
+
+[project.scripts]
+acme-app = "acme_app.cli:main"
+
+[tool.vacpack]
+target = "linux-x64"
+uv_platform = "x86_64-manylinux_2_34"
+max_glibc = "2.34"
+compile_bytecode = "checked-hash"
+offline = true
+find_links = ["wheels"]
+path_prepend = ["runtimes/bun/bin"]
+extra_env = { APP_ENV = "prod" }
+
+[tool.vacpack.python]
+version = "3.14t"
+
+[tool.vacpack.assets]
+build_commands = [["bun", "run", "build"]]
+mounts = { "static/dist" = "app/static" }
+
+[[tool.vacpack.runtimes]]
+name = "bun"
+
+[tool.vacpack.sign]
+mode = "adhoc"
+
+[tool.vacpack.targets."aarch64-unknown-linux-gnu"]
+uv_platform = "aarch64-manylinux_2_28"
+max_glibc = "2.28"
+"""
+
+
+def test_pack_spec_from_pyproject_and_with_overrides(tmp_path: Path) -> None:
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text(_SAMPLE_TOML, encoding="utf-8")
+
+    spec = PackSpec.from_pyproject(tmp_path)
+    assert spec == load_pack_spec(tmp_path)
+    assert spec.app_name == "acme-app"
+    assert spec.module == "acme_app.cli"
+    assert spec.python.version == "3.14t"
+    assert spec.compile_bytecode == "checked-hash"
+    assert spec.offline is True
+    assert spec.find_links == (tmp_path / "wheels",)
+    assert spec.assets is not None
+    assert spec.assets.build_commands == (("bun", "run", "build"),)
+    assert spec.assets.mounts == ((tmp_path / "static/dist", "app/static"),)
+    assert len(spec.runtimes) == 1
+    assert spec.runtimes[0].name == "bun"
+    assert spec.sign.mode == "adhoc"
+    assert spec.effective_target_settings(TargetSpec.resolve("linux-x64")) == ("x86_64-manylinux_2_34", (2, 34))
+    assert spec.effective_target_settings(TargetSpec.resolve("linux-arm64")) == ("aarch64-manylinux_2_28", (2, 28))
+
+    updated = spec.with_overrides(tauri_sidecar=True, target="darwin-arm64")
+    assert updated.tauri_sidecar is True
+    assert updated.sidecar_filename(TargetSpec.resolve("darwin-arm64")) == "acme-app-aarch64-apple-darwin"
+
+
+def test_pack_spec_validation_and_tauri_reserved_names(tmp_path: Path) -> None:
+    with pytest.raises(VacpackError, match="module, python_script, or exec_relpath"):
+        PackSpec(app_name="demo").validated()
+
+    with pytest.raises(VacpackError, match="staging_dir cannot be combined"):
+        PackSpec(
+            app_name="demo", module="demo.cli", staging_dir=tmp_path, python=PythonDistSpec(local_path=tmp_path / "py")
+        ).validated()
+
+    for bad in ("CON", "nul", "COM1.app", "bad/name", "trailing."):
+        with pytest.raises(VacpackError):
+            format_tauri_sidecar_name(bad, TargetSpec.resolve("windows-x64"))
+
+    direct = PackSpec(
+        app_name="demo",
+        module="demo.cli",
+        target_overrides=(
+            ("x86_64-unknown-linux-gnu", TargetOverride(uv_platform="x86_64-manylinux_2_17", max_glibc=(2, 17))),
+        ),
+    ).validated()
+    assert direct.effective_target_settings(TargetSpec.resolve("linux-x64")) == ("x86_64-manylinux_2_17", (2, 17))
+
+
+def test_toml_reader_errors_and_unknown_keys(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "demo"\n[tool.vacpack]\nbogus_flag = true\n', encoding="utf-8"
+    )
+    with pytest.raises(VacpackError, match="bogus_flag"):
+        PackSpec.from_pyproject(tmp_path)
+
+    with pytest.raises(VacpackError, match="Invalid max_glibc"):
+        parse_glibc_version("not-a-version")
+
+    monkeypatch.setitem(sys.modules, "tomllib", None)
+    monkeypatch.setitem(sys.modules, "tomli", None)
+    with pytest.raises(VacpackError, match=r"vacpack\[toml\]"):
+        TomlReader.loads('a = "b"')
