@@ -27,7 +27,8 @@ sources:
 
 <!-- truth: start -->
 - Zero runtime dependencies in both Python and Go.
-- Python 3.11–3.15 compatibility with strict `mypy` and Ruff enforcement.
+- Python 3.9–3.15 runtime compatibility (Python 3.11+ dev/docs tooling) with strict `zuban`, Ruff `ALL`, `slotscheck`, and `codespell`.
+- Exceptions live in `src/py/vacpack/exceptions.py` (no `errors.py` shim).
 - One prebuilt launcher stub per OS/arch serves any Python app via trailer-embedded launch config.
 - Never run `strip` or `objcopy` on assembled onefile binaries.
 - Test through public interfaces with real temporary files; reject mocked I/O and mock-only tests.
@@ -41,9 +42,9 @@ sources:
 
 ## Testing, ADRs & Documentation
 
-- **Public-interface TDD**: Place unit tests in the canonical module test files (`src/py/tests/test_*.py`, `src/go/launcher/main_test.go`) exercising real files in `tmp_path` or `t.TempDir()` without mocking the module under test.
+- **Public-interface TDD**: Place unit tests in `src/py/tests/unit/test_*.py`, integration tests in `src/py/tests/integration/`, and Go tests in `src/go/launcher/main_test.go`, exercising real files in `tmp_path` or `t.TempDir()` without mocking the module under test.
 - **ADR filter**: Record a decision under `knowledge/decisions/` only when it is hard to reverse, surprising without context, and involves a genuine trade-off.
-- **First-time reader prose**: Write present-tense, standalone documentation with Google-style docstrings, PEP 585/604 types, no inline `#` comments in Python, `[k/N files documented]` coverage in specs, and `4-6` node conceptual diagrams in `docs/`.
+- **First-time reader prose**: Write present-tense, standalone documentation with Google-style docstrings, Python 3.9-safe PEP 585 + `Optional`/`Union` types (zero `from __future__ import annotations`), no inline `#` comments in `src/py/vacpack/*.py`, `[k/N files documented]` coverage in specs, and `4-6` node conceptual diagrams in `docs/`.
 - **Conventional commits**: Use `<type>(<scope>): <summary>` on feature/fix branches; never commit directly to `main`.
 
 [^pyproject]: `pyproject.toml`

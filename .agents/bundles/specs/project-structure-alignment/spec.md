@@ -13,7 +13,7 @@ chapters:
   - ch02-tooling-and-quality
   - ch03-docs-and-ci
 current_chapter: ch03-docs-and-ci
-current_task: "project-structure-alignment:ch03:t01"
+current_task: "project-structure-alignment:ch03:t04"
 parent_flow: null
 chapter_id: null
 planning_status: complete
@@ -44,8 +44,8 @@ sources:
     resource: "repo:src/py/vacpack/__init__.py"
     title: "Public package exports"
   - id: pkg_errors
-    resource: "repo:src/py/vacpack/errors.py"
-    title: "Current exceptions module"
+    resource: "repo:src/py/vacpack/exceptions.py"
+    title: "Exceptions module"
   - id: pkg_bundler
     resource: "repo:src/py/vacpack/bundler.py::assemble_onefile"
     title: "Python bundler and stub assembly"
@@ -225,7 +225,7 @@ Progress: `[0/15 files documented]`
   - Fast Chapter Check: `uv run --no-sync ruff check src/py && uv run --no-sync pytest src/py/tests/unit -q --tb=short`
 - [x] [ed92e1a] `ch02-tooling-and-quality` — Zuban Quality Stack, Tools & Rodete Makefile (chapters/ch02-tooling-and-quality/spec.md)
   - Fast Chapter Check: `uv run --no-sync ruff check src/py tools && uv run --no-sync zuban check src/py/vacpack tools && uv run --no-sync slotscheck -m vacpack && uv run --no-sync pytest src/py/tests/unit -q --tb=short`
-- [ ] `ch03-docs-and-ci` — Zensical Docs, Hardened CI & OKF Knowledge Sync (chapters/ch03-docs-and-ci/spec.md)
+- [~] `ch03-docs-and-ci` — Zensical Docs, Hardened CI & OKF Knowledge Sync (chapters/ch03-docs-and-ci/spec.md)
   - Fast Chapter Check: `uv run --no-sync python tools/docs/scan_public_docstrings.py && uv run --no-sync python tools/docs/generate_cli_docs.py --check && uv run --no-sync zensical build --clean && uv run --no-sync python tools/docs/postbuild.py && uv run --no-sync python tools/docs/verify_docs_artifacts.py --site-dir site && uv run --no-sync zizmor .github/workflows .github/actions && flow okf validate --json`
 
 ## 6. Current State & Remaining Plan Snapshot
@@ -238,7 +238,7 @@ Progress: `[0/15 files documented]`
 [^pyproject]: `pyproject.toml`
 [^makefile]: `Makefile`
 [^pkg_init]: `src/py/vacpack/__init__.py`
-[^pkg_errors]: `src/py/vacpack/errors.py`
+[^pkg_errors]: `src/py/vacpack/exceptions.py`
 [^pkg_bundler]: `src/py/vacpack/bundler.py::assemble_onefile`
 [^pkg_cli]: `src/py/vacpack/cli.py::main`
 [^go_main]: `src/go/launcher/main.go::readTrailer`

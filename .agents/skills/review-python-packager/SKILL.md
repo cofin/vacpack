@@ -1,6 +1,6 @@
 ---
 name: review-python-packager
-description: "Use when reviewing changes in src/py/vacpack and src/py/tests for trailer parity, Python 3.11–3.15 compatibility, zero dependencies, and test integrity. Don't use for Go launcher reviews (use review-go-launcher)."
+description: "Use when reviewing changes in src/py/vacpack and src/py/tests for trailer parity, Python 3.9–3.15 compatibility, zero dependencies, and test integrity. Don't use for Go launcher reviews (use review-go-launcher)."
 ---
 
 # Review: Python Packager

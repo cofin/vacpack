@@ -6,16 +6,16 @@ description: "Use when implementing or modifying Python packaging, trailer encod
 # Python Packager
 
 <!-- truth: start -->
-- Zero runtime dependencies; Python 3.11–3.15 compatible.
-- Strict `mypy`, Ruff formatting/linting, Google docstrings, PEP 585/604 types, no inline `#` comments.
+- Zero runtime dependencies; Python 3.9–3.15 compatible (Python 3.11+ dev tooling).
+- Strict `zuban`, Ruff `ALL`, `slotscheck`, `codespell`, Google docstrings, Python 3.9-safe PEP 585 + `Optional`/`Union` types (zero `from __future__ import annotations`), no inline `#` comments.
 - Keep `VACPCK01` trailer framing identical to `src/go/launcher/main.go`.
-- Use `@dataclass(frozen=True, slots=True)`, explicit tuple `__all__`, and atomic temp-file writes.
+- Use `@dataclass(frozen=True)` with explicit `__slots__` on non-defaulted models, explicit tuple `__all__`, and atomic temp-file writes.
 <!-- truth: end -->
 
 ## Scope
 
-- `src/py/vacpack/{__init__,bundler,cli,elf,errors,runtime_cache,targets,trailer}.py`
-- `src/py/tests/`
+- `src/py/vacpack/{__init__,__main__,__metadata__,bundler,cli,elf,exceptions,runtime_cache,targets,trailer}.py`, `src/py/vacpack/py.typed`
+- `src/py/tests/{unit,integration,fixtures}/`
 
 ## References
 
@@ -29,5 +29,5 @@ description: "Use when implementing or modifying Python packaging, trailer encod
 
 ## Verification
 
-- **Fast Chapter Check**: `make lint && make typecheck && make test-py`
+- **Fast Chapter Check**: `make lint-py && make test-unit`
 - **Full Release Check** (`/flow finish` or CI): `make check`

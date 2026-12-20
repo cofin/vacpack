@@ -8,9 +8,9 @@ generated:
   by: "flow/setup"
   at: "2026-12-20T18:45:00Z"
 verified:
-  - by: "agent:flow-setup"
-    at: "2026-12-20T18:45:00Z"
-    commit: "9305321"
+  - by: "agent:flow-executor"
+    at: "2026-12-20T19:30:00Z"
+    commit: "977d9fd"
 sources:
   - id: go_main
     resource: "repo:src/go/launcher/main.go::readTrailer"

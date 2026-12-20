@@ -10,7 +10,7 @@ Read `.agents/setup-state.json`, [`.agents/bundles/index.md`](.agents/bundles/in
 
 - [Bundle Index](.agents/bundles/index.md) — OKF v0.3 root index for product, knowledge, specs, and research
 - [Product Definition](.agents/bundles/product/product.md) — Purpose, artifacts, and scope
-- [Tech Stack](.agents/bundles/product/tech-stack.md) — Python 3.11–3.15 (`uv_build`), Go 1.24+ stdlib, and GitHub Actions
+- [Tech Stack](.agents/bundles/product/tech-stack.md) — Python 3.9–3.15 runtime (`uv_build`, `zuban`, Ruff `ALL`), Go 1.24+ stdlib, Zensical docs, and GitHub Actions
 - [Workflow](.agents/bundles/knowledge/workflow.md) — Verified setup, lint, typecheck, test, and build commands
 - [Skills & Agents Index](.agents/skills/index.md) — Project-local domain skills, review skills, and subagents
 
@@ -21,11 +21,14 @@ Commits remain local unless the user explicitly asks to push. Never create, move
 ## Quick Commands
 
 ```bash
-make install       # Sync virtualenv via uv
-make lint          # Ruff + go vet (skips go when absent)
-make typecheck     # Strict mypy on src/py/vacpack
-make test          # Pytest + go test (skips go when absent)
+make install       # Sync virtualenv via uv (all dependency groups)
+make lint          # Ruff ALL + format check + zuban + slotscheck + codespell + go vet
+make lint-all      # lint + prek + zizmor
+make type-check    # Strict zuban on src/py/vacpack (3.9) and tools (3.11)
+make test          # Pytest (unit + integration) + go test (skips go when absent)
+make docs          # Build and verify Zensical docs site
 make build-stubs   # Cross-compile static Go stubs into src/py/vacpack/_stubs
 make build-wheel   # Build wheel and sdist into dist/
-make check         # lint + typecheck + test
+make verify-wheels # Verify wheel metadata, py.typed, and absence of leaks
+make check         # lint + test
 ```

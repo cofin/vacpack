@@ -23,8 +23,8 @@ sources:
     resource: "repo:Makefile"
     title: "vacpack root Makefile"
   - id: vacpack-errors
-    resource: "repo:src/py/vacpack/errors.py"
-    title: "vacpack current exceptions module"
+    resource: "repo:src/py/vacpack/exceptions.py"
+    title: "vacpack exceptions module (renamed from errors.py)"
   - id: vacpack-init
     resource: "repo:src/py/vacpack/__init__.py"
     title: "vacpack public exports"
@@ -221,7 +221,7 @@ vacpack/
 
 [^vacpack-pyproject]: `pyproject.toml`
 [^vacpack-makefile]: `Makefile`
-[^vacpack-errors]: `src/py/vacpack/errors.py`
+[^vacpack-errors]: `src/py/vacpack/exceptions.py`
 [^vacpack-init]: `src/py/vacpack/__init__.py`
 [^vertebra-pyproject]: `/Users/cody/Code/calderous/vertebra/pyproject.toml`
 [^vertebra-makefile]: `/Users/cody/Code/calderous/vertebra/Makefile`

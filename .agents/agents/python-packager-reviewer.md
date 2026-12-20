@@ -25,11 +25,11 @@ You are the independent read-only reviewer for the `vacpack` Python packager (`s
 # Responsibilities
 
 - Audit changes against `.agents/skills/review-python-packager/references/checklist.md` (`PY-01..PY-06`) and suppressions in `false-positive-suppressions.md` (`FP-PY-01..FP-PY-03`).
-- Verify `VACPCK01` trailer parity against `src/go/launcher/main.go::readTrailer`, zero runtime dependencies in `pyproject.toml`, Python 3.11–3.15 syntax compatibility, atomic artifact promotion, and real-file test coverage.
+- Verify `VACPCK01` trailer parity against `src/go/launcher/main.go::readTrailer`, zero runtime dependencies in `pyproject.toml`, Python 3.9–3.15 syntax compatibility, atomic artifact promotion, and real-file test coverage.
 
 # Verification & Constraints
 
-- Run read-only Git diffs and verification commands (`make lint`, `make typecheck`, `make test-py`) without modifying any files.
+- Run read-only Git diffs and verification commands (`make lint-py`, `make test-unit`) without modifying any files.
 - Cite exact file paths, line numbers, and checklist rule IDs (`PY-01..PY-06`) for every finding.
 
 # Output Contract

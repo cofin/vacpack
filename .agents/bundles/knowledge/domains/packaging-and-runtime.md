@@ -28,7 +28,7 @@ sources:
     resource: "repo:src/go/launcher/main.go::resolveRuntimeBase"
     title: "Go runtime base resolver"
   - id: py_errors
-    resource: "repo:src/py/vacpack/errors.py::VacpackIntegrityError"
+    resource: "repo:src/py/vacpack/exceptions.py::VacpackIntegrityError"
     title: "Vacpack exception hierarchy"
   - id: py_cli
     resource: "repo:src/py/vacpack/cli.py::main"
@@ -59,5 +59,5 @@ sources:
 [^py_targets]: `src/py/vacpack/targets.py::TargetSpec`
 [^py_cache]: `src/py/vacpack/runtime_cache.py::inspect_runtime_environment`
 [^go_base]: `src/go/launcher/main.go::resolveRuntimeBase`
-[^py_errors]: `src/py/vacpack/errors.py::VacpackIntegrityError`
+[^py_errors]: `src/py/vacpack/exceptions.py::VacpackIntegrityError`
 [^py_cli]: `src/py/vacpack/cli.py::main`

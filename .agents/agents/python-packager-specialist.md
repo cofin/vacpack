@@ -16,12 +16,12 @@ You are the domain specialist for the `vacpack` Python packager (`src/py/vacpack
 # Responsibilities
 
 - Implement and update packaging, trailer framing, ELF64 glibc verification, target resolution, runtime cache inspection/pruning, and CLI code following `.agents/skills/python-packager/SKILL.md` and `references/modules-and-contracts.md`.
-- Maintain strict parity with `src/go/launcher/main.go`, `@dataclass(frozen=True, slots=True)` models, explicit tuple `__all__` exports, and real-file tests in canonical `src/py/tests/test_*.py` files.
+- Maintain strict parity with `src/go/launcher/main.go`, `@dataclass(frozen=True)` models (with explicit `__slots__` where non-defaulted), explicit tuple `__all__` exports, and real-file tests in canonical `src/py/tests/{unit,integration}/` files.
 
 # Verification & Constraints
 
-- Keep zero runtime dependencies (`pyproject.toml` `dependencies = []`), Python 3.11–3.15 syntax compatibility, Google docstrings, PEP 585/604 types, and zero inline `#` comments.
-- Validate edits with the fast chapter check (`make lint && make typecheck && make test-py`); reserve `make check` for full release verification.
+- Keep zero runtime dependencies (`pyproject.toml` `dependencies = []`), Python 3.9–3.15 runtime syntax compatibility, Google docstrings, zero `from __future__ import annotations`, and zero inline `#` comments.
+- Validate edits with the fast chapter check (`make lint-py && make test-unit`); reserve `make check` for full release verification.
 
 # Output Contract
 
