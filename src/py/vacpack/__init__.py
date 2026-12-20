@@ -1,5 +1,6 @@
 """vacpack: Hermetic standalone Python executables and relocatable archives."""
 
+from vacpack.__metadata__ import __project__, __version__
 from vacpack.bundler import (
     PackConfig,
     archive_distribution,
@@ -63,6 +64,8 @@ __all__ = (
     "TrailerInfo",
     "VacpackError",
     "VacpackIntegrityError",
+    "__project__",
+    "__version__",
     "archive_distribution",
     "assemble_onefile",
     "check_staged_glibc",
