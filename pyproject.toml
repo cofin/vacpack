@@ -3,7 +3,7 @@ name = "vacpack"
 version = "0.1.0"
 description = "Hermetic standalone Python executables and relocatable archives."
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.9"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Vacpack Contributors" }]
@@ -20,6 +20,8 @@ classifiers = [
     "Intended Audience :: Developers",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -40,12 +42,12 @@ vacpack = "vacpack.cli:main"
 
 [dependency-groups]
 lint = [
-    "codespell>=2.4.1",
-    "prek>=0.4.11",
-    "ruff>=0.14.0",
-    "slotscheck>=0.16.5",
-    "zizmor>=1.28.0",
-    "zuban>=0.11.0",
+    "codespell>=2.4.1; python_version >= '3.11'",
+    "prek>=0.4.11; python_version >= '3.11'",
+    "ruff>=0.14.0; python_version >= '3.11'",
+    "slotscheck>=0.16.5; python_version >= '3.11'",
+    "zizmor>=1.28.0; python_version >= '3.11'",
+    "zuban>=0.11.0; python_version >= '3.11'",
 ]
 test = [
     "coverage[toml]>=7.6",
@@ -53,13 +55,13 @@ test = [
     "pytest-cov>=5.0",
 ]
 doc = [
-    "mkdocstrings-python>=2.0.1",
-    "pymdown-extensions>=10.16",
-    "zensical>=0.0.71",
+    "mkdocstrings-python>=2.0.1; python_version >= '3.11'",
+    "pymdown-extensions>=10.16; python_version >= '3.11'",
+    "zensical>=0.0.71; python_version >= '3.11'",
 ]
 build = [
-    "bump-my-version>=1.2.0",
-    "twine>=6.1.0",
+    "bump-my-version>=1.2.0; python_version >= '3.11'",
+    "twine>=6.1.0; python_version >= '3.11'",
 ]
 dev = [
     { include-group = "lint" },
@@ -100,7 +102,7 @@ wheel-exclude = [
 
 [tool.zuban]
 mode = "default"
-python_version = "3.11"
+python_version = "3.9"
 python_executable = ".venv/bin/python"
 mypy_path = ["src/py"]
 strict = true
@@ -112,7 +114,7 @@ exclude_gitignore = true
 [tool.ruff]
 line-length = 120
 src = ["src/py", "tools"]
-target-version = "py311"
+target-version = "py39"
 
 [tool.ruff.format]
 preview = true
@@ -132,6 +134,7 @@ ignore = [
     "TD",
     "FIX",
     "CPY001",
+    "FA",
 ]
 
 [tool.ruff.lint.pylint]
@@ -145,6 +148,7 @@ convention = "google"
 
 [tool.ruff.lint.isort]
 known-first-party = ["vacpack", "tools", "tests"]
+extra-standard-library = ["tomllib"]
 split-on-trailing-comma = false
 
 [tool.ruff.lint.per-file-ignores]
@@ -157,6 +161,7 @@ split-on-trailing-comma = false
 strict-imports = true
 require-superclass = true
 require-subclass = true
+exclude-classes = "vacpack\\.(bundler:PackConfig|trailer:LaunchConfig)"
 
 [tool.codespell]
 skip = "uv.lock,site,.git,*.tar.gz"

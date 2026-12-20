@@ -2,7 +2,7 @@
 
 import platform as host_platform
 from dataclasses import dataclass
-from typing import Final
+from typing import Final, Optional
 
 from vacpack.exceptions import VacpackError
 
@@ -22,18 +22,22 @@ PBS_CPYTHON_VERSION: Final[str] = "3.13.15"
 PBS_RELEASE_TAG: Final[str] = "20260807"
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class ArtifactPin:
     """Pinned HTTPS artifact URL, cache filename, and lowercase 64-hex SHA-256 digest."""
+
+    __slots__ = ("filename", "sha256", "url")
 
     url: str
     sha256: str
     filename: str
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class TargetSpec:
     """Platform packaging metadata linking target triples, uv, Go, and python-build-standalone."""
+
+    __slots__ = ("go_arch", "go_os", "max_glibc", "pbs_pin", "site_packages_relpath", "target_triple", "uv_platform")
 
     target_triple: str
     uv_platform: str
@@ -115,7 +119,7 @@ def guess_target() -> str:
     return candidate
 
 
-def resolve_target(target: str | None = None) -> TargetSpec:
+def resolve_target(target: Optional[str] = None) -> TargetSpec:
     """Resolve a target triple string or default to the active host target.
 
     Args:

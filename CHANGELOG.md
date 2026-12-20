@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- Extended runtime compatibility to Python 3.9–3.15 so legacy hosts can `pip install vacpack` and pack newer standalone Linux runtimes.
 - Renamed `vacpack.errors` to `vacpack.exceptions` (clean pre-1.0 break) and exported `check_staged_glibc` in `vacpack.bundler.__all__`.
 - Standardized static typechecking on `zuban` alongside Ruff `ALL`, `slotscheck`, and `codespell`.
 

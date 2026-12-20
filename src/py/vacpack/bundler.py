@@ -1,5 +1,6 @@
 """Staging, archiving, Go stub compilation, and onefile assembly."""
 
+import contextlib
 import gzip
 import hashlib
 import os
@@ -8,7 +9,7 @@ import subprocess
 import tarfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import Final, Optional, Union
 
 from vacpack.elf import verify_elf_glibc_ceiling
 from vacpack.exceptions import VacpackError, VacpackIntegrityError
@@ -29,13 +30,13 @@ _STUB_DIR: Final[Path] = Path(__file__).with_name("_stubs")
 _HASH_CHUNK_SIZE: Final[int] = 1024 * 1024
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class PackConfig:
     """Configuration for assembling a vacpack onefile binary."""
 
     launch: LaunchConfig
     target: TargetSpec
-    stub_path: Path | None = None
+    stub_path: Optional[Path] = None
     verify_glibc: bool = True
 
 
@@ -81,7 +82,7 @@ def _normalize_tarinfo(info: tarfile.TarInfo) -> tarfile.TarInfo:
     return info
 
 
-def archive_distribution(staging_dir: Path, archive_path: Path, *, root_name: str | None = None) -> tuple[Path, str]:
+def archive_distribution(staging_dir: Path, archive_path: Path, *, root_name: Optional[str] = None) -> tuple[Path, str]:
     """Pack ``staging_dir`` into a reproducible gzip-compressed tarball and return its SHA-256.
 
     Args:
@@ -98,11 +99,10 @@ def archive_distribution(staging_dir: Path, archive_path: Path, *, root_name: st
     out = archive_path.resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
     arc_root = root_name or staging_dir.name
-    with (
-        out.open("wb") as raw_out,
-        gzip.GzipFile(filename="", mode="wb", fileobj=raw_out, mtime=0) as gz_out,
-        tarfile.open(fileobj=gz_out, mode="w") as tar,
-    ):
+    with contextlib.ExitStack() as stack:
+        raw_out = stack.enter_context(out.open("wb"))
+        gz_out = stack.enter_context(gzip.GzipFile(filename="", mode="wb", fileobj=raw_out, mtime=0))
+        tar = stack.enter_context(tarfile.open(fileobj=gz_out, mode="w"))
         tar.add(staging_dir, arcname=arc_root, filter=_normalize_tarinfo)
     return out, _sha256_file(out).hex()
 
@@ -138,7 +138,7 @@ def compile_go_launcher(launcher_dir: Path, output_path: Path, target: TargetSpe
     return out
 
 
-def resolve_stub_binary(target: TargetSpec, explicit_stub: Path | None = None) -> Path:
+def resolve_stub_binary(target: TargetSpec, explicit_stub: Optional[Path] = None) -> Path:
     """Locate a prebuilt launcher stub for ``target``.
 
     Args:
@@ -171,8 +171,8 @@ def assemble_onefile(
     output_path: Path,
     launch_config: LaunchConfig,
     *,
-    stub_path: Path | None = None,
-    target: str | TargetSpec | None = None,
+    stub_path: Optional[Path] = None,
+    target: Union[str, TargetSpec, None] = None,
     write_sha256_sidecar: bool = True,
 ) -> tuple[Path, str]:
     """Append ``archive_path``, launch config JSON, and the VACPCK01 trailer to a static Go stub.
@@ -220,7 +220,7 @@ def assemble_onefile(
     return out, exe_digest
 
 
-def check_staged_glibc(staging_dir: Path, target: str | TargetSpec | None = None) -> None:
+def check_staged_glibc(staging_dir: Path, target: Union[str, TargetSpec, None] = None) -> None:
     """Verify staged ELF64 binaries do not exceed the target glibc ceiling."""
     spec = target if isinstance(target, TargetSpec) else resolve_target(target)
     verify_elf_glibc_ceiling(staging_dir, spec.max_glibc)

@@ -3,7 +3,7 @@
 import re
 import struct
 from pathlib import Path
-from typing import Final
+from typing import Final, Optional
 
 from vacpack.exceptions import VacpackError
 
@@ -27,7 +27,7 @@ def _read_c_string(table: bytes, offset: int) -> str:
     return raw.decode("ascii", errors="ignore")
 
 
-def _detect_elf64_endian(data: bytes) -> str | None:
+def _detect_elf64_endian(data: bytes) -> Optional[str]:
     if len(data) < _ELF64_HEADER_SIZE or data[:4] != _ELF_MAGIC or data[4] != _ELF_CLASS_64:
         return None
     if data[5] == _ELF_DATA_LSB:

@@ -34,7 +34,7 @@ _HASH_CHUNK_SIZE: Final[int] = 1024 * 1024
 _SHA256_DIGEST_SIZE: Final[int] = 32
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class LaunchConfig:
     """Launch metadata embedded alongside the payload so one Go stub serves any app."""
 
@@ -108,9 +108,11 @@ class LaunchConfig:
         return cfg.normalized()
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class TrailerInfo:
     """Verified trailer metadata parsed from an assembled vacpack executable."""
+
+    __slots__ = ("config", "payload_offset", "payload_size", "sha256", "stub_size")
 
     payload_offset: int
     payload_size: int

@@ -4,6 +4,7 @@ import argparse
 import tomllib
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Optional
 
 __all__ = ("main", "render_llms_txt")
 
@@ -36,7 +37,7 @@ def render_llms_txt(config_path: Path) -> str:
     return "\n".join(lines)
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argv: Optional[Sequence[str]] = None) -> int:
     """Write ``site/llms.txt`` from ``zensical.toml``."""
     parser = argparse.ArgumentParser(description="Generate site/llms.txt after zensical build.")
     parser.add_argument("--config", type=Path, default=Path("zensical.toml"))

@@ -6,6 +6,7 @@ import sys
 import tempfile
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Optional
 
 from tools.scripts.verify_wheels import verify_wheel
 
@@ -32,7 +33,7 @@ def _run(cmd: list[str]) -> None:
         raise SystemExit(result.returncode)
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argv: Optional[Sequence[str]] = None) -> int:
     """Build distributions, verify wheel contents, and smoke-test offline wheel install."""
     parser = argparse.ArgumentParser(description="Run isolated offline release smoke test for vacpack.")
     parser.add_argument("--require-stubs", action="store_true", help="Require prebuilt Go stubs in the wheel.")

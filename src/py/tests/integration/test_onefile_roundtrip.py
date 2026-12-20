@@ -5,6 +5,7 @@ import platform
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Optional
 
 import pytest
 
@@ -16,7 +17,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[4]
 _LAUNCHER_DIR = _REPO_ROOT / "src" / "go" / "launcher"
 
 
-def _matching_linux_target() -> str | None:
+def _matching_linux_target() -> Optional[str]:
     if platform.system().lower() != "linux":
         return None
     machine = platform.machine().lower()

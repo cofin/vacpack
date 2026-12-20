@@ -6,6 +6,7 @@ import sys
 from collections.abc import Sequence
 from dataclasses import asdict
 from pathlib import Path
+from typing import Optional
 
 from vacpack.bundler import archive_distribution, assemble_onefile, check_staged_glibc, compile_go_launcher
 from vacpack.exceptions import VacpackError
@@ -50,7 +51,7 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argv: Optional[Sequence[str]] = None) -> int:
     """Run the vacpack CLI and return an exit status code."""
     args = _build_parser().parse_args(argv)
     try:

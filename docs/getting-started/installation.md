@@ -1,6 +1,6 @@
 # Installation
 
-`vacpack` requires Python 3.11 or newer and declares zero runtime dependencies.
+`vacpack` supports **Python 3.9–3.15** and declares zero runtime dependencies, allowing legacy systems (such as RHEL 8/9, Rocky 9, or Debian 11) to `pip install vacpack` and package modern standalone Linux runtimes. Contributor linting and documentation tooling require Python 3.11+.
 
 ## Using `uv`
 

@@ -7,7 +7,7 @@ import shutil
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final, Literal
+from typing import Final, Literal, Optional
 
 __all__ = (
     "RUNTIME_HASH_RE",
@@ -24,9 +24,11 @@ RuntimeMode = Literal["go-onefile", "relocatable-archive", "venv-or-system"]
 RuntimeEntryKind = Literal["runtime-cas", "lock", "other"]
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class RuntimeCacheEntry:
     """Single entry found under a vacpack runtime cache directory."""
+
+    __slots__ = ("active", "kind", "name", "path", "size_bytes")
 
     name: str
     path: str
@@ -35,33 +37,46 @@ class RuntimeCacheEntry:
     active: bool
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class RuntimeEnvironmentReport:
     """Snapshot of the active runtime mode and cached extraction entries."""
 
+    __slots__ = (
+        "active_hash",
+        "cache_entries",
+        "python_executable",
+        "python_version",
+        "runtime_base",
+        "runtime_binary",
+        "runtime_mode",
+        "total_bytes",
+    )
+
     runtime_mode: RuntimeMode
     runtime_base: str
-    runtime_binary: str | None
+    runtime_binary: Optional[str]
     python_executable: str
     python_version: str
-    active_hash: str | None
+    active_hash: Optional[str]
     cache_entries: list[RuntimeCacheEntry]
     total_bytes: int
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class RuntimePruneReport:
     """Summary of removed and retained runtime cache entries."""
 
+    __slots__ = ("active_hash", "dry_run", "kept_paths", "pruned_paths", "reclaimed_bytes", "runtime_base")
+
     runtime_base: str
     dry_run: bool
-    active_hash: str | None
+    active_hash: Optional[str]
     pruned_paths: list[str]
     kept_paths: list[str]
     reclaimed_bytes: int
 
 
-def _env_prefix(app_name: str, env_prefix: str | None) -> str:
+def _env_prefix(app_name: str, env_prefix: Optional[str]) -> str:
     return env_prefix or app_name.replace("-", "_").upper()
 
 
@@ -82,7 +97,7 @@ def _directory_size(path: Path) -> int:
     return total
 
 
-def _classify_entry(path: Path, active_hash: str | None) -> RuntimeCacheEntry:
+def _classify_entry(path: Path, active_hash: Optional[str]) -> RuntimeCacheEntry:
     name = path.name
     if path.is_dir() and RUNTIME_HASH_RE.fullmatch(name):
         kind: RuntimeEntryKind = "runtime-cas"
@@ -97,7 +112,7 @@ def _classify_entry(path: Path, active_hash: str | None) -> RuntimeCacheEntry:
 
 
 def inspect_runtime_environment(
-    app_name: str, *, env_prefix: str | None = None, runtime_base: Path | None = None
+    app_name: str, *, env_prefix: Optional[str] = None, runtime_base: Optional[Path] = None
 ) -> RuntimeEnvironmentReport:
     """Inspect the active runtime mode and cached extraction directories.
 
@@ -140,7 +155,7 @@ def inspect_runtime_environment(
 
 
 def prune_runtime_cache(
-    app_name: str, *, env_prefix: str | None = None, runtime_base: Path | None = None, dry_run: bool = False
+    app_name: str, *, env_prefix: Optional[str] = None, runtime_base: Optional[Path] = None, dry_run: bool = False
 ) -> RuntimePruneReport:
     """Remove inactive SHA-256-keyed runtime cache directories and stale staging folders.
 

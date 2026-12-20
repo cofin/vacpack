@@ -5,6 +5,7 @@ import sys
 import zipfile
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Optional
 
 __all__ = ("main", "verify_wheel")
 
@@ -53,7 +54,7 @@ def verify_wheel(wheel_path: Path, *, require_stubs: bool = False) -> list[str]:
     return violations
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argv: Optional[Sequence[str]] = None) -> int:
     """CLI entrypoint for validating one or more wheel archives."""
     parser = argparse.ArgumentParser(description="Verify vacpack wheel contents and zero runtime dependencies.")
     parser.add_argument("wheels", nargs="+", type=Path, help="Wheel archive path(s) to inspect.")

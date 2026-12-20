@@ -4,6 +4,7 @@ import ast
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Optional
 
 __all__ = ("main",)
 
@@ -26,7 +27,7 @@ def _has_future_annotations(path: Path) -> bool:
     )
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argv: Optional[Sequence[str]] = None) -> int:
     """Check Python files in ``argv`` and return ``1`` if any imports future annotations."""
     raw_args = sys.argv[1:] if argv is None else argv
     bad_files: list[str] = []

@@ -92,7 +92,8 @@ lint-py: ## Run Ruff, format check, zuban, slotscheck, and codespell
 	@echo "$(INFO) Running Python quality checks..."
 	@$(UV) run --no-sync ruff check src/py tools
 	@$(UV) run --no-sync ruff format --check src/py tools
-	@$(UV) run --no-sync zuban check src/py/vacpack tools
+	@$(UV) run --no-sync zuban check src/py/vacpack
+	@$(UV) run --no-sync zuban check --python-version 3.11 tools
 	@$(UV) run --no-sync slotscheck -m vacpack
 	@$(UV) run --no-sync codespell
 	@echo "$(OK) Python quality checks passed"
@@ -109,7 +110,8 @@ lint-all: lint prek zizmor ## Run all linters, prek hooks, and GitHub Actions se
 
 .PHONY: type-check
 type-check: ## Run strict zuban typechecking
-	@$(UV) run --no-sync zuban check src/py/vacpack tools
+	@$(UV) run --no-sync zuban check src/py/vacpack
+	@$(UV) run --no-sync zuban check --python-version 3.11 tools
 
 .PHONY: typecheck
 typecheck: type-check ## Alias for type-check

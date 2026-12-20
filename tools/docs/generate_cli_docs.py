@@ -4,6 +4,7 @@ import argparse
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Optional
 
 from vacpack.cli import _build_parser
 
@@ -46,7 +47,7 @@ def render_cli_markdown() -> str:
     return "\n".join(lines)
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argv: Optional[Sequence[str]] = None) -> int:
     """Generate ``docs/reference/cli.md`` or check for drift when ``--check`` is set."""
     cli = argparse.ArgumentParser(description="Generate or verify CLI reference Markdown.")
     cli.add_argument("--output", type=Path, default=_DEFAULT_OUTPUT, help="Target CLI reference Markdown path.")

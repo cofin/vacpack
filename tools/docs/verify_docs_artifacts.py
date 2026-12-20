@@ -6,6 +6,7 @@ import tomllib
 from collections.abc import Sequence
 from html.parser import HTMLParser
 from pathlib import Path
+from typing import Optional
 from urllib.parse import urlsplit
 
 __all__ = ("main", "verify_site")
@@ -19,7 +20,7 @@ class _LinkCollector(HTMLParser):
         super().__init__()
         self.hrefs: list[str] = []
 
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, Optional[str]]]) -> None:
         if tag != "a":
             return
         for key, value in attrs:
@@ -79,7 +80,7 @@ def verify_site(site_dir: Path, *, config_path: Path = Path("zensical.toml")) ->
     return errors
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argv: Optional[Sequence[str]] = None) -> int:
     """CLI entrypoint for verifying built Zensical site artifacts."""
     parser = argparse.ArgumentParser(description="Verify built Zensical site artifacts and internal links.")
     parser.add_argument("--site-dir", type=Path, default=Path("site"))
