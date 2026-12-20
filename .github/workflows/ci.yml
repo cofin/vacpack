@@ -99,7 +99,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Go toolchain
-        uses: $/.github/actions/setup-go
+        uses: ./.github/actions/setup-go
 
       - name: Vet and test Go launcher
         working-directory: src/go/launcher
@@ -118,7 +118,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Go toolchain
-        uses: $/.github/actions/setup-go
+        uses: ./.github/actions/setup-go
 
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2

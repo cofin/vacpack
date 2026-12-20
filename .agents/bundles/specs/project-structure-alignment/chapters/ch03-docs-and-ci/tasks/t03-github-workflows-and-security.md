@@ -3,7 +3,7 @@ type: Task
 id: "project-structure-alignment:ch03:t03"
 chapter_id: ch03-docs-and-ci
 title: "Harden GitHub Actions workflows and add docs, pr-title, dependabot, and zizmor configs"
-description: "Pin all GitHub Actions by SHA, enforce least-privilege permissions, add Python 3.11-3.15 and zuban checks, add docs/pr-title workflows, and pass zizmor."
+description: "Pin all GitHub Actions by SHA, enforce least-privilege permissions, add Python 3.9-3.15 and zuban checks, add docs/pr-title workflows, and pass zizmor."
 status: stable
 state: completed
 priority: P2
@@ -61,7 +61,7 @@ Harden `.github/workflows/ci.yml`[^ci_yml], `.github/workflows/release.yml`[^rel
 - Pin every third-party `uses:` action in `.github/workflows/*.yml` and `.github/actions/setup-go/action.yml` to a full 40-character commit SHA with version comment (`# vX.Y.Z`) and `persist-credentials: false` on `actions/checkout`.
 - `ci.yml`:
   - `quality` job: `uv sync --group lint`, runs `ruff check`, `ruff format --check`, `zuban check src/py/vacpack tools`, `slotscheck -m vacpack`, `codespell`, and `zizmor .github/workflows .github/actions`.
-  - `test-python` matrix (`3.11`, `3.12`, `3.13`, `3.14`, `3.15`): `uv sync --group test`, runs `uv run --no-sync pytest src/py/tests/unit -q --tb=short`.
+  - `test-python` matrix (`3.9`, `3.10`, `3.11`, `3.12`, `3.13`, `3.14`, `3.15`): `uv sync --group test`, runs `uv run --no-sync pytest src/py/tests/unit -q --tb=short`.
   - `test-go` job: `./.github/actions/setup-go`, runs `go vet ./...` and `go test -race -v ./...`.
   - `wheel-check` job: `./.github/actions/setup-go`, `uv sync --group build`, `make build-stubs`, `make build-wheel`, `uv run --no-sync python tools/scripts/verify_wheels.py --require-stubs dist/*.whl`, and `uv run --no-sync python tools/scripts/check_release.py`.
 - `release.yml`: validates `GITHUB_REF_NAME` (`vX.Y.Z`) matches both `pyproject.toml` `[project].version` and `src/py/vacpack/__metadata__.py::__version__`, runs `uv sync --group build`, `make build-stubs`, `make build-wheel`, `verify_wheels.py --require-stubs`, `check_release.py`, `uv run --no-sync twine check --strict dist/*`, GitHub Release upload, and PyPI Trusted Publishing (`id-token: write`).

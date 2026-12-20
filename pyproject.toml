@@ -98,6 +98,7 @@ source-exclude = [
 wheel-exclude = [
     "**/.DS_Store",
     "**/.gitkeep",
+    "**/SHA256SUMS",
 ]
 
 [tool.zuban]

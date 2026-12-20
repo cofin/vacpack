@@ -21,7 +21,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Go toolchain
-        uses: $/.github/actions/setup-go
+        uses: ./.github/actions/setup-go
 
       - name: Cross-compile static stubs
         run: make build-stubs

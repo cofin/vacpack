@@ -9,3 +9,5 @@ rules:
         astral-sh/*: hash-pin
         amannn/*: hash-pin
         pypa/*: hash-pin
+  self-repository:
+    disable: true
