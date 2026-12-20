@@ -48,23 +48,25 @@ def test_cli_pack_verify_and_extract_roundtrip(tmp_path: Path, capsys: pytest.Ca
     archive_out = tmp_path / "dist" / "demo.tar.gz"
     binary_out = tmp_path / "dist" / "demo"
 
-    rc = main([
-        "pack",
-        "--staging-dir",
-        str(staging),
-        "--app-name",
-        "demo",
-        "--module",
-        "demo.cli",
-        "--target",
-        "x86_64-unknown-linux-gnu",
-        "--stub",
-        str(stub),
-        "--archive-output",
-        str(archive_out),
-        "--output",
-        str(binary_out),
-    ])
+    rc = main(
+        [
+            "pack",
+            "--staging-dir",
+            str(staging),
+            "--app-name",
+            "demo",
+            "--module",
+            "demo.cli",
+            "--target",
+            "x86_64-unknown-linux-gnu",
+            "--stub",
+            str(stub),
+            "--archive-output",
+            str(archive_out),
+            "--output",
+            str(binary_out),
+        ]
+    )
     assert rc == 0
     assert archive_out.is_file()
     assert binary_out.is_file()
@@ -109,15 +111,17 @@ def test_cli_build_stub_missing_go_and_invalid_verify_return_exit_one(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setenv("PATH", "")
-    rc_stub = main([
-        "build-stub",
-        "--launcher-dir",
-        str(tmp_path),
-        "--target",
-        "x86_64-unknown-linux-gnu",
-        "--output",
-        str(tmp_path / "stub"),
-    ])
+    rc_stub = main(
+        [
+            "build-stub",
+            "--launcher-dir",
+            str(tmp_path),
+            "--target",
+            "x86_64-unknown-linux-gnu",
+            "--output",
+            str(tmp_path / "stub"),
+        ]
+    )
     assert rc_stub == 1
     assert "vacpack error:" in capsys.readouterr().err
 

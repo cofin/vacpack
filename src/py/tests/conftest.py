@@ -3,8 +3,6 @@
 import struct
 from collections.abc import Sequence
 
-import pytest
-
 _SHT_STRTAB = 3
 _SHT_GNU_VERNEED = 0x6FFFFFFE
 
@@ -43,9 +41,3 @@ def build_synthetic_elf64_verneed(symbols: Sequence[str]) -> bytes:
     struct.pack_into("<II", shdr_verneed, 40, 0, 1)
 
     return bytes(ehdr + shdr_strtab + shdr_verneed + strtab + verneed)
-
-
-@pytest.fixture
-def synthetic_elf_builder() -> object:
-    """Provide the synthetic ELF64 ``SHT_GNU_VERNEED`` builder helper."""
-    return build_synthetic_elf64_verneed

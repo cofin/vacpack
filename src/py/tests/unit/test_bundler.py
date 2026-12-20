@@ -36,9 +36,11 @@ def test_archive_distribution_missing_staging_dir_fails(tmp_path: Path) -> None:
 
 
 def test_verify_file_sha256_match_mismatch_and_missing(tmp_path: Path) -> None:
-    sample = tmp_path / "sample.bin"
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    sample = staging / "sample.bin"
     sample.write_bytes(b"vacpack-checksum-test")
-    archive_path, digest = archive_distribution(tmp_path, tmp_path / "sub" / "pack.tar.gz")
+    archive_path, digest = archive_distribution(staging, tmp_path / "pack.tar.gz")
 
     assert verify_file_sha256(archive_path, digest) == digest
     assert verify_file_sha256(archive_path, digest.upper()) == digest
