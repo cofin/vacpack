@@ -5,7 +5,7 @@ chapter_id: ch02-tooling-and-quality
 title: "Add .pre-commit-config.yaml and tools/{hooks,scripts}/"
 description: "Create prek hook configuration, no_future_annotations AST hook, Rodete setup-env.sh, verify_wheels.py, and check_release.py."
 status: stable
-state: pending
+state: completed
 priority: P1
 verification_strategy: static_validation
 worksheet_format: compact
@@ -29,7 +29,7 @@ plan_revision: 2
 plan_commit: "9305321"
 claimed_by: null
 claimed_at: null
-commit: null
+commit: e1f7703
 sources:
   - id: pyproject
     resource: "repo:pyproject.toml"
@@ -38,6 +38,8 @@ sources:
     resource: "repo:src/py/vacpack/__init__.py"
     title: "Public exports verified in release smoke test"
 tags: [prek, hooks, packaging, release]
+last_verified_at: "2026-12-20T19:17:59.319Z"
+last_verified_commit: e1f7703
 ---
 
 # Task: Add `.pre-commit-config.yaml` and `tools/{hooks,scripts}/`

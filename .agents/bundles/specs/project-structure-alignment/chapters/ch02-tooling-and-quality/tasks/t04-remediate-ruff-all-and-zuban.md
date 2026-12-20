@@ -5,7 +5,7 @@ chapter_id: ch02-tooling-and-quality
 title: "Remediate Ruff ALL, zuban, slotscheck findings and add tool unit tests"
 description: "Fix all static analysis findings surfaced by Ruff ALL, zuban, slotscheck, and codespell across src/py and tools, and test hooks/wheel verification."
 status: stable
-state: pending
+state: completed
 priority: P1
 verification_strategy: behavior_tdd
 worksheet_format: compact
@@ -41,7 +41,7 @@ plan_revision: 2
 plan_commit: "9305321"
 claimed_by: null
 claimed_at: null
-commit: null
+commit: 2f00458
 sources:
   - id: pyproject
     resource: "repo:pyproject.toml"
@@ -50,6 +50,8 @@ sources:
     resource: "repo:Makefile"
     title: "Verification targets"
 tags: [lint, zuban, slotscheck, testing]
+last_verified_at: "2026-12-20T19:20:35.204Z"
+last_verified_commit: 2f00458
 ---
 
 # Task: Remediate Ruff `ALL`, `zuban`, `slotscheck` Findings and Add Tool Unit Tests

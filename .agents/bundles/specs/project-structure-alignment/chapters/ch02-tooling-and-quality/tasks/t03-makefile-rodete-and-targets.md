@@ -5,7 +5,7 @@ chapter_id: ch02-tooling-and-quality
 title: "Upgrade root Makefile with ##@ sections and Rodete detection"
 description: "Standardize Makefile targets, colorized status output, Rodete registry overrides, zuban/slotscheck/prek/zizmor checks, docs targets, and release workflow."
 status: stable
-state: pending
+state: completed
 priority: P1
 verification_strategy: static_validation
 worksheet_format: compact
@@ -22,7 +22,7 @@ plan_revision: 2
 plan_commit: "9305321"
 claimed_by: null
 claimed_at: null
-commit: null
+commit: 4bf2435
 sources:
   - id: makefile
     resource: "repo:Makefile"
@@ -31,6 +31,8 @@ sources:
     resource: "repo:pyproject.toml"
     title: "Project tool commands"
 tags: [makefile, automation, rodete]
+last_verified_at: "2026-12-20T19:17:59.926Z"
+last_verified_commit: 4bf2435
 ---
 
 # Task: Upgrade Root `Makefile` with `##@` Sections and Rodete Detection

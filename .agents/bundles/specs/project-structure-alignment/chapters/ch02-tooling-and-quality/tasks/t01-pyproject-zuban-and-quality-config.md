@@ -5,7 +5,7 @@ chapter_id: ch02-tooling-and-quality
 title: "Upgrade pyproject.toml with zuban, Ruff ALL, composable groups, and sync uv.lock"
 description: "Replace mypy with zuban, enable Ruff ALL with ban-relative-imports, configure composable dependency-groups, slotscheck, codespell, bumpversion, and lock dependencies."
 status: stable
-state: pending
+state: completed
 priority: P1
 verification_strategy: static_validation
 worksheet_format: full
@@ -22,12 +22,14 @@ plan_revision: 2
 plan_commit: "9305321"
 claimed_by: null
 claimed_at: null
-commit: null
+commit: 6c2b7b9
 sources:
   - id: pyproject
     resource: "repo:pyproject.toml"
     title: "Current Python project manifest"
 tags: [pyproject, zuban, ruff, dependencies]
+last_verified_at: "2026-12-20T19:16:46.450Z"
+last_verified_commit: 6c2b7b9
 ---
 
 # Task: Upgrade `pyproject.toml` with `zuban`, Ruff `ALL`, Composable Groups, and Sync `uv.lock`
@@ -85,6 +87,7 @@ uv run --no-sync zuban --version && uv run --no-sync slotscheck --version && uv 
 
 ## Notes & Discoveries
 
-None.
+- `uv_build` matches unanchored `source-exclude` globs (such as `.cache/**`) against the unpacked sdist temp path under `~/.cache/uv/sdists-v11/`, which produced an empty wheel until root-level excludes were anchored with a leading `/` (`/.agents/**`, `/.github/**`, `/docs/**`, `/tools/**`, `/site/**`, `/.cache/**`).
+- Added `CPY001` to `[tool.ruff.lint] ignore`, `[tool.ruff.lint.pylint] max-args = 6` (preserving public `assemble_onefile` signature), and `[tool.ruff.lint.isort] split-on-trailing-comma = false` (avoiding formatter conflict with `skip-magic-trailing-comma = true`).
 
 [^pyproject]: `pyproject.toml`

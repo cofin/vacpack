@@ -5,7 +5,7 @@ chapter_id: ch02-tooling-and-quality
 title: "Chapter 02: Zuban Quality Stack, Tools & Rodete Makefile"
 description: "Upgrade pyproject.toml to zuban, Ruff ALL, prek, slotscheck, zizmor, and bump-my-version, add tools/ hooks and scripts, upgrade Makefile, and remediate lint/type findings."
 status: stable
-state: planned
+state: completed
 planning_quality: standard
 planning_degraded_reason: null
 planning_status: complete
@@ -14,8 +14,8 @@ depends_on_chapters:
 replan_trigger: null
 plan_revision: 2
 plan_commit: "9305321"
-current_task: "project-structure-alignment:ch02:t01"
-last_verified_checkpoint: null
+current_task: null
+last_verified_checkpoint: "2f00458"
 last_reviewed_commit: null
 generated:
   by: "flow/spec"
@@ -84,10 +84,10 @@ Updating `AGENTS.md`, `README.md`, and `.agents/` chapters for `zuban` and the n
 
 ## 5. Implementation Plan
 
-- [ ] `project-structure-alignment:ch02:t01` — Upgrade `pyproject.toml` with `zuban`, Ruff `ALL`, composable groups, and sync `uv.lock` (tasks/t01-pyproject-zuban-and-quality-config.md)
-- [ ] `project-structure-alignment:ch02:t02` — Add `.pre-commit-config.yaml` and `tools/{hooks,scripts}/` (tasks/t02-prek-hooks-and-tools-scripts.md)
-- [ ] `project-structure-alignment:ch02:t03` — Upgrade root `Makefile` with `##@` sections and Rodete detection (tasks/t03-makefile-rodete-and-targets.md)
-- [ ] `project-structure-alignment:ch02:t04` — Remediate Ruff `ALL` / `zuban` / `slotscheck` findings and add tool unit tests (tasks/t04-remediate-ruff-all-and-zuban.md)
+- [x] [6c2b7b9] `project-structure-alignment:ch02:t01` — Upgrade `pyproject.toml` with `zuban`, Ruff `ALL`, composable groups, and sync `uv.lock` (tasks/t01-pyproject-zuban-and-quality-config.md)
+- [x] [e1f7703] `project-structure-alignment:ch02:t02` — Add `.pre-commit-config.yaml` and `tools/{hooks,scripts}/` (tasks/t02-prek-hooks-and-tools-scripts.md)
+- [x] [4bf2435] `project-structure-alignment:ch02:t03` — Upgrade root `Makefile` with `##@` sections and Rodete detection (tasks/t03-makefile-rodete-and-targets.md)
+- [x] [2f00458] `project-structure-alignment:ch02:t04` — Remediate Ruff `ALL` / `zuban` / `slotscheck` findings and add tool unit tests (tasks/t04-remediate-ruff-all-and-zuban.md)
 
 ### Chapter / Phase Recovery Checkpoint
 
@@ -97,8 +97,8 @@ uv run --no-sync ruff check src/py tools && uv run --no-sync zuban check src/py/
 
 ## 6. Current State & Remaining Plan Snapshot
 
-- **State**: `planned` (`0/4` tasks complete; depends on `ch01-package-and-tests`).
-- **Next Task**: `project-structure-alignment:ch02:t01`.
+- **State**: `completed` (`4/4` tasks complete; verified at `2f00458` with `make lint-py`, `make test-unit` (`24 passed`), `make build-wheel`, `make verify-wheels`, and `make release-smoke`).
+- **Next Action**: Stamp chapter review and advance to `ch03-docs-and-ci`.
 
 [^pyproject]: `pyproject.toml`
 [^makefile]: `Makefile`
