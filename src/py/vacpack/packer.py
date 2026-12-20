@@ -120,10 +120,14 @@ class Packer:
                 python_path=spec.python_path,
             )
             ctx.launch_config = launch
-            onefile_path, onefile_sha256 = bundler.assemble(built_archive, onefile_target, launch)
+            onefile_path, _ = bundler.assemble(built_archive, onefile_target, launch, write_sha256_sidecar=False)
             sig_report = ArtifactSigner.sign(onefile_path, target, spec.sign)
             signed = sig_report.signed
             signature_path = sig_report.signature_path
+            onefile_sha256 = OnefileBundler.sha256_bytes(onefile_path).hex()
+            onefile_path.with_name(f"{onefile_path.name}.sha256").write_text(
+                f"{onefile_sha256}  {onefile_path.name}\n", encoding="utf-8"
+            )
 
         return PackResult(
             app_name=spec.app_name,

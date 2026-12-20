@@ -31,7 +31,7 @@ sources:
 <!-- truth: start -->
 - `src/py/vacpack/` targets Python 3.9–3.15 with zero runtime dependencies (`dependencies = []`, no `typing-extensions`) so legacy Linux hosts can `pip install vacpack` and pack modern standalone Python 3.13+ runtimes.
 - Runtime annotations use Python 3.9 stdlib `Optional`/`Union` and PEP 585 built-in generics (with quoted strings reserved for forward references such as `"LaunchConfig"`) and zero `from __future__ import annotations`.
-- Non-defaulted frozen dataclasses define explicit `__slots__`; defaulted `PackConfig` and `LaunchConfig` omit `slots=True` (excluded in `[tool.slotscheck]`) because Python rejects manual `__slots__` alongside class-level field defaults.
+- Non-defaulted frozen dataclasses define explicit `__slots__`; defaulted dataclasses (`LaunchConfig`, `PackContext`, `TargetOverride`, `PythonConfig`, `AssetConfig`, `RuntimeConfig`, `SignConfig`, `PackConfig`) omit `slots=True` (excluded in `[tool.slotscheck]`) because Python rejects manual `__slots__` alongside class-level field defaults.
 - Dev, docs, and build dependency groups (`zuban`, `zensical`, `zizmor`, `prek`, `twine`) are marker-gated to `python_version >= '3.11'`, and `zuban` typechecks `src/py/vacpack` at `3.9` and `tools` at `3.11`.
 <!-- truth: end -->
 
@@ -44,13 +44,13 @@ At the same time, repository conventions forbid `from __future__ import annotati
 ## Decision
 
 1. **Zero-dependency Python 3.9–3.15 package**: Set `requires-python = ">=3.9"` with `dependencies = []` (no `typing-extensions` needed because `Final`, `Literal`, `NoReturn`, `Optional`, `Union`, and PEP 585 generics are all in Python 3.9 stdlib).[^pyproject]
-2. **Python 3.9-safe dataclasses and context managers**: Use explicit `__slots__` on the six non-defaulted frozen dataclasses (`ArtifactPin`, `TargetSpec`, `TrailerInfo`, `RuntimeCacheEntry`, `RuntimeEnvironmentReport`, `RuntimePruneReport`), plain `@dataclass(frozen=True)` on the two defaulted dataclasses (`PackConfig`, `LaunchConfig`) with an explicit `[tool.slotscheck] exclude-classes` entry, and `contextlib.ExitStack` instead of Python 3.10 parenthesized multi-line `with`.[^bundler][^trailer]
+2. **Python 3.9-safe dataclasses and context managers**: Use explicit `__slots__` on non-defaulted frozen dataclasses (`ArtifactPin`, `TargetSpec`, `TrailerInfo`, `PackResult`, `SignatureReport`, `RuntimeCacheEntry`, `RuntimeEnvironmentReport`, `RuntimePruneReport`), plain `@dataclass` on defaulted dataclasses (`LaunchConfig`, `PackContext`, `TargetOverride`, `PythonConfig`, `AssetConfig`, `RuntimeConfig`, `SignConfig`, `PackConfig`) with an explicit `[tool.slotscheck] exclude-classes` entry, and `contextlib.ExitStack` instead of Python 3.10 parenthesized multi-line `with`.[^bundler][^trailer]
 3. **Marker-gated dev tooling and split `zuban` checks**: Gate `lint`, `doc`, and `build` dependency groups with `; python_version >= '3.11'` so `uv lock` resolves cleanly across `>=3.9`, set `[tool.zuban] python_version = "3.9"` and `[tool.ruff] target-version = "py39"`, and run `zuban check src/py/vacpack` (3.9) plus `zuban check --python-version 3.11 tools` in `Makefile` and CI.[^pyproject][^makefile]
 
 ## Consequences
 
 - **Positive**: Legacy Python 3.9 hosts install a single zero-dependency `py3-none-any` wheel and pack modern standalone Linux binaries; `zuban` statically prevents accidental 3.10+/3.11+ syntax or stdlib leaks into `src/py/vacpack/`; `tools/docs/` keeps clean stdlib `tomllib` usage.
-- **Trade-off**: Contributors must use `Optional[T]` / `Union[A, B]` instead of `T | None` or `"T | None"` in `src/py/vacpack/`, `tests/`, and `tools/`, and `PackConfig`/`LaunchConfig` carry a standard `__dict__` (negligible since they are instantiated once per pack invocation).
+- **Trade-off**: Contributors must use `Optional[T]` / `Union[A, B]` instead of `T | None` or `"T | None"` in `src/py/vacpack/`, `tests/`, and `tools/`, and defaulted config dataclasses carry a standard `__dict__` (negligible since they are instantiated once per pack invocation).
 
 ## Rejected Alternatives
 

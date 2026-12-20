@@ -129,6 +129,23 @@ class MachOBinary:
         return None
 
     @classmethod
+    def has_code_signature(cls, path: Path) -> bool:
+        """Return ``True`` if ``path`` contains a non-empty ``LC_CODE_SIGNATURE`` load command."""
+        if not path.is_file():
+            return False
+        data = path.read_bytes()
+        endian = cls._detect_endian(data)
+        if endian is None:
+            return False
+        _, _, _, ncmds, sizeofcmds, _ = struct.unpack_from(f"{endian}IIIIII", data, 4)
+        for cmd_bytes in cls._parse_commands(data, endian, ncmds, sizeofcmds):
+            cmd = struct.unpack_from(f"{endian}I", cmd_bytes, 0)[0]
+            if cmd == _LC_CODE_SIGNATURE and len(cmd_bytes) >= _LINKEDIT_DATA_CMD_SIZE:
+                _, datasize = struct.unpack_from(f"{endian}II", cmd_bytes, 8)
+                return bool(datasize > 0)
+        return False
+
+    @classmethod
     def find_payload_region(cls, path: Path) -> Optional[tuple[int, int]]:
         """Return ``(offset, size)`` of ``(__VACPACK, __payload)`` or ``None`` if absent."""
         if not path.is_file():

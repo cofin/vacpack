@@ -264,7 +264,7 @@ class ArtifactSigner:
             if codesign is None:
                 return SignatureReport(
                     target_os="darwin",
-                    signed=MachOBinary.find_payload_region(path) is not None,
+                    signed=MachOBinary.has_code_signature(path),
                     tool="static-inspect",
                     details="codesign unavailable on non-macOS host.",
                     signature_path=None,

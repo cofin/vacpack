@@ -101,6 +101,23 @@ def test_macho_inject_payload_and_adhoc_signature_roundtrip(tmp_path: Path) -> N
     assert MACHO_SEGMENT_NAME == "__VACPACK"
     assert MACHO_SECTION_NAME == "__payload"
 
+    _, _, _, _, ncmds, sizeofcmds, _, _ = struct.unpack_from("<IIIIIIII", out_bytes, 0)
+    pos = 32
+    symoff_found = None
+    linkedit_off_found = None
+    for _ in range(ncmds):
+        cmd, cmdsize = struct.unpack_from("<II", out_bytes, pos)
+        if cmd == 0x02:
+            symoff_found, _, stroff_found, _ = struct.unpack_from("<IIII", out_bytes, pos + 8)
+            assert stroff_found == symoff_found + 16
+        elif cmd == 0x19 and out_bytes[pos + 8 : pos + 18] == b"__LINKEDIT":
+            linkedit_off_found = struct.unpack_from("<Q", out_bytes, pos + 40)[0]
+        pos += cmdsize
+    assert symoff_found is not None
+    assert linkedit_off_found is not None
+    assert symoff_found == linkedit_off_found
+    assert pos == 32 + sizeofcmds
+
     sig = build_adhoc_code_signature(b"A" * 5000, identifier="demo")
     magic, total_len, count, _, cd_off = struct.unpack_from(">IIIII", sig, 0)
     assert magic == 0xFADE0CC0

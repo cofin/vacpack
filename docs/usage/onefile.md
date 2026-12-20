@@ -8,8 +8,8 @@
 from pathlib import Path
 from vacpack import PackConfig, pack
 
-spec = PackConfig.from_pyproject(Path("."))
-result = pack(spec)
+config = PackConfig.from_pyproject(Path("."))
+result = pack(config)
 print(result.onefile_path, result.signed)
 ```
 

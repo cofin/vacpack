@@ -16,4 +16,7 @@ Additional high-level modules exported from top-level `vacpack`:
 - `vacpack.packer` & `vacpack.plugins`: `Packer`, `pack`, `VacpackPlugin`, `BaseVacpackPlugin`, `PackContext`, `PluginRegistry`, `discover_plugins`
 - `vacpack.distro`, `vacpack.assets`, `vacpack.runtimes`, `vacpack.compat`: `DistributionStager`, `ArchiveExtractor`, `AssetStager`, `RuntimeStager`, `CompatibilityChecker`
 - `vacpack.macho`, `vacpack.pe`, `vacpack.signing`: `MachOBinary`, `PEBinary`, `ArtifactSigner`, `SignatureReport`
+
+Optional build-tool extensions (loaded lazily via entry points, not imported from top-level `vacpack`):
+
 - `vacpack.extensions.hatch`: `HatchBuildRunner`, `hatch_register_builder` (`hatch build -t onefile` / `hatch build -t vacpack`)

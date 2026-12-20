@@ -19,7 +19,7 @@ def main() -> None:
         launcher_path = root / "launcher"
         launcher_path.write_bytes(b"\x7fELF-EXAMPLE-LAUNCHER")
 
-        spec = PackConfig(
+        config = PackConfig(
             app_name="demo",
             module="demo.cli",
             target="linux-x64",
@@ -29,7 +29,7 @@ def main() -> None:
             onefile_output=root / "demo",
             discover_plugins=False,
         )
-        result = pack(spec)
+        result = pack(config)
         assert result.onefile_path is not None
         assert result.archive_sha256 is not None
 
