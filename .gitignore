@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Build artifacts
+dist/
+build/
+src/py/vacpack/_stubs/
+*.sha256
+
+# Go
+src/go/launcher/vacpack-stub*
+
+# OS / Editor
+.DS_Store
+.vscode/
+.idea/
+
+# Flow local scratch
+.agents/scratch/
