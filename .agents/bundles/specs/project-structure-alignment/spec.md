@@ -4,7 +4,7 @@ flow_id: project-structure-alignment
 title: "Project Structure, Naming, Zuban Quality Stack, Docs & CI Alignment"
 description: "Align vacpack package modules, test layout, zuban/Ruff ALL/prek/zizmor quality gates, Makefile, Zensical docs, and GitHub Actions with Cody's cross-project conventions."
 status: stable
-state: active
+state: completed
 planning_quality: standard
 planning_degraded_reason: null
 has_chapters: true
@@ -12,8 +12,8 @@ chapters:
   - ch01-package-and-tests
   - ch02-tooling-and-quality
   - ch03-docs-and-ci
-current_chapter: ch03-docs-and-ci
-current_task: "project-structure-alignment:ch03:t04"
+current_chapter: null
+current_task: null
 parent_flow: null
 chapter_id: null
 planning_status: complete
@@ -21,7 +21,7 @@ depends_on_chapters: []
 replan_trigger: null
 plan_revision: 2
 plan_commit: "9305321"
-last_verified_checkpoint: "2f00458"
+last_verified_checkpoint: "de5e833"
 last_reviewed_chapter: null
 last_reviewed_commit: null
 research:
@@ -70,9 +70,9 @@ tags: [architecture, packaging, tooling, zuban, docs, ci]
 # Project Structure, Naming, Zuban Quality Stack, Docs & CI Alignment
 
 <!-- truth: start -->
-- Zero runtime dependencies (`pyproject.toml` `dependencies = []`) and Python 3.11–3.15 compatibility remain non-negotiable.
+- Zero runtime dependencies (`pyproject.toml` `dependencies = []`) and Python 3.9–3.15 runtime compatibility (Python 3.11+ dev/docs tooling) remain non-negotiable.
 - Clean-break rename `src/py/vacpack/errors.py` to `src/py/vacpack/exceptions.py`; add `py.typed`, `__metadata__.py`, and `__main__.py`, and export `check_staged_glibc` in `bundler.__all__`.
-- Typechecking standardizes on `zuban` (`python_version = "3.11"`, `strict = true`) replacing `mypy`, paired with Ruff `select = ["ALL"]`, `ban-relative-imports = "all"`, `slotscheck`, `codespell`, `prek`, `zizmor`, and `bump-my-version`.
+- Typechecking standardizes on `zuban` (`python_version = "3.9"` on `src/py/vacpack`, `3.11` on `tools`, `strict = true`) replacing `mypy`, paired with Ruff `select = ["ALL"]`, `ban-relative-imports = "all"`, `slotscheck`, `codespell`, `prek`, `zizmor`, and `bump-my-version`.
 - Tests reorganize into `src/py/tests/{__init__.py,conftest.py,fixtures/,unit/,integration/}` using real temporary files with zero mocked I/O.
 - Automation lives in `tools/{hooks,scripts,docs}/` paired with a Rodete-aware `Makefile`, `zensical.toml` + `docs/`, and `zizmor`-clean GitHub Actions workflows.
 - The static Go launcher (`src/go/launcher/`, `CGO_ENABLED=0`, `VACPCK01` trailer) stays wire-compatible and untouched.
@@ -186,23 +186,23 @@ def run_cli() -> NoReturn:
 
 ## 3. Documentation & OKF Knowledge Plan
 
-Progress: `[0/15 files documented]`
+Progress: `[15/15 files documented]`
 
-- [ ] `README.md` — Update commands (`make type-check`, `make docs`, `make check`) and docs links (`ch03:t01`)
-- [ ] `CHANGELOG.md` — Add initial changelog structure (`ch03:t01`)
-- [ ] `zensical.toml` & `docs/**` — Full Zensical docs site (`ch03:t01`)
-- [ ] `AGENTS.md` — Update Quick Commands for `zuban`, `type-check`, `docs`, `lint-all` while preserving `project-customization` (`ch03:t04`)
-- [ ] `.agents/bundles/product/product-guidelines.md` — Replace `mypy` with `zuban`, add `exceptions.py` rule (`ch03:t04`)
-- [ ] `.agents/bundles/product/tech-stack.md` — Update dev toolchain (`zuban`, `prek`, `slotscheck`, `zizmor`, `zensical`) (`ch03:t04`)
-- [ ] `.agents/bundles/knowledge/workflow.md` — Update host probe, fast check, and canonical `Makefile` targets (`ch03:t04`)
-- [ ] `.agents/bundles/knowledge/architecture/launcher-and-trailer.md` — Verify sources and module links (`ch03:t04`)
-- [ ] `.agents/bundles/knowledge/domains/packaging-and-runtime.md` — Update `errors.py` source to `exceptions.py` (`ch03:t04`)
-- [ ] `.agents/bundles/knowledge/patterns/python-and-go-conventions.md` — Update `mypy` -> `zuban` and Ruff `ALL` / `slotscheck` rules (`ch03:t04`)
-- [ ] `.agents/bundles/knowledge/testing/suite.md` — Update canonical test map to `src/py/tests/{unit,integration}/` (`ch03:t04`)
-- [ ] `.agents/skills/python-packager/SKILL.md` — Update scope (`exceptions.py`, `__metadata__.py`, `__main__.py`) and `zuban` (`ch03:t04`)
-- [ ] `.agents/skills/python-packager/references/modules-and-contracts.md` — Update `errors.py` -> `exceptions.py` and new modules (`ch03:t04`)
-- [ ] `.agents/skills/review-python-packager/SKILL.md` & `references/checklist.md` — Update `PY-04` to `zuban`, Ruff `ALL`, `slotscheck` (`ch03:t04`)
-- [ ] `.agents/agents/python-packager-{reviewer,specialist}.md` & Codex sync — Align check commands and re-run `flow agents sync --harness codex` (`ch03:t04`)
+- [x] `README.md` — Update commands (`make type-check`, `make docs`, `make check`) and docs links (`ch03:t01`)
+- [x] `CHANGELOG.md` — Add initial changelog structure (`ch03:t01`)
+- [x] `zensical.toml` & `docs/**` — Full Zensical docs site (`ch03:t01`)
+- [x] `AGENTS.md` — Update Quick Commands for `zuban`, `type-check`, `docs`, `lint-all` while preserving `project-customization` (`ch03:t04`)
+- [x] `.agents/bundles/product/product-guidelines.md` — Replace `mypy` with `zuban`, add `exceptions.py` rule (`ch03:t04`)
+- [x] `.agents/bundles/product/tech-stack.md` — Update dev toolchain (`zuban`, `prek`, `slotscheck`, `zizmor`, `zensical`) (`ch03:t04`)
+- [x] `.agents/bundles/knowledge/workflow.md` — Update host probe, fast check, and canonical `Makefile` targets (`ch03:t04`)
+- [x] `.agents/bundles/knowledge/architecture/launcher-and-trailer.md` — Verify sources and module links (`ch03:t04`)
+- [x] `.agents/bundles/knowledge/domains/packaging-and-runtime.md` — Update `errors.py` source to `exceptions.py` (`ch03:t04`)
+- [x] `.agents/bundles/knowledge/patterns/python-and-go-conventions.md` — Update `mypy` -> `zuban` and Ruff `ALL` / `slotscheck` rules (`ch03:t04`)
+- [x] `.agents/bundles/knowledge/testing/suite.md` — Update canonical test map to `src/py/tests/{unit,integration}/` (`ch03:t04`)
+- [x] `.agents/skills/python-packager/SKILL.md` — Update scope (`exceptions.py`, `__metadata__.py`, `__main__.py`) and `zuban` (`ch03:t04`)
+- [x] `.agents/skills/python-packager/references/modules-and-contracts.md` — Update `errors.py` -> `exceptions.py` and new modules (`ch03:t04`)
+- [x] `.agents/skills/review-python-packager/SKILL.md` & `references/checklist.md` — Update `PY-04` to `zuban`, Ruff `ALL`, `slotscheck` (`ch03:t04`)
+- [x] `.agents/agents/python-packager-{reviewer,specialist}.md` & Codex sync — Align check commands and re-run `flow agents sync --harness codex` (`ch03:t04`)
 
 ## 4. Requirement-to-Task Traceability Matrix
 
@@ -225,15 +225,15 @@ Progress: `[0/15 files documented]`
   - Fast Chapter Check: `uv run --no-sync ruff check src/py && uv run --no-sync pytest src/py/tests/unit -q --tb=short`
 - [x] [ed92e1a] `ch02-tooling-and-quality` — Zuban Quality Stack, Tools & Rodete Makefile (chapters/ch02-tooling-and-quality/spec.md)
   - Fast Chapter Check: `uv run --no-sync ruff check src/py tools && uv run --no-sync zuban check src/py/vacpack tools && uv run --no-sync slotscheck -m vacpack && uv run --no-sync pytest src/py/tests/unit -q --tb=short`
-- [~] `ch03-docs-and-ci` — Zensical Docs, Hardened CI & OKF Knowledge Sync (chapters/ch03-docs-and-ci/spec.md)
+- [x] `ch03-docs-and-ci` — Zensical Docs, Hardened CI & OKF Knowledge Sync (chapters/ch03-docs-and-ci/spec.md)
   - Fast Chapter Check: `uv run --no-sync python tools/docs/scan_public_docstrings.py && uv run --no-sync python tools/docs/generate_cli_docs.py --check && uv run --no-sync zensical build --clean && uv run --no-sync python tools/docs/postbuild.py && uv run --no-sync python tools/docs/verify_docs_artifacts.py --site-dir site && uv run --no-sync zizmor .github/workflows .github/actions && flow okf validate --json`
 
 ## 6. Current State & Remaining Plan Snapshot
 
 - **State**: `active` (`status: stable`, `plan_revision: 2`, anchored at `9305321`).
-- **Completed Chapters**: `2/3` (`ch01-package-and-tests`, `ch02-tooling-and-quality`).
-- **Remaining Chapters**: `ch03-docs-and-ci` (4 tasks).
-- **Next Action**: Stamp `ch02-tooling-and-quality` review and execute `ch03-docs-and-ci`.
+- **Completed Chapters**: `3/3` (`ch01-package-and-tests`, `ch02-tooling-and-quality`, `ch03-docs-and-ci`), plus Python 3.9–3.15 zero-dependency runtime extension (`72f3867`).
+- **Remaining Chapters**: None (awaiting `ch03-docs-and-ci` independent review and final closeout).
+- **Next Action**: Run independent Chapter 3 review, stamp `last_reviewed_commit`, and mark `project-structure-alignment` complete.
 
 [^pyproject]: `pyproject.toml`
 [^makefile]: `Makefile`

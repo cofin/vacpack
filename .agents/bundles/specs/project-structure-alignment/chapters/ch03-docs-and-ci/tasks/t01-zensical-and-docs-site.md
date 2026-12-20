@@ -5,7 +5,7 @@ chapter_id: ch03-docs-and-ci
 title: "Create zensical.toml, CHANGELOG.md, docs/ site, and update README.md"
 description: "Scaffold Zensical documentation config, user/architecture/reference pages, runnable example, CHANGELOG.md, and update README.md and .gitignore."
 status: stable
-state: pending
+state: completed
 priority: P2
 verification_strategy: documentation_validation
 worksheet_format: compact
@@ -48,7 +48,7 @@ plan_revision: 2
 plan_commit: "9305321"
 claimed_by: null
 claimed_at: null
-commit: null
+commit: 2a26a2f
 sources:
   - id: readme
     resource: "repo:README.md"
@@ -57,6 +57,8 @@ sources:
     resource: "repo:.gitignore"
     title: "Repository gitignore"
 tags: [docs, zensical, readme]
+last_verified_at: "2026-12-20T19:25:19.927Z"
+last_verified_commit: 2a26a2f
 ---
 
 # Task: Create `zensical.toml`, `CHANGELOG.md`, `docs/` Site, and Update `README.md`

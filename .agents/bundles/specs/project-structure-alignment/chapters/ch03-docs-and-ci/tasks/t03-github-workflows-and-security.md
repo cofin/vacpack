@@ -5,7 +5,7 @@ chapter_id: ch03-docs-and-ci
 title: "Harden GitHub Actions workflows and add docs, pr-title, dependabot, and zizmor configs"
 description: "Pin all GitHub Actions by SHA, enforce least-privilege permissions, add Python 3.11-3.15 and zuban checks, add docs/pr-title workflows, and pass zizmor."
 status: stable
-state: pending
+state: completed
 priority: P2
 verification_strategy: static_validation
 worksheet_format: compact
@@ -28,7 +28,7 @@ plan_revision: 2
 plan_commit: "9305321"
 claimed_by: null
 claimed_at: null
-commit: null
+commit: 977d9fd
 sources:
   - id: ci_yml
     resource: "repo:.github/workflows/ci.yml"
@@ -40,6 +40,8 @@ sources:
     resource: "repo:.github/actions/setup-go/action.yml"
     title: "SHA-256-pinned Go installer action"
 tags: [ci, github-actions, security, zizmor]
+last_verified_at: "2026-12-20T19:32:34.891Z"
+last_verified_commit: 977d9fd
 ---
 
 # Task: Harden GitHub Actions Workflows and Add `docs`, `pr-title`, `dependabot`, and `zizmor` Configs

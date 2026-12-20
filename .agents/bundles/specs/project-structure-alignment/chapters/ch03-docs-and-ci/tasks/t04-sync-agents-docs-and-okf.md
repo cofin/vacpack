@@ -5,7 +5,7 @@ chapter_id: ch03-docs-and-ci
 title: "Sync AGENTS.md, .agents/ knowledge/skills/subagents, and Codex pointers"
 description: "Update AGENTS.md and all .agents/ chapters, skills, and subagents to reflect exceptions.py, zuban, unit/integration tests, Zensical docs, and new Makefile targets."
 status: stable
-state: pending
+state: completed
 priority: P1
 verification_strategy: documentation_validation
 worksheet_format: compact
@@ -59,7 +59,7 @@ plan_revision: 2
 plan_commit: "9305321"
 claimed_by: null
 claimed_at: null
-commit: null
+commit: de5e833
 sources:
   - id: agents_md
     resource: "repo:AGENTS.md"
@@ -68,6 +68,8 @@ sources:
     resource: "repo:.agents/bundles/knowledge/workflow.md"
     title: "Workflow knowledge chapter"
 tags: [okf, agents, skills, docs-sync]
+last_verified_at: "2026-12-20T19:35:11.146Z"
+last_verified_commit: de5e833
 ---
 
 # Task: Sync `AGENTS.md`, `.agents/` Knowledge/Skills/Subagents, and Codex Pointers

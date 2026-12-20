@@ -5,7 +5,7 @@ chapter_id: ch03-docs-and-ci
 title: "Create tools/docs/ docstring, CLI, postbuild, and artifact verifiers"
 description: "Add Python documentation verification scripts under tools/docs/ invoked by make docs and CI."
 status: stable
-state: pending
+state: completed
 priority: P2
 verification_strategy: documentation_validation
 worksheet_format: compact
@@ -27,7 +27,7 @@ plan_revision: 2
 plan_commit: "9305321"
 claimed_by: null
 claimed_at: null
-commit: null
+commit: 5265f59
 sources:
   - id: pkg_init
     resource: "repo:src/py/vacpack/__init__.py"
@@ -36,6 +36,8 @@ sources:
     resource: "repo:src/py/vacpack/cli.py::main"
     title: "CLI parser inspected for CLI docs"
 tags: [docs, tools, verification]
+last_verified_at: "2026-12-20T19:27:09.723Z"
+last_verified_commit: 5265f59
 ---
 
 # Task: Create `tools/docs/` Docstring, CLI, Postbuild, and Artifact Verifiers

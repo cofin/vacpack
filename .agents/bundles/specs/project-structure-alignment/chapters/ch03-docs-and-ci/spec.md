@@ -5,7 +5,7 @@ chapter_id: ch03-docs-and-ci
 title: "Chapter 03: Zensical Docs, Hardened CI & OKF Knowledge Sync"
 description: "Scaffold Zensical documentation site and verification scripts, harden GitHub Actions workflows for zizmor, and synchronize AGENTS.md and .agents/ knowledge and skills."
 status: stable
-state: planned
+state: completed
 planning_quality: standard
 planning_degraded_reason: null
 planning_status: complete
@@ -14,8 +14,8 @@ depends_on_chapters:
 replan_trigger: null
 plan_revision: 2
 plan_commit: "9305321"
-current_task: "project-structure-alignment:ch03:t01"
-last_verified_checkpoint: null
+current_task: null
+last_verified_checkpoint: "de5e833"
 last_reviewed_commit: null
 generated:
   by: "flow/spec"
@@ -84,10 +84,10 @@ This chapter executes all 15 items in root `spec.md` Section 3 (`ch03:t01` deliv
 
 ## 5. Implementation Plan
 
-- [ ] `project-structure-alignment:ch03:t01` — Create `zensical.toml`, `CHANGELOG.md`, `docs/` site, and update `README.md`/`.gitignore` (tasks/t01-zensical-and-docs-site.md)
-- [ ] `project-structure-alignment:ch03:t02` — Create `tools/docs/` docstring, CLI, postbuild, and artifact verifiers (tasks/t02-tools-docs-verification-scripts.md)
-- [ ] `project-structure-alignment:ch03:t03` — Harden `.github/workflows/` and add `docs.yml`, `pr-title.yml`, `dependabot.yml`, `zizmor.yml` (tasks/t03-github-workflows-and-security.md)
-- [ ] `project-structure-alignment:ch03:t04` — Sync `AGENTS.md`, `.agents/` knowledge/skills/subagents, and Codex pointers (tasks/t04-sync-agents-docs-and-okf.md)
+- [x] [2a26a2f] `project-structure-alignment:ch03:t01` — Create `zensical.toml`, `CHANGELOG.md`, `docs/` site, and update `README.md`/`.gitignore` (tasks/t01-zensical-and-docs-site.md)
+- [x] [5265f59] `project-structure-alignment:ch03:t02` — Create `tools/docs/` docstring, CLI, postbuild, and artifact verifiers (tasks/t02-tools-docs-verification-scripts.md)
+- [x] [977d9fd] `project-structure-alignment:ch03:t03` — Harden `.github/workflows/` and add `docs.yml`, `pr-title.yml`, `dependabot.yml`, `zizmor.yml` (tasks/t03-github-workflows-and-security.md)
+- [x] [de5e833] `project-structure-alignment:ch03:t04` — Sync `AGENTS.md`, `.agents/` knowledge/skills/subagents, and Codex pointers (tasks/t04-sync-agents-docs-and-okf.md)
 
 ### Chapter / Phase Recovery Checkpoint
 
@@ -97,8 +97,8 @@ uv run --no-sync python tools/docs/scan_public_docstrings.py && uv run --no-sync
 
 ## 6. Current State & Remaining Plan Snapshot
 
-- **State**: `planned` (`0/4` tasks complete; depends on `ch02-tooling-and-quality`).
-- **Next Tasks**: `ch03:t01`, `ch03:t02`, `ch03:t03` (parallel after `ch02`).
+- **State**: `completed` (`4/4` tasks complete plus Python 3.9–3.15 runtime extension at `72f3867`; verified at `de5e833` with `make docs`, `make zizmor`, `flow okf validate`, `flow catalog lint`, and `flow setup audit`).
+- **Next Action**: Stamp chapter review and complete `project-structure-alignment`.
 
 [^readme]: `README.md`
 [^ci_yml]: `.github/workflows/ci.yml`
