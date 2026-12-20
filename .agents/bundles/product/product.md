@@ -24,7 +24,7 @@ sources:
 <!-- truth: start -->
 vacpack builds hermetic standalone Python executables and relocatable archives for Linux (gnu and musl), macOS, and Windows.
 One staging pipeline stages a pinned or local Python distribution, locked `uv` dependencies, static frontend assets, and optional companion runtimes (`bun` or `node`) into a reproducible `.tar.gz` archive and optionally seals that payload into a signed single-file executable.
-Downstream consumers package apps via CLI, Python API (`PackSpec`/`pack()`), `VacpackPlugin` entry points, or Hatch (`hatch build -t onefile`) without installing Go or Rust locally.
+Downstream consumers package apps via CLI, Python API (`PackConfig`/`pack()`), `VacpackPlugin` entry points, or Hatch (`hatch build -t onefile`) without installing Go or Rust locally.
 <!-- truth: end -->
 
 ## Artifacts

@@ -2,7 +2,7 @@
 
 Public Python modules and generated CLI documentation for `vacpack`:
 
-- [Bundler](bundler.md) — `OnefileBundler`, `PackConfig`, `archive_distribution`, `assemble_onefile`, `check_staged_glibc`, `resolve_launcher_binary`, `verify_file_sha256`
+- [Bundler](bundler.md) — `OnefileBundler`, `archive_distribution`, `assemble_onefile`, `check_staged_glibc`, `resolve_launcher_binary`, `verify_file_sha256`
 - [Trailer](trailer.md) — `LaunchConfig`, `TrailerCodec`, `TrailerInfo`, `encode_trailer`, `verify_onefile_trailer`, `extract_payload_archive`
 - [ELF Inspection](elf.md) — `ElfInspector`, `extract_elf_glibc_versions`, `extract_elf_machine`, `extract_elf_interp`, `extract_elf_runpaths`, `verify_elf_glibc_ceiling`
 - [Targets](targets.md) — `ArtifactPin`, `TargetSpec`, `TARGET_SPECS`, `TARGET_ALIASES`, `guess_target`, `resolve_target`
@@ -12,7 +12,7 @@ Public Python modules and generated CLI documentation for `vacpack`:
 
 Additional high-level modules exported from top-level `vacpack`:
 
-- `vacpack.config`: `TomlReader`, `PackSpec`, `TargetOverride`, `PythonDistSpec`, `AssetSpec`, `RuntimeSpec`, `SignConfig`, `PackResult`, `load_pack_spec`, `format_tauri_sidecar_name`
+- `vacpack.config`: `TomlReader`, `PackConfig`, `TargetOverride`, `PythonConfig`, `AssetConfig`, `RuntimeConfig`, `SignConfig`, `PackResult`, `load_pack_config`, `format_tauri_sidecar_name`
 - `vacpack.packer` & `vacpack.plugins`: `Packer`, `pack`, `VacpackPlugin`, `BaseVacpackPlugin`, `PackContext`, `PluginRegistry`, `discover_plugins`
 - `vacpack.distro`, `vacpack.assets`, `vacpack.runtimes`, `vacpack.compat`: `DistributionStager`, `ArchiveExtractor`, `AssetStager`, `RuntimeStager`, `CompatibilityChecker`
 - `vacpack.macho`, `vacpack.pe`, `vacpack.signing`: `MachOBinary`, `PEBinary`, `ArtifactSigner`, `SignatureReport`

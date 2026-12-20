@@ -50,7 +50,7 @@ sources:
 
 ```mermaid
 flowchart LR
-  S["PackSpec / Packer"] --> D["distro + assets + runtimes + compat"]
+  S["PackConfig / Packer"] --> D["distro + assets + runtimes + compat"]
   D --> A["OnefileBundler.archive"]
   A --> B["OnefileBundler.assemble + ArtifactSigner"]
   B --> E["Native launcher (ELF / Mach-O / PE)"]
@@ -63,7 +63,7 @@ flowchart LR
 
 | Module | Public Interface | Hidden Implementation | Dependency Category |
 | --- | --- | --- | --- |
-| High-Level Orchestrator | `Packer`, `pack`, `PackSpec`, `TomlReader`, `PluginRegistry`[^py_packer] | `[tool.vacpack]` loading, plugin hooks, staging pipeline, atomic `dir_output` | Local filesystem + `uv` |
+| High-Level Orchestrator | `Packer`, `pack`, `PackConfig`, `TomlReader`, `PluginRegistry`[^py_packer] | `[tool.vacpack]` loading, plugin hooks, staging pipeline, atomic `dir_output` | Local filesystem + `uv` |
 | Trailer & Containers | `TrailerCodec`, `MachOBinary`, `PEBinary`; Go `readTrailer`, `locateTrailerBounds`[^py_trailer][^py_macho][^py_pe][^go_main][^go_format] | `<8sQ32s` + `<I` framing, Mach-O `__VACPACK` + ad-hoc SuperBlob, PE `DataDirectory[4]` 0–7 pad probe | In-process |
 | Confined Tar & Locking | Go `extractTarSafely`, `withExclusiveLock`, `execProcess`[^go_extract][^go_lock] | `os.OpenRoot`, Windows reserved-name/drive/UNC checks, `flock` vs Win32 `LockFileEx` + Job Object | Local OS adapter (`*_unix.go`, `*_windows.go`) |
 

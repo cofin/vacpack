@@ -4,7 +4,7 @@
 
 - `src/py/vacpack/targets.py`: `TargetSpec`, `ArtifactPin`, `TARGET_SPECS` (8 triples: Linux gnu/musl, macOS, Windows x x86_64/aarch64), `TARGET_ALIASES`, `guess_target`, `resolve_target`.
 - `src/py/vacpack/runtime_cache.py`: `RuntimeCache`, `RuntimeCacheEntry`, `RuntimeEnvironmentReport`, `RuntimePruneReport`, `default_runtime_base`, `inspect_runtime_environment`, `prune_runtime_cache`. Matches Go `os.UserCacheDir()` across Linux, macOS, and Windows with `<PREFIX>_RUNTIME_HOME` override.
-- `src/py/vacpack/config.py`: `TomlReader` (`tomllib` on 3.11+ or optional `vacpack[toml]` on 3.9–3.10), `TargetOverride`, `PythonDistSpec`, `AssetSpec`, `RuntimeSpec`, `SignConfig`, `PackSpec`, `PackResult`, `load_pack_spec`, `load_toml_file`, `parse_glibc_version`, `format_tauri_sidecar_name`.
+- `src/py/vacpack/config.py`: `TomlReader` (`tomllib` on 3.11+ or optional `vacpack[toml]` on 3.9–3.10), `TargetOverride`, `PythonConfig`, `AssetConfig`, `RuntimeConfig`, `SignConfig`, `PackConfig`, `PackResult`, `load_pack_config`, `load_toml_file`, `parse_glibc_version`, `format_tauri_sidecar_name`.
 - `src/py/vacpack/plugins.py` & `src/py/vacpack/packer.py`: `PackContext`, `VacpackPlugin`, `BaseVacpackPlugin`, `PluginRegistry`, `discover_plugins`, `Packer`, `pack`.
 - `src/py/vacpack/extensions/hatch.py`: `HatchBuildRunner`, `hatch_register_builder` (decorated with Hatch's `pluggy` `hatch_impl` marker; lazy-imports `hatchling` so `dependencies = []` stays zero-dep).
 - `src/py/vacpack/distro.py`: `ArchiveExtractor` (confined `.tar.gz`/`.zip`/`.tar.zst` on Python 3.9–3.15), `DistributionStager` (56 verified PBS `20260807` SHA-256 digests across `3.11`–`3.15t`, local `--python-dist`, `uv` installer with offline wheelhouse flags and bytecode compilation).

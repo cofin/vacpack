@@ -12,18 +12,18 @@ from vacpack.exceptions import VacpackError
 from vacpack.targets import TargetSpec
 
 __all__ = (
-    "AssetSpec",
+    "AssetConfig",
     "BytecodeMode",
+    "PackConfig",
     "PackResult",
-    "PackSpec",
-    "PythonDistSpec",
-    "RuntimeSpec",
+    "PythonConfig",
+    "RuntimeConfig",
     "SignConfig",
     "SignMode",
     "TargetOverride",
     "TomlReader",
     "format_tauri_sidecar_name",
-    "load_pack_spec",
+    "load_pack_config",
     "load_toml_file",
     "parse_glibc_version",
 )
@@ -145,7 +145,7 @@ class TargetOverride:
 
 
 @dataclass(frozen=True)
-class PythonDistSpec:
+class PythonConfig:
     """Base Python distribution selection for staging."""
 
     _VALID_KEYS: ClassVar[frozenset[str]] = frozenset({
@@ -165,8 +165,8 @@ class PythonDistSpec:
     refresh: bool = False
 
     @classmethod
-    def from_mapping(cls, data: Mapping[str, Any], *, base_dir: Path) -> "PythonDistSpec":
-        """Construct a ``PythonDistSpec`` from ``[tool.vacpack.python]``."""
+    def from_mapping(cls, data: Mapping[str, Any], *, base_dir: Path) -> "PythonConfig":
+        """Construct a ``PythonConfig`` from ``[tool.vacpack.python]``."""
         _check_keys(data, cls._VALID_KEYS, "[tool.vacpack.python]")
         return cls(
             version=str(data.get("version", "3.13")),
@@ -179,7 +179,7 @@ class PythonDistSpec:
 
 
 @dataclass(frozen=True)
-class AssetSpec:
+class AssetConfig:
     """Build-time frontend asset commands and filtered static bundle mounts."""
 
     _VALID_KEYS: ClassVar[frozenset[str]] = frozenset({"build_commands", "cwd", "exclude_patterns", "mounts"})
@@ -190,8 +190,8 @@ class AssetSpec:
     exclude_patterns: tuple[str, ...] = ("*.map", "hot", ".vite/hot")
 
     @classmethod
-    def from_mapping(cls, data: Mapping[str, Any], *, base_dir: Path) -> "AssetSpec":
-        """Construct an ``AssetSpec`` from ``[tool.vacpack.assets]``."""
+    def from_mapping(cls, data: Mapping[str, Any], *, base_dir: Path) -> "AssetConfig":
+        """Construct an ``AssetConfig`` from ``[tool.vacpack.assets]``."""
         _check_keys(data, cls._VALID_KEYS, "[tool.vacpack.assets]")
         cmds: list[tuple[str, ...]] = []
         for cmd in data.get("build_commands", ()):
@@ -232,7 +232,7 @@ class AssetSpec:
 
 
 @dataclass(frozen=True)
-class RuntimeSpec:
+class RuntimeConfig:
     """Optional companion runtime bundled alongside Python (for example ``bun`` or ``node``)."""
 
     _VALID_KEYS: ClassVar[frozenset[str]] = frozenset({"bin_relpath", "local_path", "name", "sha256", "url", "version"})
@@ -245,8 +245,8 @@ class RuntimeSpec:
     bin_relpath: Optional[str] = None
 
     @classmethod
-    def from_mapping(cls, data: Union[str, Mapping[str, Any]], *, base_dir: Path) -> "RuntimeSpec":
-        """Construct a ``RuntimeSpec`` from a string or ``[[tool.vacpack.runtimes]]`` table."""
+    def from_mapping(cls, data: Union[str, Mapping[str, Any]], *, base_dir: Path) -> "RuntimeConfig":
+        """Construct a ``RuntimeConfig`` from a string or ``[[tool.vacpack.runtimes]]`` table."""
         if isinstance(data, str):
             return cls(name=data)
         if "name" not in data:
@@ -308,7 +308,7 @@ class SignConfig:
 
 
 @dataclass(frozen=True)
-class PackSpec:
+class PackConfig:
     """Complete declarative packaging specification for ``Packer`` and ``pack()``."""
 
     _VALID_KEYS: ClassVar[frozenset[str]] = frozenset({
@@ -357,9 +357,9 @@ class PackSpec:
     project_dir: Optional[Path] = None
     wheel: Optional[Path] = None
     requirements: Optional[Path] = None
-    python: PythonDistSpec = PythonDistSpec()
-    assets: Optional[AssetSpec] = None
-    runtimes: tuple[RuntimeSpec, ...] = ()
+    python: PythonConfig = PythonConfig()
+    assets: Optional[AssetConfig] = None
+    runtimes: tuple[RuntimeConfig, ...] = ()
     dir_output: Optional[Path] = None
     archive_output: Optional[Path] = None
     onefile_output: Optional[Path] = None
@@ -435,8 +435,8 @@ class PackSpec:
     @classmethod
     def from_mapping(
         cls, data: Mapping[str, Any], *, base_dir: Path, project: Optional[Mapping[str, Any]] = None
-    ) -> "PackSpec":
-        """Build and validate a ``PackSpec`` from a ``[tool.vacpack]`` mapping."""
+    ) -> "PackConfig":
+        """Build and validate a ``PackConfig`` from a ``[tool.vacpack]`` mapping."""
         _check_keys(data, cls._VALID_KEYS, "[tool.vacpack]")
         project_table = project or {}
         app_name = str(data.get("app_name") or project_table.get("name") or base_dir.name)
@@ -451,19 +451,19 @@ class PackSpec:
         if raw_python is not None and not isinstance(raw_python, Mapping):
             msg = "[tool.vacpack.python] must be a table"
             raise VacpackError(msg)
-        python_spec = PythonDistSpec.from_mapping(raw_python, base_dir=base_dir) if raw_python else PythonDistSpec()
+        python_spec = PythonConfig.from_mapping(raw_python, base_dir=base_dir) if raw_python else PythonConfig()
 
         raw_assets = data.get("assets")
         if raw_assets is not None and not isinstance(raw_assets, Mapping):
             msg = "[tool.vacpack.assets] must be a table"
             raise VacpackError(msg)
-        asset_spec = AssetSpec.from_mapping(raw_assets, base_dir=base_dir) if raw_assets else None
+        asset_spec = AssetConfig.from_mapping(raw_assets, base_dir=base_dir) if raw_assets else None
 
         raw_runtimes = data.get("runtimes")
         if raw_runtimes is not None and not isinstance(raw_runtimes, (list, tuple)):
             msg = "[[tool.vacpack.runtimes]] must be an array of tables"
             raise VacpackError(msg)
-        runtimes = tuple(RuntimeSpec.from_mapping(item, base_dir=base_dir) for item in (raw_runtimes or ()))
+        runtimes = tuple(RuntimeConfig.from_mapping(item, base_dir=base_dir) for item in (raw_runtimes or ()))
 
         raw_sign = data.get("sign")
         if raw_sign is not None and not isinstance(raw_sign, Mapping):
@@ -520,8 +520,8 @@ class PackSpec:
     @classmethod
     def from_pyproject(
         cls, path: Optional[Path] = None, *, overrides: Optional[Mapping[str, object]] = None
-    ) -> "PackSpec":
-        """Load and validate a ``PackSpec`` from ``pyproject.toml``."""
+    ) -> "PackConfig":
+        """Load and validate a ``PackConfig`` from ``pyproject.toml``."""
         resolved = (path or Path.cwd()).resolve()
         toml_path = resolved / "pyproject.toml" if resolved.is_dir() else resolved
         doc = TomlReader.load(toml_path)
@@ -536,17 +536,17 @@ class PackSpec:
             merged.update({key: value for key, value in overrides.items() if value is not None})
         return cls.from_mapping(merged, base_dir=toml_path.parent, project=project_table)
 
-    def with_overrides(self, **changes: object) -> "PackSpec":
+    def with_overrides(self, **changes: object) -> "PackConfig":
         """Return a validated copy of this spec with field overrides applied."""
         return replace(self, **cast("dict[str, Any]", changes)).validated()
 
-    def validated(self) -> "PackSpec":
+    def validated(self) -> "PackConfig":
         """Validate required fields and mutually exclusive input modes."""
         if not self.app_name or self.app_name in {".", ".."} or any(ch in self.app_name for ch in "/\\ \t\r\n"):
             msg = f"Invalid app_name: {self.app_name!r}"
             raise VacpackError(msg)
         if not self.module and not self.python_script and not self.exec_relpath:
-            msg = "PackSpec requires at least one of module, python_script, or exec_relpath"
+            msg = "PackConfig requires at least one of module, python_script, or exec_relpath"
             raise VacpackError(msg)
         if self.staging_dir is not None and (
             self.python.local_path is not None
@@ -622,6 +622,6 @@ def format_tauri_sidecar_name(app_name: str, target: TargetSpec) -> str:
     return f"{app_name}-{target.target_triple}{target.exe_suffix}"
 
 
-def load_pack_spec(path: Optional[Path] = None, *, overrides: Optional[Mapping[str, object]] = None) -> PackSpec:
-    """Load a validated ``PackSpec`` from ``pyproject.toml``."""
-    return PackSpec.from_pyproject(path, overrides=overrides)
+def load_pack_config(path: Optional[Path] = None, *, overrides: Optional[Mapping[str, object]] = None) -> PackConfig:
+    """Load a validated ``PackConfig`` from ``pyproject.toml``."""
+    return PackConfig.from_pyproject(path, overrides=overrides)

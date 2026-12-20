@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Final, Optional
 
 from vacpack.bundler import OnefileBundler
-from vacpack.config import RuntimeSpec
+from vacpack.config import RuntimeConfig
 from vacpack.distro import ArchiveExtractor
 from vacpack.exceptions import VacpackError, VacpackIntegrityError
 from vacpack.runtime_cache import RuntimeCache
@@ -101,7 +101,7 @@ class RuntimeStager:
         if normalized == "deno":
             msg = (
                 "Deno is not a built-in vacpack companion runtime. "
-                "Use 'bun' or 'node', or supply a custom archive via RuntimeSpec(name='deno', local_path=...)."
+                "Use 'bun' or 'node', or supply a custom archive via RuntimeConfig(name='deno', local_path=...)."
             )
             raise VacpackError(msg)
         if normalized not in SUPPORTED_JS_RUNTIMES:
@@ -162,7 +162,7 @@ class RuntimeStager:
         return name
 
     @staticmethod
-    def _find_runtime_bin_dir(runtime_root: Path, runtime: RuntimeSpec, target: TargetSpec) -> str:
+    def _find_runtime_bin_dir(runtime_root: Path, runtime: RuntimeConfig, target: TargetSpec) -> str:
         rel_root = f"runtimes/{runtime.name}"
         resolved_root = runtime_root.resolve()
         if runtime.bin_relpath:
@@ -193,7 +193,7 @@ class RuntimeStager:
 
     @classmethod
     def _stage_local_runtime(
-        cls, local_path: Path, runtime: RuntimeSpec, target: TargetSpec, runtime_dest: Path
+        cls, local_path: Path, runtime: RuntimeConfig, target: TargetSpec, runtime_dest: Path
     ) -> None:
         local = local_path.resolve()
         if local.is_dir():
@@ -220,7 +220,7 @@ class RuntimeStager:
 
     @classmethod
     def _stage_remote_runtime(
-        cls, runtime: RuntimeSpec, target: TargetSpec, runtime_dest: Path, resolved_cache: Path
+        cls, runtime: RuntimeConfig, target: TargetSpec, runtime_dest: Path, resolved_cache: Path
     ) -> None:
         if runtime.url is not None:
             if not runtime.sha256:
@@ -239,7 +239,12 @@ class RuntimeStager:
 
     @classmethod
     def stage_all(
-        cls, runtimes: Sequence[RuntimeSpec], target: TargetSpec, staging_dir: Path, *, cache_dir: Optional[Path] = None
+        cls,
+        runtimes: Sequence[RuntimeConfig],
+        target: TargetSpec,
+        staging_dir: Path,
+        *,
+        cache_dir: Optional[Path] = None,
     ) -> list[str]:
         """Stage companion runtimes under ``staging_dir / 'runtimes'`` and return ``path_prepend`` dirs."""
         prepends: list[str] = []
@@ -272,7 +277,7 @@ def resolve_runtime_pin(
 
 
 def stage_companion_runtimes(
-    runtimes: Sequence[RuntimeSpec], target: TargetSpec, staging_dir: Path, *, cache_dir: Optional[Path] = None
+    runtimes: Sequence[RuntimeConfig], target: TargetSpec, staging_dir: Path, *, cache_dir: Optional[Path] = None
 ) -> list[str]:
     """Stage companion runtimes under ``staging_dir / 'runtimes'`` and return ``path_prepend`` dirs."""
     return RuntimeStager.stage_all(runtimes, target, staging_dir, cache_dir=cache_dir)

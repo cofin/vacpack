@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from vacpack.assets import run_asset_stage
-from vacpack.config import AssetSpec
+from vacpack.config import AssetConfig
 from vacpack.exceptions import VacpackError, VacpackIntegrityError
 
 
@@ -22,7 +22,7 @@ def test_run_asset_stage_executes_command_and_filters_excluded_files(tmp_path: P
         "(d / 'app.js.map').write_text('{}', encoding='utf-8'); "
         "(d / 'hot').write_text('http://localhost:5173', encoding='utf-8')"
     )
-    assets = AssetSpec(
+    assets = AssetConfig(
         build_commands=((sys.executable, "-c", script),), mounts=((project_root / "static" / "dist", "app/static"),)
     )
 
@@ -41,17 +41,17 @@ def test_run_asset_stage_rejects_traversal_and_failing_commands(tmp_path: Path) 
 
     with pytest.raises(VacpackIntegrityError, match="escapes staging directory"):
         run_asset_stage(
-            AssetSpec(mounts=((project_root / "dist", "../escape"),)), staging_dir, project_root=project_root
+            AssetConfig(mounts=((project_root / "dist", "../escape"),)), staging_dir, project_root=project_root
         )
 
     outside = tmp_path / "outside"
     outside.mkdir()
     with pytest.raises(VacpackIntegrityError, match="escapes project root"):
-        run_asset_stage(AssetSpec(mounts=((outside, "static"),)), staging_dir, project_root=project_root)
+        run_asset_stage(AssetConfig(mounts=((outside, "static"),)), staging_dir, project_root=project_root)
 
     with pytest.raises(VacpackError, match="Asset build command failed"):
         run_asset_stage(
-            AssetSpec(build_commands=((sys.executable, "-c", "raise SystemExit(2)"),)),
+            AssetConfig(build_commands=((sys.executable, "-c", "raise SystemExit(2)"),)),
             staging_dir,
             project_root=project_root,
         )

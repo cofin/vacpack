@@ -10,11 +10,11 @@ from pathlib import Path
 from typing import Optional, cast
 
 from vacpack.config import (
-    AssetSpec,
+    AssetConfig,
     BytecodeMode,
-    PackSpec,
-    PythonDistSpec,
-    RuntimeSpec,
+    PackConfig,
+    PythonConfig,
+    RuntimeConfig,
     SignConfig,
     SignMode,
     parse_glibc_version,
@@ -154,20 +154,20 @@ class CliApp:
         return parser
 
     @staticmethod
-    def _parse_runtimes(names: list[str], dists: list[str]) -> tuple[RuntimeSpec, ...]:
-        specs: dict[str, RuntimeSpec] = {}
+    def _parse_runtimes(names: list[str], dists: list[str]) -> tuple[RuntimeConfig, ...]:
+        specs: dict[str, RuntimeConfig] = {}
         for name in names:
-            specs[name] = RuntimeSpec(name=name)
+            specs[name] = RuntimeConfig(name=name)
         for item in dists:
             if "=" not in item:
                 msg = f"Invalid --runtime-dist value {item!r} (expected NAME=PATH)"
                 raise VacpackError(msg)
             rt_name, rt_path = item.split("=", 1)
-            specs[rt_name.strip()] = RuntimeSpec(name=rt_name.strip(), local_path=Path(rt_path.strip()))
+            specs[rt_name.strip()] = RuntimeConfig(name=rt_name.strip(), local_path=Path(rt_path.strip()))
         return tuple(specs.values())
 
     @staticmethod
-    def _parse_assets(cmds: list[str], mounts: list[str], base: Optional[AssetSpec]) -> Optional[AssetSpec]:
+    def _parse_assets(cmds: list[str], mounts: list[str], base: Optional[AssetConfig]) -> Optional[AssetConfig]:
         if not cmds and not mounts:
             return base
         parsed_cmds = tuple(tuple(shlex.split(cmd)) for cmd in cmds)
@@ -178,7 +178,7 @@ class CliApp:
                 raise VacpackError(msg)
             src_str, dst_str = entry.rsplit(":", 1)
             parsed_mounts.append((Path(src_str), dst_str))
-        return AssetSpec(
+        return AssetConfig(
             build_commands=(base.build_commands if base else ()) + parsed_cmds,
             cwd=base.cwd if base else None,
             mounts=(base.mounts if base else ()) + tuple(parsed_mounts),
@@ -186,12 +186,12 @@ class CliApp:
         )
 
     @classmethod
-    def _spec_from_pack_args(cls, args: argparse.Namespace) -> PackSpec:
-        base_spec = PackSpec.from_pyproject(args.config) if args.config is not None else None
+    def _spec_from_pack_args(cls, args: argparse.Namespace) -> PackConfig:
+        base_spec = PackConfig.from_pyproject(args.config) if args.config is not None else None
         app_name = args.app_name or (base_spec.app_name if base_spec else "")
         module = args.module if args.module is not None else (base_spec.module if base_spec else "")
-        base_py = base_spec.python if base_spec else PythonDistSpec()
-        py_spec = PythonDistSpec(
+        base_py = base_spec.python if base_spec else PythonConfig()
+        py_spec = PythonConfig(
             version=args.python_version or base_py.version,
             local_path=args.python_dist if args.python_dist is not None else base_py.local_path,
             url=args.python_url if args.python_url is not None else base_py.url,
@@ -242,7 +242,7 @@ class CliApp:
         if not app_name:
             msg = "Missing --app-name (or provide --config pyproject.toml)"
             raise VacpackError(msg)
-        return PackSpec(
+        return PackConfig(
             app_name=app_name,
             module=module,
             target=args.target,

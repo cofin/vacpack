@@ -5,7 +5,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Final, Protocol, cast
 
-from vacpack.config import PackSpec
+from vacpack.config import PackConfig
 from vacpack.exceptions import VacpackError
 from vacpack.packer import pack
 from vacpack.targets import TargetSpec
@@ -75,7 +75,7 @@ class _HatchBuilderLike(Protocol):
 
 
 class HatchBuildRunner:
-    """Bridge Hatchling builder target options onto ``PackSpec`` and ``pack()``."""
+    """Bridge Hatchling builder target options onto ``PackConfig`` and ``pack()``."""
 
     __slots__ = ()
 
@@ -96,7 +96,7 @@ class HatchBuildRunner:
         overrides: dict[str, object] = {
             key: value for key, value in target_config.items() if key not in _HATCH_TARGET_KEYS
         }
-        spec = PackSpec.from_pyproject(root, overrides=overrides)
+        spec = PackConfig.from_pyproject(root, overrides=overrides)
         target = spec.target if isinstance(spec.target, TargetSpec) else TargetSpec.resolve(spec.target)
         out_dir = Path(directory)
         out_dir.mkdir(parents=True, exist_ok=True)

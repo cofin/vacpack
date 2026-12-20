@@ -6,7 +6,7 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any, Final, Optional, Protocol, runtime_checkable
 
-from vacpack.config import PackResult, PackSpec
+from vacpack.config import PackConfig, PackResult
 from vacpack.exceptions import VacpackError
 from vacpack.targets import TargetSpec
 from vacpack.trailer import LaunchConfig
@@ -27,7 +27,7 @@ PLUGIN_ENTRYPOINT_GROUP: Final[str] = "vacpack.plugins"
 class PackContext:
     """Mutable lifecycle context passed to ``VacpackPlugin`` hooks during packaging."""
 
-    spec: PackSpec
+    config: PackConfig
     target: TargetSpec
     work_dir: Path
     staging_dir: Path
@@ -44,8 +44,8 @@ class VacpackPlugin(Protocol):
 
     name: str
 
-    def configure(self, spec: PackSpec) -> PackSpec:
-        """Transform or validate ``spec`` before staging begins."""
+    def configure(self, config: PackConfig) -> PackConfig:
+        """Transform or validate ``config`` before staging begins."""
         ...
 
     def before_stage(self, ctx: PackContext) -> None:
@@ -68,9 +68,9 @@ class BaseVacpackPlugin:
 
     name: str = "unnamed"
 
-    def configure(self, spec: PackSpec) -> PackSpec:
-        """Return ``spec`` unchanged."""
-        return spec
+    def configure(self, config: PackConfig) -> PackConfig:
+        """Return ``config`` unchanged."""
+        return config
 
     def before_stage(self, ctx: PackContext) -> None:
         """No-op pre-stage hook."""

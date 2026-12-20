@@ -171,7 +171,7 @@ split-on-trailing-comma = false
 strict-imports = true
 require-superclass = true
 require-subclass = true
-exclude-classes = "vacpack\\.(bundler:PackConfig|trailer:LaunchConfig|plugins:PackContext|config:(TargetOverride|PythonDistSpec|AssetSpec|RuntimeSpec|SignConfig|PackSpec))"
+exclude-classes = "vacpack\\.(trailer:LaunchConfig|plugins:PackContext|config:(TargetOverride|PythonConfig|AssetConfig|RuntimeConfig|SignConfig|PackConfig))"
 
 [tool.codespell]
 skip = "uv.lock,site,.git,*.tar.gz"

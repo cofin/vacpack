@@ -1,14 +1,14 @@
 # Single-File Executables
 
-`vacpack` builds standalone executables across Linux, macOS, and Windows using the high-level `PackSpec` / `pack()` API or the low-level `OnefileBundler` / `assemble_onefile()` primitives.
+`vacpack` builds standalone executables across Linux, macOS, and Windows using the high-level `PackConfig` / `pack()` API or the low-level `OnefileBundler` / `assemble_onefile()` primitives.
 
-## High-Level API (`[tool.vacpack]` or `PackSpec`)
+## High-Level API (`[tool.vacpack]` or `PackConfig`)
 
 ```python
 from pathlib import Path
-from vacpack import PackSpec, pack
+from vacpack import PackConfig, pack
 
-spec = PackSpec.from_pyproject(Path("."))
+spec = PackConfig.from_pyproject(Path("."))
 result = pack(spec)
 print(result.onefile_path, result.signed)
 ```

@@ -19,8 +19,8 @@ sources:
     resource: "repo:Makefile"
     title: "Split zuban check targets for src/py/vacpack (3.9) and tools (3.11)"
   - id: bundler
-    resource: "repo:src/py/vacpack/bundler.py::PackConfig"
-    title: "Defaulted frozen dataclass and Python 3.9 ExitStack archiving"
+    resource: "repo:src/py/vacpack/config.py::PackConfig"
+    title: "Defaulted frozen configuration dataclass"
   - id: trailer
     resource: "repo:src/py/vacpack/trailer.py::TrailerInfo"
     title: "Non-defaulted frozen dataclass with explicit __slots__"
@@ -61,5 +61,5 @@ At the same time, repository conventions forbid `from __future__ import annotati
 
 [^pyproject]: `pyproject.toml`
 [^makefile]: `Makefile`
-[^bundler]: `src/py/vacpack/bundler.py::PackConfig`
+[^bundler]: `src/py/vacpack/config.py::PackConfig`
 [^trailer]: `src/py/vacpack/trailer.py::TrailerInfo`

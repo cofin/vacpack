@@ -9,7 +9,7 @@ from typing import Optional
 from vacpack.assets import AssetStager
 from vacpack.bundler import OnefileBundler
 from vacpack.compat import CompatibilityChecker
-from vacpack.config import PackResult, PackSpec
+from vacpack.config import PackConfig, PackResult
 from vacpack.distro import DistributionStager
 from vacpack.exceptions import VacpackError
 from vacpack.plugins import PackContext, PluginRegistry, VacpackPlugin
@@ -22,16 +22,16 @@ __all__ = ("Packer", "pack")
 
 
 class Packer:
-    """Orchestrate plugin hooks, staging, archiving, and onefile assembly for a ``PackSpec``."""
+    """Orchestrate plugin hooks, staging, archiving, and onefile assembly for a ``PackConfig``."""
 
-    __slots__ = ("_plugins", "_spec")
+    __slots__ = ("_config", "_plugins")
 
-    def __init__(self, spec: PackSpec, *, plugins: Optional[Sequence[VacpackPlugin]] = None) -> None:
-        self._spec = spec.validated()
-        self._plugins = PluginRegistry.resolve(discover=self._spec.discover_plugins, explicit=plugins)
+    def __init__(self, config: PackConfig, *, plugins: Optional[Sequence[VacpackPlugin]] = None) -> None:
+        self._config = config.validated()
+        self._plugins = PluginRegistry.resolve(discover=self._config.discover_plugins, explicit=plugins)
 
     @staticmethod
-    def _default_onefile_path(spec: PackSpec, target: TargetSpec) -> Path:
+    def _default_onefile_path(spec: PackConfig, target: TargetSpec) -> Path:
         base_dir = (spec.project_dir or Path.cwd()) / "dist"
         filename = (
             spec.sidecar_filename(target)
@@ -69,18 +69,18 @@ class Packer:
                 shutil.rmtree(tmp_dir)
         return target_dir
 
-    def _configure_spec(self) -> PackSpec:
-        spec = self._spec
+    def _configure_spec(self) -> PackConfig:
+        spec = self._config
         for plugin in self._plugins:
             updated = plugin.configure(spec)
-            if not isinstance(updated, PackSpec):
-                msg = f"Plugin {plugin.name!r} configure() must return PackSpec, got {type(updated).__name__}"
+            if not isinstance(updated, PackConfig):
+                msg = f"Plugin {plugin.name!r} configure() must return PackConfig, got {type(updated).__name__}"
                 raise VacpackError(msg)
             spec = updated.validated()
         return spec
 
     def _emit_outputs(self, ctx: PackContext, bundler: OnefileBundler) -> PackResult:
-        spec = ctx.spec
+        spec = ctx.config
         target = ctx.target
         dir_path = (
             self._publish_dir_atomically(ctx.staging_dir, spec.dir_output) if spec.dir_output is not None else None
@@ -138,7 +138,7 @@ class Packer:
         )
 
     @staticmethod
-    def _should_stage_python(spec: PackSpec) -> bool:
+    def _should_stage_python(spec: PackConfig) -> bool:
         return spec.staging_dir is None and (
             spec.python.local_path is not None
             or spec.python.url is not None
@@ -148,7 +148,7 @@ class Packer:
         )
 
     def _stage_bundle(self, ctx: PackContext, effective_uv_platform: str) -> None:
-        spec = ctx.spec
+        spec = ctx.config
         target = ctx.target
         if spec.assets is not None:
             project_root = (spec.project_dir or Path.cwd()).resolve()
@@ -193,7 +193,7 @@ class Packer:
                 staging_dir.mkdir(parents=True, exist_ok=True)
 
             ctx = PackContext(
-                spec=spec,
+                config=spec,
                 target=target,
                 work_dir=work_dir,
                 staging_dir=staging_dir,
@@ -230,6 +230,6 @@ class Packer:
                 shutil.rmtree(work_dir)
 
 
-def pack(spec: PackSpec, *, plugins: Optional[Sequence[VacpackPlugin]] = None) -> PackResult:
-    """Run ``Packer(spec, plugins=plugins).run()`` and return the resulting ``PackResult``."""
-    return Packer(spec, plugins=plugins).run()
+def pack(config: PackConfig, *, plugins: Optional[Sequence[VacpackPlugin]] = None) -> PackResult:
+    """Run ``Packer(config, plugins=plugins).run()`` and return the resulting ``PackResult``."""
+    return Packer(config, plugins=plugins).run()

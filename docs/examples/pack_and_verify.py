@@ -1,13 +1,13 @@
-"""Runnable offline example: pack a staged directory via PackSpec/pack() and verify its trailer."""
+"""Runnable offline example: pack a staged directory via PackConfig/pack() and verify its trailer."""
 
 import tempfile
 from pathlib import Path
 
-from vacpack import PackSpec, pack, verify_onefile_trailer
+from vacpack import PackConfig, pack, verify_onefile_trailer
 
 
 def main() -> None:
-    """Create a staged runtime, assemble a onefile binary via PackSpec, and verify its trailer."""
+    """Create a staged runtime, assemble a onefile binary via PackConfig, and verify its trailer."""
     with tempfile.TemporaryDirectory(prefix="vacpack-example-") as tmp_str:
         root = Path(tmp_str)
         staging = root / "staging"
@@ -19,7 +19,7 @@ def main() -> None:
         launcher_path = root / "launcher"
         launcher_path.write_bytes(b"\x7fELF-EXAMPLE-LAUNCHER")
 
-        spec = PackSpec(
+        spec = PackConfig(
             app_name="demo",
             module="demo.cli",
             target="linux-x64",

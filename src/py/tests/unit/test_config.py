@@ -1,4 +1,4 @@
-"""Unit tests for class-based PackSpec, TomlReader, and [tool.vacpack] loading."""
+"""Unit tests for class-based PackConfig, TomlReader, and [tool.vacpack] loading."""
 
 import sys
 from pathlib import Path
@@ -6,12 +6,12 @@ from pathlib import Path
 import pytest
 
 from vacpack.config import (
-    PackSpec,
-    PythonDistSpec,
+    PackConfig,
+    PythonConfig,
     TargetOverride,
     TomlReader,
     format_tauri_sidecar_name,
-    load_pack_spec,
+    load_pack_config,
     parse_glibc_version,
 )
 from vacpack.exceptions import VacpackError
@@ -57,8 +57,8 @@ def test_pack_spec_from_pyproject_and_with_overrides(tmp_path: Path) -> None:
     pyproject = tmp_path / "pyproject.toml"
     pyproject.write_text(_SAMPLE_TOML, encoding="utf-8")
 
-    spec = PackSpec.from_pyproject(tmp_path)
-    assert spec == load_pack_spec(tmp_path)
+    spec = PackConfig.from_pyproject(tmp_path)
+    assert spec == load_pack_config(tmp_path)
     assert spec.app_name == "acme-app"
     assert spec.module == "acme_app.cli"
     assert spec.python.version == "3.14t"
@@ -81,18 +81,18 @@ def test_pack_spec_from_pyproject_and_with_overrides(tmp_path: Path) -> None:
 
 def test_pack_spec_validation_and_tauri_reserved_names(tmp_path: Path) -> None:
     with pytest.raises(VacpackError, match="module, python_script, or exec_relpath"):
-        PackSpec(app_name="demo").validated()
+        PackConfig(app_name="demo").validated()
 
     with pytest.raises(VacpackError, match="staging_dir cannot be combined"):
-        PackSpec(
-            app_name="demo", module="demo.cli", staging_dir=tmp_path, python=PythonDistSpec(local_path=tmp_path / "py")
+        PackConfig(
+            app_name="demo", module="demo.cli", staging_dir=tmp_path, python=PythonConfig(local_path=tmp_path / "py")
         ).validated()
 
     for bad in ("CON", "nul", "COM1.app", "bad/name", "trailing."):
         with pytest.raises(VacpackError):
             format_tauri_sidecar_name(bad, TargetSpec.resolve("windows-x64"))
 
-    direct = PackSpec(
+    direct = PackConfig(
         app_name="demo",
         module="demo.cli",
         target_overrides=(
@@ -107,7 +107,7 @@ def test_toml_reader_errors_and_unknown_keys(tmp_path: Path, monkeypatch: pytest
         '[project]\nname = "demo"\n[tool.vacpack]\nbogus_flag = true\n', encoding="utf-8"
     )
     with pytest.raises(VacpackError, match="bogus_flag"):
-        PackSpec.from_pyproject(tmp_path)
+        PackConfig.from_pyproject(tmp_path)
 
     with pytest.raises(VacpackError, match="Invalid max_glibc"):
         parse_glibc_version("not-a-version")
@@ -118,13 +118,15 @@ def test_toml_reader_errors_and_unknown_keys(tmp_path: Path, monkeypatch: pytest
 
     for bad_name in (".", ".."):
         with pytest.raises(VacpackError, match="Invalid app_name"):
-            PackSpec(app_name=bad_name, module="demo.cli").validated()
+            PackConfig(app_name=bad_name, module="demo.cli").validated()
 
     with pytest.raises(VacpackError, match="Invalid mounts value"):
-        PackSpec.from_mapping({"app_name": "demo", "module": "demo.cli", "assets": {"mounts": 123}}, base_dir=tmp_path)
+        PackConfig.from_mapping(
+            {"app_name": "demo", "module": "demo.cli", "assets": {"mounts": 123}}, base_dir=tmp_path
+        )
 
     with pytest.raises(VacpackError, match="Invalid extra_env"):
-        PackSpec.from_mapping({"app_name": "demo", "module": "demo.cli", "extra_env": ["bad"]}, base_dir=tmp_path)
+        PackConfig.from_mapping({"app_name": "demo", "module": "demo.cli", "extra_env": ["bad"]}, base_dir=tmp_path)
 
     monkeypatch.setitem(sys.modules, "tomllib", None)
     monkeypatch.setitem(sys.modules, "tomli", None)

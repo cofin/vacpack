@@ -15,7 +15,7 @@ from typing import Final, Optional
 from urllib.request import Request
 
 from vacpack.bundler import OnefileBundler
-from vacpack.config import BytecodeMode, PackSpec, PythonDistSpec
+from vacpack.config import BytecodeMode, PackConfig, PythonConfig
 from vacpack.exceptions import VacpackError, VacpackIntegrityError
 from vacpack.runtime_cache import RuntimeCache
 from vacpack.targets import PBS_RELEASE_TAG, ArtifactPin, TargetSpec
@@ -368,7 +368,7 @@ class DistributionStager:
         raise VacpackError(msg)
 
     @classmethod
-    def stage_python(cls, spec: PythonDistSpec, target: TargetSpec, staging_dir: Path) -> tuple[Path, Path]:
+    def stage_python(cls, spec: PythonConfig, target: TargetSpec, staging_dir: Path) -> tuple[Path, Path]:
         """Stage a base Python distribution into ``staging_dir / 'python'``."""
         staging_dir.mkdir(parents=True, exist_ok=True)
         python_dest = staging_dir / "python"
@@ -448,7 +448,7 @@ class DistributionStager:
 
     @staticmethod
     def _build_uv_install_cmd(
-        uv_bin: str, site_packages: Path, spec: PackSpec, effective_platform: str, python_exe: Optional[Path]
+        uv_bin: str, site_packages: Path, spec: PackConfig, effective_platform: str, python_exe: Optional[Path]
     ) -> list[str]:
         cmd = [
             uv_bin,
@@ -498,7 +498,7 @@ class DistributionStager:
         cls,
         site_packages: Path,
         target: TargetSpec,
-        spec: PackSpec,
+        spec: PackConfig,
         *,
         uv_platform: Optional[str] = None,
         python_executable: Optional[Path] = None,
@@ -575,7 +575,7 @@ def find_site_packages(python_root: Path, target: TargetSpec, python_version: st
     return DistributionStager.find_site_packages(python_root, target, python_version)
 
 
-def stage_python_distribution(spec: PythonDistSpec, target: TargetSpec, staging_dir: Path) -> tuple[Path, Path]:
+def stage_python_distribution(spec: PythonConfig, target: TargetSpec, staging_dir: Path) -> tuple[Path, Path]:
     """Stage a base Python distribution into ``staging_dir / 'python'`` and return ``(python_root, site_packages)``."""
     return DistributionStager.stage_python(spec, target, staging_dir)
 
@@ -583,7 +583,7 @@ def stage_python_distribution(spec: PythonDistSpec, target: TargetSpec, staging_
 def install_dependencies(
     site_packages: Path,
     target: TargetSpec,
-    spec: PackSpec,
+    spec: PackConfig,
     *,
     uv_platform: Optional[str] = None,
     python_executable: Optional[Path] = None,

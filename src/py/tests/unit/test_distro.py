@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from vacpack.config import PackSpec, PythonDistSpec
+from vacpack.config import PackConfig, PythonConfig
 from vacpack.distro import (
     PBS_SUPPORTED_VERSIONS,
     ArchiveExtractor,
@@ -84,14 +84,14 @@ def test_stage_python_distribution_from_local_dir_tar_and_zip(tmp_path: Path) ->
     tar_path = tmp_path / "py-linux.tar.gz"
     digest = _make_python_tar_gz(tar_path, windows=False)
     py_root, sp = stage_python_distribution(
-        PythonDistSpec(version="3.13", local_path=tar_path, sha256=digest), linux_target, tmp_path / "stage1"
+        PythonConfig(version="3.13", local_path=tar_path, sha256=digest), linux_target, tmp_path / "stage1"
     )
     assert (py_root / "bin" / "python3").is_file()
     assert sp == find_site_packages(py_root, linux_target, "3.13")
 
     with pytest.raises(VacpackIntegrityError, match="SHA-256 mismatch"):
         stage_python_distribution(
-            PythonDistSpec(version="3.13", local_path=tar_path, sha256="0" * 64), linux_target, tmp_path / "stage_bad"
+            PythonConfig(version="3.13", local_path=tar_path, sha256="0" * 64), linux_target, tmp_path / "stage_bad"
         )
 
     zip_path = tmp_path / "py-win.zip"
@@ -99,13 +99,13 @@ def test_stage_python_distribution_from_local_dir_tar_and_zip(tmp_path: Path) ->
         zf.writestr("python/python.exe", b"MZfake")
         zf.writestr("python/Lib/site-packages/.keep", b"")
     py_root_win, sp_win = stage_python_distribution(
-        PythonDistSpec(version="3.13", local_path=zip_path), win_target, tmp_path / "stage_win"
+        PythonConfig(version="3.13", local_path=zip_path), win_target, tmp_path / "stage_win"
     )
     assert (py_root_win / "python.exe").is_file()
     assert sp_win.as_posix().endswith("python/Lib/site-packages")
 
     py_root_dir, _ = stage_python_distribution(
-        PythonDistSpec(version="3.13", local_path=py_root), linux_target, tmp_path / "stage_dir"
+        PythonConfig(version="3.13", local_path=py_root), linux_target, tmp_path / "stage_dir"
     )
     assert (py_root_dir / "bin" / "python3").is_file()
 
@@ -131,7 +131,7 @@ def test_install_dependencies_constructs_uv_command_and_checks_cross_target(
     monkeypatch.setattr("vacpack.distro.subprocess.run", _fake_run)
     monkeypatch.setattr("vacpack.distro.TargetSpec.detect_host", lambda: "aarch64-apple-darwin")
 
-    spec = PackSpec(
+    spec = PackConfig(
         app_name="demo",
         module="demo.cli",
         requirements=req_file,

@@ -6,7 +6,6 @@ import hashlib
 import os
 import shutil
 import tarfile
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Optional, Union
 
@@ -18,7 +17,6 @@ from vacpack.trailer import LaunchConfig, TrailerCodec
 
 __all__ = (
     "OnefileBundler",
-    "PackConfig",
     "archive_distribution",
     "assemble_onefile",
     "check_staged_glibc",
@@ -31,16 +29,6 @@ _HASH_CHUNK_SIZE: Final[int] = 1024 * 1024
 _BIN_PARTS: Final[int] = 2
 _PYTHON_BIN_PARTS: Final[int] = 3
 _RUNTIME_BIN_PARTS: Final[int] = 4
-
-
-@dataclass(frozen=True)
-class PackConfig:
-    """Configuration for assembling a vacpack onefile binary."""
-
-    launch: LaunchConfig
-    target: TargetSpec
-    launcher_path: Optional[Path] = None
-    verify_glibc: bool = True
 
 
 class OnefileBundler:

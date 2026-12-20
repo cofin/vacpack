@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from vacpack.config import RuntimeSpec
+from vacpack.config import RuntimeConfig
 from vacpack.exceptions import VacpackError
 from vacpack.runtimes import SUPPORTED_JS_RUNTIMES, resolve_runtime_pin, stage_companion_runtimes
 from vacpack.targets import TARGET_SPECS, TargetSpec
@@ -45,7 +45,7 @@ def test_stage_companion_runtimes_from_local_archive_and_binary(tmp_path: Path) 
 
     staging = tmp_path / "staging"
     prepends = stage_companion_runtimes(
-        [RuntimeSpec(name="bun", local_path=bun_zip), RuntimeSpec(name="mytool", local_path=custom_bin)],
+        [RuntimeConfig(name="bun", local_path=bun_zip), RuntimeConfig(name="mytool", local_path=custom_bin)],
         linux_target,
         staging,
     )
@@ -54,9 +54,9 @@ def test_stage_companion_runtimes_from_local_archive_and_binary(tmp_path: Path) 
     assert (staging / "runtimes" / "mytool" / "bin" / "mytool").is_file()
 
     with pytest.raises(VacpackError, match="Invalid companion runtime name"):
-        stage_companion_runtimes([RuntimeSpec(name="../escape", local_path=custom_bin)], linux_target, staging)
+        stage_companion_runtimes([RuntimeConfig(name="../escape", local_path=custom_bin)], linux_target, staging)
 
     with pytest.raises(VacpackError, match="escapes runtime root"):
         stage_companion_runtimes(
-            [RuntimeSpec(name="bun", local_path=bun_zip, bin_relpath="../../etc/passwd")], linux_target, staging
+            [RuntimeConfig(name="bun", local_path=bun_zip, bin_relpath="../../etc/passwd")], linux_target, staging
         )

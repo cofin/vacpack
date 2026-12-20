@@ -22,7 +22,7 @@ sources:
     title: "OS-standard runtime cache tests"
   - id: test_config
     resource: "repo:src/py/tests/unit/test_config.py"
-    title: "PackSpec and TomlReader tests"
+    title: "PackConfig and TomlReader tests"
   - id: test_distro
     resource: "repo:src/py/tests/unit/test_distro.py"
     title: "Python distro and uv staging tests"

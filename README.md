@@ -37,9 +37,9 @@ hatch build -t onefile
 Or call the Python API:
 
 ```python
-from vacpack import PackSpec, pack
+from vacpack import PackConfig, pack
 
-result = pack(PackSpec.from_pyproject())
+result = pack(PackConfig.from_pyproject())
 ```
 
 Verify or sign an assembled executable:

@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from tests.conftest import build_synthetic_elf64_verneed
-from vacpack.config import PackResult, PackSpec, TargetOverride
+from vacpack.config import PackConfig, PackResult, TargetOverride
 from vacpack.exceptions import VacpackError
 from vacpack.packer import pack
 from vacpack.plugins import BaseVacpackPlugin, PackContext
@@ -18,7 +18,7 @@ class _RecordingPlugin(BaseVacpackPlugin):
     def __init__(self, events: list[str]) -> None:
         self.events = events
 
-    def configure(self, spec: PackSpec) -> PackSpec:
+    def configure(self, spec: PackConfig) -> PackConfig:
         self.events.append("configure")
         return spec
 
@@ -45,7 +45,7 @@ def test_packer_runs_plugin_lifecycle_and_emits_dir_archive_onefile(tmp_path: Pa
 
     events: list[str] = []
     plugin = _RecordingPlugin(events)
-    spec = PackSpec(
+    spec = PackConfig(
         app_name="demo",
         module="demo.cli",
         target="linux-x64",
@@ -79,7 +79,7 @@ def test_packer_honors_max_glibc_overrides_and_rejects_symlink_dir_output(tmp_pa
     launcher = tmp_path / "fake-launcher"
     launcher.write_bytes(b"\x7fELF" + b"\x00" * 64)
 
-    default_spec = PackSpec(
+    default_spec = PackConfig(
         app_name="demo",
         module="demo.cli",
         target="linux-x64",

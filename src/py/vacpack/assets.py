@@ -5,7 +5,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from vacpack.config import AssetSpec
+from vacpack.config import AssetConfig
 from vacpack.exceptions import VacpackError, VacpackIntegrityError
 
 __all__ = ("AssetStager", "run_asset_stage")
@@ -89,7 +89,7 @@ class AssetStager:
         return copied
 
     @classmethod
-    def run(cls, assets: AssetSpec, staging_dir: Path, *, project_root: Path) -> list[Path]:
+    def run(cls, assets: AssetConfig, staging_dir: Path, *, project_root: Path) -> list[Path]:
         """Execute ``assets.build_commands`` and copy filtered ``assets.mounts`` into ``staging_dir``."""
         resolved_project = project_root.resolve()
         resolved_staging = staging_dir.resolve()
@@ -119,6 +119,6 @@ class AssetStager:
         return copied
 
 
-def run_asset_stage(assets: AssetSpec, staging_dir: Path, *, project_root: Path) -> list[Path]:
+def run_asset_stage(assets: AssetConfig, staging_dir: Path, *, project_root: Path) -> list[Path]:
     """Execute ``assets.build_commands`` and copy filtered ``assets.mounts`` into ``staging_dir``."""
     return AssetStager.run(assets, staging_dir, project_root=project_root)
