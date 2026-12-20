@@ -1,60 +1,170 @@
 SHELL := /bin/bash
-.ONESHELL:
-.SHELLFLAGS := -eu -o pipefail -c
 .DEFAULT_GOAL := help
+.ONESHELL:
+.EXPORT_ALL_VARIABLES:
+MAKEFLAGS += --no-print-directory
+.SHELLFLAGS := -eu -o pipefail -c
+
+ifndef VERBOSE
+.SILENT:
+endif
+
+ifneq ($(shell grep -s -q "rodete" /etc/os-release && echo "yes"),)
+export PIP_INDEX_URL := https://pypi.org/simple
+export UV_INDEX_URL := https://pypi.org/simple
+export UV_DEFAULT_INDEX := https://pypi.org/simple
+endif
 
 GO ?= go
 UV ?= uv
 STUB_OUT_DIR ?= src/py/vacpack/_stubs
 DIST_DIR ?= dist
 TARGETS ?= linux/amd64 linux/arm64
+BUMP ?= patch
+
+BLUE := $(shell printf "\033[1;34m")
+GREEN := $(shell printf "\033[1;32m")
+RED := $(shell printf "\033[1;31m")
+YELLOW := $(shell printf "\033[1;33m")
+NC := $(shell printf "\033[0m")
+INFO := $(shell printf "$(BLUE)ℹ$(NC)")
+OK := $(shell printf "$(GREEN)✓$(NC)")
+WARN := $(shell printf "$(YELLOW)⚠$(NC)")
+ERROR := $(shell printf "$(RED)✖$(NC)")
 
 .PHONY: help
-help: ## Show available targets
-	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n\n"} /^[a-zA-Z0-9_-]+:.*?##/ { printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
+help: ## Show available Makefile targets
+	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n"} /^[a-zA-Z0-9_-]+:.*?##/ { printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2 } /^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) } ' $(MAKEFILE_LIST)
+
+##@ Setup & Environment
+
+.PHONY: setup-env
+setup-env: ## Configure environment (detects Rodete vs standard Linux/macOS)
+	@bash tools/scripts/setup-env.sh
 
 .PHONY: install
-install: ## Create virtualenv and install development dependencies
-	@$(UV) sync --dev
+install: setup-env ## Create virtualenv and install all development dependency groups
+	@echo "$(INFO) Syncing dependencies via uv..."
+	@$(UV) sync --all-groups
+	@echo "$(OK) Environment ready"
 
-.PHONY: lint
-lint: ## Run Ruff and go vet checks
-	@$(UV) run --no-sync ruff check src/py
-	@$(UV) run --no-sync ruff format --check src/py
-	@if command -v $(GO) >/dev/null 2>&1; then (cd src/go/launcher && $(GO) vet ./...); else echo "go not installed; skipping go vet"; fi
+.PHONY: destroy
+destroy: ## Remove virtualenv and uv.toml
+	@echo "$(INFO) Removing .venv and uv.toml..."
+	@rm -rf .venv uv.toml
+	@echo "$(OK) Virtualenv destroyed"
+
+.PHONY: clean
+clean: ## Remove build, test, docs, and cache artifacts
+	@echo "$(INFO) Cleaning artifacts and caches..."
+	@rm -rf $(DIST_DIR) build $(STUB_OUT_DIR) site .cache .pytest_cache .ruff_cache .mypy_cache .coverage htmlcov coverage.xml
+	@echo "$(OK) Clean complete"
+
+.PHONY: upgrade
+upgrade: ## Upgrade locked dependencies within constraints
+	@echo "$(INFO) Upgrading uv.lock..."
+	@$(UV) lock --upgrade
+	@$(UV) sync --all-groups
+	@echo "$(OK) Dependencies upgraded"
+
+.PHONY: lock
+lock: ## Refresh uv.lock without upgrading
+	@echo "$(INFO) Refreshing uv.lock..."
+	@$(UV) lock
+	@echo "$(OK) Lockfile updated"
+
+##@ Quality & Formatting
+
+.PHONY: fix
+fix: ## Auto-fix lint issues and format Python and Go sources
+	@echo "$(INFO) Auto-fixing and formatting..."
+	@$(UV) run --no-sync ruff check --fix src/py tools
+	@$(UV) run --no-sync ruff format src/py tools
+	@if command -v $(GO) >/dev/null 2>&1; then (cd src/go/launcher && $(GO) fmt ./...); else echo "$(INFO) go not installed; skipping go fmt"; fi
+	@echo "$(OK) Formatting complete"
 
 .PHONY: format
-format: ## Auto-format Python and Go sources
-	@$(UV) run --no-sync ruff check --fix src/py
-	@$(UV) run --no-sync ruff format src/py
-	@if command -v $(GO) >/dev/null 2>&1; then (cd src/go/launcher && $(GO) fmt ./...); fi
+format: fix ## Alias for fix
+
+.PHONY: lint-py
+lint-py: ## Run Ruff, format check, zuban, slotscheck, and codespell
+	@echo "$(INFO) Running Python quality checks..."
+	@$(UV) run --no-sync ruff check src/py tools
+	@$(UV) run --no-sync ruff format --check src/py tools
+	@$(UV) run --no-sync zuban check src/py/vacpack tools
+	@$(UV) run --no-sync slotscheck -m vacpack
+	@$(UV) run --no-sync codespell
+	@echo "$(OK) Python quality checks passed"
+
+.PHONY: lint-go
+lint-go: ## Run go vet on the static Go launcher (skips when go is absent)
+	@if command -v $(GO) >/dev/null 2>&1; then (cd src/go/launcher && $(GO) vet ./...); else echo "$(INFO) go not installed; skipping go vet"; fi
+
+.PHONY: lint
+lint: lint-py lint-go ## Run Python and Go lint checks
+
+.PHONY: lint-all
+lint-all: lint prek zizmor ## Run all linters, prek hooks, and GitHub Actions security audit
+
+.PHONY: type-check
+type-check: ## Run strict zuban typechecking
+	@$(UV) run --no-sync zuban check src/py/vacpack tools
 
 .PHONY: typecheck
-typecheck: ## Run strict mypy typechecking
-	@$(UV) run --no-sync mypy src/py/vacpack
+typecheck: type-check ## Alias for type-check
 
-.PHONY: test
-test: ## Run Python and Go test suites
-	@$(UV) run --no-sync pytest -q
-	@if command -v $(GO) >/dev/null 2>&1; then (cd src/go/launcher && $(GO) test -v ./...); else echo "go not installed; skipping go test"; fi
+.PHONY: slotscheck
+slotscheck: ## Verify slotted dataclass invariants
+	@$(UV) run --no-sync slotscheck -m vacpack
+
+.PHONY: prek
+prek: ## Run all prek hooks across the repository
+	@$(UV) run --no-sync prek run --all-files
+
+.PHONY: codespell
+codespell: ## Run codespell spellchecker
+	@$(UV) run --no-sync codespell
+
+.PHONY: zizmor
+zizmor: ## Audit GitHub Actions workflows and composite actions with zizmor
+	@$(UV) run --no-sync zizmor --offline .github/workflows .github/actions
+
+##@ Testing
+
+.PHONY: test-unit
+test-unit: ## Run fast Python unit test suite
+	@$(UV) run --no-sync pytest src/py/tests/unit -q --tb=short
 
 .PHONY: test-py
-test-py: ## Run Python test suite only
-	@$(UV) run --no-sync pytest -q
+test-py: ## Run all Python unit and integration tests
+	@$(UV) run --no-sync pytest src/py/tests -q --tb=short
+
+.PHONY: test-integration
+test-integration: ## Run Python integration tests
+	@$(UV) run --no-sync pytest src/py/tests/integration -q --tb=short
 
 .PHONY: test-go
-test-go: ## Run Go launcher test suite only
-	@cd src/go/launcher && $(GO) test -v ./...
+test-go: ## Run Go launcher tests (skips when go is absent)
+	@if command -v $(GO) >/dev/null 2>&1; then (cd src/go/launcher && $(GO) test -race -v ./...); else echo "$(INFO) go not installed; skipping go test"; fi
+
+.PHONY: test
+test: test-py test-go ## Run Python and Go test suites
+
+.PHONY: coverage
+coverage: ## Run Python unit tests with branch coverage report
+	@$(UV) run --no-sync pytest src/py/tests/unit --cov=vacpack --cov-report=term-missing --cov-report=html -q
+
+##@ Build & Release
 
 .PHONY: build-stubs
 build-stubs: ## Cross-compile static Go launcher stubs into src/py/vacpack/_stubs
-	@mkdir -p "$(STUB_OUT_DIR)"
-	for pair in $(TARGETS); do
-		os="$${pair%/*}"
-		arch="$${pair#*/}"
-		out="$(CURDIR)/$(STUB_OUT_DIR)/vacpack-stub-$${os}-$${arch}"
-		echo "Building $${out}"
-		(cd src/go/launcher && CGO_ENABLED=0 GOOS="$${os}" GOARCH="$${arch}" $(GO) build -trimpath -ldflags="-s -w" -o "$${out}" .)
+	@mkdir -p "$(STUB_OUT_DIR)"; \
+	for pair in $(TARGETS); do \
+		os="$${pair%/*}"; \
+		arch="$${pair#*/}"; \
+		out="$(CURDIR)/$(STUB_OUT_DIR)/vacpack-stub-$${os}-$${arch}"; \
+		echo "$(INFO) Building $${out}"; \
+		(cd src/go/launcher && CGO_ENABLED=0 GOOS="$${os}" GOARCH="$${arch}" $(GO) build -trimpath -ldflags="-s -w" -o "$${out}" .); \
 	done
 
 .PHONY: build-wheel
@@ -62,9 +172,59 @@ build-wheel: ## Build Python wheel and sdist into dist/
 	@rm -f $(DIST_DIR)/vacpack-*.whl $(DIST_DIR)/vacpack-*.tar.gz
 	@$(UV) build
 
-.PHONY: check
-check: lint typecheck test ## Run lint, typecheck, and test suites
+.PHONY: build
+build: build-stubs build-wheel ## Build static Go stubs, Python wheel, and sdist
 
-.PHONY: clean
-clean: ## Remove build artifacts and caches
-	@rm -rf $(DIST_DIR) build $(STUB_OUT_DIR) .pytest_cache .ruff_cache .mypy_cache
+.PHONY: verify-wheels
+verify-wheels: ## Verify built wheel metadata, typing markers, and absence of leaks
+	@$(UV) run --no-sync python tools/scripts/verify_wheels.py $(DIST_DIR)/vacpack-*.whl
+
+.PHONY: release-smoke
+release-smoke: ## Build distributions and smoke-test offline wheel installation
+	@$(UV) run --no-sync python tools/scripts/check_release.py
+
+.PHONY: _release-preflight
+_release-preflight:
+	@branch="$$(git rev-parse --abbrev-ref HEAD)"; \
+	if [ "$$branch" = "main" ]; then echo "$(ERROR) Releases must not run directly on main"; exit 1; fi; \
+	if [ -n "$$(git status --porcelain)" ]; then echo "$(ERROR) Working tree must be clean before release"; exit 1; fi
+
+.PHONY: pre-release
+pre-release: _release-preflight ## Preview next version bump with bump-my-version
+	@$(UV) run --no-sync bump-my-version bump --dry-run --verbose $(BUMP)
+
+.PHONY: release
+release: _release-preflight ## Bump project version with bump-my-version (set BUMP=patch|minor|major)
+	@$(UV) run --no-sync bump-my-version bump $(BUMP)
+
+##@ Documentation
+
+.PHONY: docs
+docs: ## Build and verify Zensical documentation site
+	@echo "$(INFO) Building and verifying documentation..."
+	@$(UV) run --no-sync python tools/docs/scan_public_docstrings.py
+	@$(UV) run --no-sync python tools/docs/generate_cli_docs.py --check
+	@$(UV) run --no-sync zensical build --clean
+	@$(UV) run --no-sync python tools/docs/postbuild.py
+	@$(UV) run --no-sync python tools/docs/verify_docs_artifacts.py --site-dir site
+	@echo "$(OK) Documentation built and verified"
+
+.PHONY: docs-serve
+docs-serve: ## Serve Zensical documentation site locally
+	@$(UV) run --no-sync zensical serve
+
+.PHONY: docs-clean
+docs-clean: ## Remove built documentation output
+	@rm -rf site .cache
+
+.PHONY: docs-linkcheck
+docs-linkcheck: ## Verify built documentation links and artifacts
+	@$(UV) run --no-sync python tools/docs/verify_docs_artifacts.py --site-dir site
+
+##@ Aggregate
+
+.PHONY: check
+check: lint test ## Run lint and test suites
+
+.PHONY: check-all
+check-all: lint-all test docs ## Run all linters, security checks, tests, and docs verification
