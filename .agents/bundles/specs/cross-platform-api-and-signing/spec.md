@@ -11,15 +11,15 @@ chapters:
   - ch02-distro-assets-and-runtimes
   - ch03-cross-platform-launcher
   - ch04-signing-and-ci
-current_chapter: ch03-cross-platform-launcher
-last_reviewed_chapter: ch02-distro-assets-and-runtimes
+current_chapter: ch04-signing-and-ci
+last_reviewed_chapter: ch03-cross-platform-launcher
 planning_quality: standard
 planning_degraded_reason: null
 plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 current_task: null
-last_verified_checkpoint: "29c860fd801ed4f2f0e8b465e45538c9cd5b4422"
-last_reviewed_commit: "29c860fd801ed4f2f0e8b465e45538c9cd5b4422"
+last_verified_checkpoint: "125c52a215703a91e44769c65146bf0c65f4c85b"
+last_reviewed_commit: "125c52a215703a91e44769c65146bf0c65f4c85b"
 generated:
   by: "agent:flow-spec"
   at: "2026-12-20T20:22:00Z"
@@ -143,7 +143,7 @@ Checklist (`[0/18 files documented]`):
 
 - [x] [`d195c3c`] `ch01-api-config-and-targets` — Targets, OS cache paths, `[tool.vacpack]`, `PackSpec`/`Packer`, `VacpackPlugin`, Hatch extension (`t01`–`t04`)
 - [x] [`29c860f`] `ch02-distro-assets-and-runtimes` — PBS/`--python-dist`/`uv` staging, asset hooks, `bun`/`node` runtimes, ELF/Mach-O/PE checks, CLI (`t01`–`t04`)
-- [ ] `ch03-cross-platform-launcher` — Go `UserCacheDir`, Windows lock/Job Object/tar confinement, `debug/macho` & `debug/pe` trailer reader (`t01`–`t03`, parallel with `ch02`)
+- [x] [`125c52a`] `ch03-cross-platform-launcher` — Go `UserCacheDir`, Windows lock/Job Object/tar confinement, `debug/macho` & `debug/pe` trailer reader (`t01`–`t03`)
 - [ ] `ch04-signing-and-ci` — Mach-O `__VACPACK` injector + cross-host ad-hoc signing, PE parser, signing facade, 6-launcher CI, docs & OKF sync (`t01`–`t04`)
 
 Fast chapter recovery check (`< 60s`):
@@ -154,7 +154,7 @@ uv run --no-sync ruff check src/py tools && uv run --no-sync pytest src/py/tests
 
 ## 6. Current State & Remaining Plan Snapshot
 
-Chapters 1 (`d195c3c`) and 2 (`29c860f`) are complete and reviewed. `ch03-cross-platform-launcher` is the active chapter, followed by `ch04-signing-and-ci`.
+Chapters 1 (`d195c3c`), 2 (`29c860f`), and 3 (`125c52a`) are complete and reviewed. `ch04-signing-and-ci` is the final active chapter.
 
 [^pyproject]: `pyproject.toml`
 [^targets]: `src/py/vacpack/targets.py::TARGET_SPECS`

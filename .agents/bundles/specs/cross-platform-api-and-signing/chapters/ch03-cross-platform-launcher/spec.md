@@ -5,7 +5,7 @@ chapter_id: ch03-cross-platform-launcher
 title: "Chapter 3: Cross-Platform Static Go Launcher & Format-Aware Trailer"
 description: "Extend the Go 1.24+ stdlib-only launcher for Linux, macOS, and Windows with OS-standard cache paths, Windows locking and Job Object execution, tar confinement, PATH/env wiring, and Mach-O/PE trailer reading."
 status: stable
-state: planned
+state: completed
 planning_status: complete
 depends_on_chapters:
   - ch01-api-config-and-targets
@@ -14,8 +14,8 @@ planning_degraded_reason: null
 plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 current_task: null
-last_verified_checkpoint: null
-last_reviewed_commit: null
+last_verified_checkpoint: "125c52a215703a91e44769c65146bf0c65f4c85b"
+last_reviewed_commit: "125c52a215703a91e44769c65146bf0c65f4c85b"
 generated:
   by: "agent:flow-spec"
   at: "2026-12-20T20:22:00Z"
@@ -109,9 +109,9 @@ Launcher internals documentation (`.agents/skills/go-launcher/references/launche
 
 ## 5. Implementation Plan
 
-- [ ] `ch03:t01` — Add OS-standard cache resolution, platform helpers, and `PATH`/env wiring (`tasks/t01-platform-cache-and-env.md`)
-- [ ] `ch03:t02` — Add Windows `LockFileEx`, Job Object exec, rename retry, and tar confinement (`tasks/t02-windows-lock-exec-and-tar.md`)
-- [ ] `ch03:t03` — Add `debug/macho` and `debug/pe` format-aware trailer reader (`tasks/t03-format-aware-trailer-reader.md`)
+- [x] [`125c52a`] `ch03:t01` — Add OS-standard cache resolution, platform helpers, and `PATH`/env wiring (`tasks/t01-platform-cache-and-env.md`)
+- [x] [`125c52a`] `ch03:t02` — Add Windows `LockFileEx`, Job Object exec, rename retry, and tar confinement (`tasks/t02-windows-lock-exec-and-tar.md`)
+- [x] [`125c52a`] `ch03:t03` — Add `debug/macho` and `debug/pe` format-aware trailer reader (`tasks/t03-format-aware-trailer-reader.md`)
 
 Fast chapter recovery check (`< 60s`):
 
@@ -121,7 +121,7 @@ cd src/go/launcher && go vet ./... && go test -race -v ./... && GOOS=windows GOA
 
 ## 6. Current State & Remaining Plan Snapshot
 
-Chapter 3 is approved and locked (`plan_revision: 3`). It executes in parallel with Chapter 2 after `ch01:t01` establishes the shared OS cache path contract.
+Chapter 3 is complete and independently approved (`go-launcher-reviewer`, 0 Critical / 0 Important) at commit `125c52a215703a91e44769c65146bf0c65f4c85b`.
 
 [^root_spec]: `.agents/bundles/specs/cross-platform-api-and-signing/spec.md`
 [^launcher_main]: `src/go/launcher/main.go::readTrailer`
