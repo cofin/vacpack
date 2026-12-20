@@ -2,6 +2,7 @@
 
 ## 2026-12-20
 
+- **archive**: `cross-platform-api-and-signing` — Cross-Platform Packaging, Standalone API, Companion Runtimes & Binary Signing (verified at `f4919a6`)
 - **review**: Completed full-flow independent review (`code-reviewer`, `quality-reviewer`, `go-launcher-reviewer`) over `8ff40a2..8e8adfd`; adopted all valid CI, Mach-O closed-form signature sizing, docs accuracy, and spec-sync findings at `5769e74`.
 - Approved and locked `specs/cross-platform-api-and-signing/spec.md` (`plan_revision: 3`, `status: stable`, `state: planned`) incorporating Vertebra scout refinements (offline wheelhouse, `dir_output`, `exec_relpath`/`python_script`, `${BUNDLE_ROOT}` env expansion, loader env scrubbing, `3.14t`/`3.15t` handling, sorted tar walks) and per-project/per-target `uv_platform`/`max_glibc` overrides.
 - Drafted 4-chapter, 15-task specification `specs/cross-platform-api-and-signing/spec.md` (`planning_quality: standard`, `plan_commit: 8ff40a2`) covering 8-target cross-platform packaging (Linux gnu/musl, macOS, Windows), OS-standard runtime caches, layered `PackSpec`/`Packer`/`VacpackPlugin` API, lazy Hatchling `onefile`/`vacpack` builder targets, pinned PBS/`--python-dist`/`uv` staging, asset hooks, opt-in `bun`/`node` companion runtimes, cross-platform Go launcher, and Mach-O/PE/Linux signing.
