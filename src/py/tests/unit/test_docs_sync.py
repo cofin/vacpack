@@ -22,6 +22,7 @@ _RETIRED_USER_DOC_TERMS = (
     "exec_relpath",
     "python_script",
     "no_index",
+    "wheelhouse",
     "--staging-dir",
     "staging_dir =",
 )

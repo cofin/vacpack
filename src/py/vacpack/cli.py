@@ -92,14 +92,16 @@ class CliApp:
             "--offline", action="store_true", help="Disable network downloads and pass --offline to uv."
         )
         offline.add_argument(
-            "--wheelhouse",
+            "--wheels-dir",
+            dest="wheels_dir",
+            metavar="DIR",
             action="append",
             type=Path,
             default=[],
             help="Local directory of .whl files (repeatable; auto-disables PyPI when paired with --offline).",
         )
         offline.add_argument(
-            "--no-pypi", action="store_true", help="Ignore PyPI and resolve wheels only from --wheelhouse."
+            "--no-pypi", action="store_true", help="Ignore PyPI and resolve wheels only from --wheels-dir."
         )
         offline.add_argument(
             "--require-hashes", action="store_true", help="Require SHA-256 hashes for --requirements installs."
@@ -348,7 +350,7 @@ class CliApp:
                 env_prefix=args.env_prefix if args.env_prefix is not None else base_spec.env_prefix,
                 verify_compat=not args.skip_compat_check if args.skip_compat_check else base_spec.verify_compat,
                 tauri_sidecar=args.tauri_sidecar or base_spec.tauri_sidecar,
-                wheelhouse=tuple(args.wheelhouse) if args.wheelhouse else base_spec.wheelhouse,
+                wheels_dir=tuple(args.wheels_dir) if args.wheels_dir else base_spec.wheels_dir,
                 offline=args.offline or base_spec.offline,
                 no_pypi=args.no_pypi or base_spec.no_pypi,
                 require_hashes=args.require_hashes or base_spec.require_hashes,
@@ -382,7 +384,7 @@ class CliApp:
             env_prefix=args.env_prefix or "",
             verify_compat=not args.skip_compat_check,
             tauri_sidecar=args.tauri_sidecar,
-            wheelhouse=tuple(args.wheelhouse),
+            wheels_dir=tuple(args.wheels_dir),
             offline=args.offline,
             no_pypi=args.no_pypi,
             require_hashes=args.require_hashes,

@@ -96,12 +96,14 @@ Build from the verified CPython source tree using the official `PCbuild\build.ba
 
 ## Offline & Verification Flags Explained
 
+By default, `vacpack` automatically downloads your app's dependencies from PyPI via `uv` (including cross-platform target wheels). You only need `--wheels-dir` or `--offline` when building in an air-gapped environment or installing local prebuilt `.whl` files:
+
 | Flag / TOML Key | What It Enforces |
 | :--- | :--- |
 | `--offline` (`offline = true`) | Disables network downloads in both `vacpack` (fails closed if a Python or companion runtime archive is not cached) and `uv`. |
-| `--wheelhouse` (`wheelhouse = [...]`) | Local folder(s) containing pre-downloaded `.whl` files. When paired with `--offline`, `vacpack` automatically disables PyPI lookups too. |
-| `--no-pypi` (`no_pypi = true`) | Ignores PyPI and cached PyPI index metadata in `uv`, resolving wheels strictly from `--wheelhouse` even on online machines. |
-| `--require-hashes` (`require_hashes = true`) | Verifies every package in `requirements.txt` against pinned `--hash=sha256:...` digests so even a modified wheel inside `./wheelhouse` is rejected. |
+| `--wheels-dir` (`wheels_dir = ...`) | Local folder(s) containing pre-downloaded `.whl` files (accepts a single path or list in TOML). When paired with `--offline`, `vacpack` automatically disables PyPI lookups too. |
+| `--no-pypi` (`no_pypi = true`) | Ignores PyPI and cached PyPI index metadata in `uv`, resolving wheels strictly from `--wheels-dir` even on online machines. |
+| `--require-hashes` (`require_hashes = true`) | Verifies every package in `requirements.txt` against pinned `--hash=sha256:...` digests so even a modified wheel inside `./wheels` is rejected. |
 
 ## Proving the Entire Build Chain End to End
 
@@ -121,7 +123,7 @@ Most users never touch this—`vacpack` ships all 6 static wrappers in its wheel
 
 ### 2. Pack Completely Air-Gapped (`offline = true`)
 
-Pre-populate a local wheelhouse directory and hash-pinned `requirements.txt`, and point `--python-build` at either your source-built CPython archive or a pre-downloaded `python-build-standalone` `.tar.gz`:
+Pre-populate a local `./wheels` directory and hash-pinned `requirements.txt`, and point `--python-build` at either your source-built CPython archive or a pre-downloaded `python-build-standalone` `.tar.gz`:
 
 ```bash
 uvx vacpack pack \
@@ -131,7 +133,7 @@ uvx vacpack pack \
   --python-sha256 <expected-64-hex-sha256> \
   --custom-launcher dist/vacpack-launcher-linux-amd64 \
   --requirements requirements.txt \
-  --wheelhouse ./wheelhouse \
+  --wheels-dir ./wheels \
   --offline \
   --require-hashes \
   --output dist/myapp
@@ -147,7 +149,7 @@ custom_launcher = "dist/vacpack-launcher-linux-amd64"
 offline = true
 require_hashes = true
 requirements = "requirements.txt"
-wheelhouse = ["wheelhouse"]
+wheels_dir = "wheels"
 
 [tool.vacpack.python]
 version = "3.13"
@@ -164,7 +166,7 @@ entry_point = "myapp.cli:main"
 no_pypi = true
 require_hashes = true
 requirements = "requirements.txt"
-wheelhouse = ["wheelhouse"]
+wheels_dir = "wheels"
 
 [tool.vacpack.python]
 version = "3.13"

@@ -156,7 +156,7 @@ def test_install_dependencies_constructs_uv_command_and_checks_cross_target(
         requirements=req_file,
         wheel=wheel_file,
         packages=("pyfiglet>=1.0",),
-        wheelhouse=(tmp_path / "wheelhouse",),
+        wheels_dir=(tmp_path / "wheels",),
         offline=True,
         require_hashes=True,
     )

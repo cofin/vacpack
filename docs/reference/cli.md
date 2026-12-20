@@ -33,9 +33,9 @@ usage: vacpack pack [-h] [--config CONFIG] [--project PROJECT] [--package PACKAG
                     [--requirements REQUIREMENTS] [--name NAME] [--entry-point ENTRY_POINT]
                     [--module MODULE] [--script SCRIPT] [--command COMMAND] [--target TARGET]
                     [--python PYTHON_VERSION] [--output OUTPUT] [--archive ARCHIVE]
-                    [--directory DIRECTORY] [--tauri-sidecar] [--offline]
-                    [--wheelhouse WHEELHOUSE] [--no-pypi] [--require-hashes]
-                    [--assets-cmd ASSETS_CMD] [--assets-mount ASSETS_MOUNT] [--runtime RUNTIME]
+                    [--directory DIRECTORY] [--tauri-sidecar] [--offline] [--wheels-dir DIR]
+                    [--no-pypi] [--require-hashes] [--assets-cmd ASSETS_CMD]
+                    [--assets-mount ASSETS_MOUNT] [--runtime RUNTIME]
                     [--runtime-path RUNTIME_PATH] [--python-build PYTHON_BUILD]
                     [--python-url PYTHON_URL] [--python-sha256 PYTHON_SHA256]
                     [--custom-launcher CUSTOM_LAUNCHER] [--bundle-dir BUNDLE_DIR]
@@ -73,10 +73,9 @@ Target & Outputs:
 
 Offline & Verification:
   --offline             Disable network downloads and pass --offline to uv.
-  --wheelhouse WHEELHOUSE
-                        Local directory of .whl files (repeatable; auto-disables PyPI when paired
+  --wheels-dir DIR      Local directory of .whl files (repeatable; auto-disables PyPI when paired
                         with --offline).
-  --no-pypi             Ignore PyPI and resolve wheels only from --wheelhouse.
+  --no-pypi             Ignore PyPI and resolve wheels only from --wheels-dir.
   --require-hashes      Require SHA-256 hashes for --requirements installs.
 
 Assets & Companion Runtimes:

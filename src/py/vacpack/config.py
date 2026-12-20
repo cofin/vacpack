@@ -344,7 +344,7 @@ class PackConfig:
         "verify_compat",
         "wheel",
         "wheel_platform",
-        "wheelhouse",
+        "wheels_dir",
         "working_dir",
     })
 
@@ -376,7 +376,7 @@ class PackConfig:
     tauri_sidecar: bool = False
     discover_plugins: bool = True
     allow_source: bool = False
-    wheelhouse: tuple[Path, ...] = ()
+    wheels_dir: tuple[Path, ...] = ()
     offline: bool = False
     no_pypi: bool = False
     require_hashes: bool = False
@@ -391,7 +391,7 @@ class PackConfig:
     def effective_no_pypi(self) -> bool:
         """Return whether PyPI lookups should be disabled for ``uv`` dependency resolution."""
         return self.no_pypi or (
-            self.offline and bool(self.wheelhouse) and not self.index_url and not self.extra_index_urls
+            self.offline and bool(self.wheels_dir) and not self.index_url and not self.extra_index_urls
         )
 
     @staticmethod
@@ -426,6 +426,19 @@ class PackConfig:
                 TargetOverride.from_mapping(cfg, section=f"[tool.vacpack.targets.{triple}]"),
             ))
         return tuple(overrides)
+
+    @staticmethod
+    def _parse_wheels_dir(raw_value: object, base_dir: Path) -> tuple[Path, ...]:
+        if raw_value is None:
+            return ()
+        if isinstance(raw_value, str):
+            entries: tuple[object, ...] = (raw_value,) if raw_value.strip() else ()
+        elif isinstance(raw_value, (list, tuple)):
+            entries = tuple(raw_value)
+        else:
+            msg = f"Invalid wheels_dir value in [tool.vacpack]: {type(raw_value).__name__}"
+            raise VacpackError(msg)
+        return tuple(p if p.is_absolute() else (base_dir / p) for p in (Path(str(x)) for x in entries))
 
     @staticmethod
     def _infer_project_entry_point(project_table: Mapping[str, Any], name: str) -> str:
@@ -491,9 +504,7 @@ class PackConfig:
 
         target_overrides = cls._parse_target_overrides(data.get("targets"))
         extra_env = cls._parse_extra_env(data.get("extra_env", {}))
-        wheelhouse = tuple(
-            p if p.is_absolute() else (base_dir / p) for p in (Path(str(x)) for x in data.get("wheelhouse", ()))
-        )
+        wheels_dir = cls._parse_wheels_dir(data.get("wheels_dir"), base_dir)
         max_glibc = parse_glibc_version(data["max_glibc"]) if data.get("max_glibc") is not None else None
 
         return cls(
@@ -525,7 +536,7 @@ class PackConfig:
             tauri_sidecar=bool(data.get("tauri_sidecar", False)),
             discover_plugins=bool(data.get("discover_plugins", True)),
             allow_source=bool(data.get("allow_source", False)),
-            wheelhouse=wheelhouse,
+            wheels_dir=wheels_dir,
             offline=bool(data.get("offline", False)),
             no_pypi=bool(data.get("no_pypi", False)),
             require_hashes=bool(data.get("require_hashes", False)),

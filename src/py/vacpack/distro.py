@@ -487,7 +487,7 @@ class DistributionStager:
             cmd.extend(["--index-url", spec.index_url])
         for extra_url in spec.extra_index_urls:
             cmd.extend(["--extra-index-url", extra_url])
-        for link_dir in spec.wheelhouse:
+        for link_dir in spec.wheels_dir:
             cmd.extend(["--find-links", str(link_dir)])
         if spec.requirements is not None:
             cmd.extend(["-r", str(spec.requirements.resolve())])
@@ -502,14 +502,14 @@ class DistributionStager:
         *,
         offline: bool,
         no_pypi: bool = False,
-        wheelhouse: Sequence[Path] = (),
+        wheels_dir: Sequence[Path] = (),
     ) -> Path:
         build_cmd = [uv_bin, "build", "--wheel", "--out-dir", str(out_dir), str(project_dir.resolve())]
         if offline:
             build_cmd.append("--offline")
         if no_pypi:
             build_cmd.append("--no-index")
-        for link_dir in wheelhouse:
+        for link_dir in wheels_dir:
             build_cmd.extend(["--find-links", str(link_dir)])
         cls._run_uv(build_cmd)
         built_wheels = sorted(out_dir.glob("*.whl"))
@@ -545,7 +545,7 @@ class DistributionStager:
         if spec.allow_source and not is_native:
             msg = (
                 f"allow_source=True is not supported when cross-targeting {target.target_triple} "
-                f"from host {host_triple or 'unknown'}. Pass target wheels via --wheelhouse or build natively."
+                f"from host {host_triple or 'unknown'}. Pass target wheels via --wheels-dir or build natively."
             )
             raise VacpackError(msg)
 
@@ -560,7 +560,7 @@ class DistributionStager:
                     Path(tmp_wheel_dir.name),
                     offline=spec.offline,
                     no_pypi=spec.effective_no_pypi,
-                    wheelhouse=spec.wheelhouse,
+                    wheels_dir=spec.wheels_dir,
                 )
             if wheel_to_install is not None:
                 cls._validate_wheel_target_compatibility(wheel_to_install, target)

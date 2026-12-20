@@ -164,8 +164,8 @@ class Packer:
                 f"Windows executable output '{output_target.name}' does not end with '.exe'; "
                 "Windows requires a '.exe' suffix to run directly."
             )
-        if spec.offline and not spec.wheelhouse and (spec.project or spec.requirements or spec.packages):
-            warnings.append("Offline mode is enabled without --wheelhouse; uv will rely on its ambient local cache.")
+        if spec.offline and not spec.wheels_dir and (spec.project or spec.requirements or spec.packages):
+            warnings.append("Offline mode is enabled without --wheels-dir; uv will rely on its ambient local cache.")
         return tuple(warnings)
 
     def _emit_outputs(

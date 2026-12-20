@@ -30,7 +30,7 @@ wheel_platform = "x86_64-manylinux_2_34"
 max_glibc = "2.34"
 compile_bytecode = "checked-hash"
 offline = true
-wheelhouse = ["wheels"]
+wheels_dir = ["wheels"]
 path_prepend = ["runtimes/bun/bin"]
 extra_env = { APP_ENV = "prod" }
 
@@ -65,7 +65,7 @@ def test_pack_spec_from_pyproject_and_with_overrides(tmp_path: Path) -> None:
     assert spec.python.version == "3.14t"
     assert spec.compile_bytecode == "checked-hash"
     assert spec.offline is True
-    assert spec.wheelhouse == (tmp_path / "wheels",)
+    assert spec.wheels_dir == (tmp_path / "wheels",)
     assert spec.effective_no_pypi is True
     assert spec.assets is not None
     assert spec.assets.build_commands == (("bun", "run", "build"),)
@@ -123,9 +123,11 @@ def test_pack_spec_validation_and_tauri_reserved_names(tmp_path: Path) -> None:
     assert direct.effective_target_settings(TargetSpec.resolve("linux-x64")) == ("x86_64-manylinux_2_17", (2, 17))
 
     pkg_cfg = PackConfig.from_mapping(
-        {"name": "demo", "module": "demo", "packages": ["pyfiglet>=1.0", "rich"]}, base_dir=tmp_path
+        {"name": "demo", "module": "demo", "packages": ["pyfiglet>=1.0", "rich"], "wheels_dir": "local-wheels"},
+        base_dir=tmp_path,
     )
     assert pkg_cfg.packages == ("pyfiglet>=1.0", "rich")
+    assert pkg_cfg.wheels_dir == (tmp_path / "local-wheels",)
 
 
 def test_toml_reader_errors_and_unknown_keys(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
