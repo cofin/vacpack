@@ -223,7 +223,7 @@ Progress: `[0/15 files documented]`
 
 - [x] [c3af897] `ch01-package-and-tests` — Python Package Hygiene & Canonical Test Layout (chapters/ch01-package-and-tests/spec.md)
   - Fast Chapter Check: `uv run --no-sync ruff check src/py && uv run --no-sync pytest src/py/tests/unit -q --tb=short`
-- [x] `ch02-tooling-and-quality` — Zuban Quality Stack, Tools & Rodete Makefile (chapters/ch02-tooling-and-quality/spec.md)
+- [x] [ed92e1a] `ch02-tooling-and-quality` — Zuban Quality Stack, Tools & Rodete Makefile (chapters/ch02-tooling-and-quality/spec.md)
   - Fast Chapter Check: `uv run --no-sync ruff check src/py tools && uv run --no-sync zuban check src/py/vacpack tools && uv run --no-sync slotscheck -m vacpack && uv run --no-sync pytest src/py/tests/unit -q --tb=short`
 - [ ] `ch03-docs-and-ci` — Zensical Docs, Hardened CI & OKF Knowledge Sync (chapters/ch03-docs-and-ci/spec.md)
   - Fast Chapter Check: `uv run --no-sync python tools/docs/scan_public_docstrings.py && uv run --no-sync python tools/docs/generate_cli_docs.py --check && uv run --no-sync zensical build --clean && uv run --no-sync python tools/docs/postbuild.py && uv run --no-sync python tools/docs/verify_docs_artifacts.py --site-dir site && uv run --no-sync zizmor .github/workflows .github/actions && flow okf validate --json`
