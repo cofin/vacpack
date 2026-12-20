@@ -11,11 +11,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
 	"strings"
-	"syscall"
 )
 
 const (
@@ -37,6 +38,11 @@ var baseScrubbedEnvKeys = []string{
 	"PYTHONPLATLIBDIR",
 	"PYTHONOPTIMIZE",
 	"PYTHONBREAKPOINT",
+	"VIRTUAL_ENV",
+	"LD_LIBRARY_PATH",
+	"LD_PRELOAD",
+	"DYLD_LIBRARY_PATH",
+	"DYLD_INSERT_LIBRARIES",
 }
 
 var systemCABundles = []string{
@@ -48,19 +54,54 @@ var systemCABundles = []string{
 }
 
 type launchConfig struct {
-	AppName         string `json:"app_name"`
-	PythonModule    string `json:"python_module"`
-	PythonMinor     string `json:"python_minor"`
-	EnvPrefix       string `json:"env_prefix"`
-	PythonRelpath   string `json:"python_relpath,omitempty"`
-	ExtensionSubdir string `json:"extension_subdir,omitempty"`
+	AppName         string            `json:"app_name"`
+	PythonModule    string            `json:"python_module"`
+	PythonMinor     string            `json:"python_minor"`
+	EnvPrefix       string            `json:"env_prefix"`
+	PythonRelpath   string            `json:"python_relpath,omitempty"`
+	ExtensionSubdir string            `json:"extension_subdir,omitempty"`
+	PathPrepend     []string          `json:"path_prepend,omitempty"`
+	Env             map[string]string `json:"env,omitempty"`
+	PythonScript    string            `json:"python_script,omitempty"`
+	ExecRelpath     string            `json:"exec_relpath,omitempty"`
+	WorkingDir      string            `json:"working_dir,omitempty"`
+	PythonPath      []string          `json:"python_path,omitempty"`
+}
+
+func validateRelBundlePath(raw, fieldName string, allowEmpty bool) (string, error) {
+	if raw == "" {
+		if allowEmpty {
+			return "", nil
+		}
+		return "", fmt.Errorf("empty %s path", fieldName)
+	}
+	if strings.HasPrefix(raw, "/") || strings.ContainsAny(raw, "\\:\x00") {
+		return "", fmt.Errorf("invalid %s path %q", fieldName, raw)
+	}
+	var cleaned []string
+	for _, seg := range strings.Split(raw, "/") {
+		if seg == "" || seg == "." {
+			continue
+		}
+		if seg == ".." {
+			return "", fmt.Errorf("escaping %s path %q", fieldName, raw)
+		}
+		cleaned = append(cleaned, seg)
+	}
+	if len(cleaned) == 0 {
+		return "", fmt.Errorf("invalid %s path %q", fieldName, raw)
+	}
+	return strings.Join(cleaned, "/"), nil
 }
 
 func (c launchConfig) normalize() (launchConfig, error) {
-	if c.AppName == "" || strings.ContainsAny(c.AppName, "/\\ \t\r\n") {
+	if c.AppName == "" || c.AppName == "." || c.AppName == ".." || strings.ContainsAny(c.AppName, "/\\ \t\r\n") {
 		return c, fmt.Errorf("invalid app_name %q", c.AppName)
 	}
-	if c.PythonModule == "" || strings.ContainsAny(c.PythonModule, " \t\r\n") {
+	if c.PythonModule == "" && c.PythonScript == "" && c.ExecRelpath == "" {
+		return c, errors.New("launch config requires at least one of python_module, python_script, or exec_relpath")
+	}
+	if c.PythonModule != "" && strings.ContainsAny(c.PythonModule, " \t\r\n") {
 		return c, fmt.Errorf("invalid python_module %q", c.PythonModule)
 	}
 	if c.PythonMinor == "" {
@@ -74,6 +115,36 @@ func (c launchConfig) normalize() (launchConfig, error) {
 	}
 	if c.ExtensionSubdir == "" {
 		c.ExtensionSubdir = filepath.ToSlash(filepath.Join("python", "share", c.AppName, "extensions"))
+	}
+
+	var err error
+	if c.PythonScript, err = validateRelBundlePath(c.PythonScript, "python_script", true); err != nil {
+		return c, err
+	}
+	if c.ExecRelpath, err = validateRelBundlePath(c.ExecRelpath, "exec_relpath", true); err != nil {
+		return c, err
+	}
+	if c.WorkingDir, err = validateRelBundlePath(c.WorkingDir, "working_dir", true); err != nil {
+		return c, err
+	}
+	for i, item := range c.PathPrepend {
+		norm, err := validateRelBundlePath(item, "path_prepend", false)
+		if err != nil {
+			return c, err
+		}
+		c.PathPrepend[i] = norm
+	}
+	for i, item := range c.PythonPath {
+		norm, err := validateRelBundlePath(item, "python_path", false)
+		if err != nil {
+			return c, err
+		}
+		c.PythonPath[i] = norm
+	}
+	for k := range c.Env {
+		if k == "" || strings.ContainsAny(k, "=\x00") {
+			return c, fmt.Errorf("invalid env key %q", k)
+		}
 	}
 	return c, nil
 }
@@ -91,13 +162,17 @@ type trailer struct {
 
 func readTrailer(r io.ReaderAt, fileSize int64) (trailer, error) {
 	var parsed trailer
+	regionStart, regionEnd, err := locateTrailerBounds(r, fileSize)
+	if err != nil {
+		return parsed, err
+	}
 	minSize := int64(trailerSize + configLenSize)
-	if fileSize < minSize {
+	if regionEnd < regionStart || regionEnd-regionStart < minSize {
 		return parsed, fmt.Errorf("executable too small (%d bytes) for payload trailer", fileSize)
 	}
 
 	var buf [trailerSize]byte
-	trailerStart := fileSize - trailerSize
+	trailerStart := regionEnd - trailerSize
 	if _, err := r.ReadAt(buf[:], trailerStart); err != nil {
 		return parsed, fmt.Errorf("read trailer: %w", err)
 	}
@@ -113,7 +188,8 @@ func readTrailer(r io.ReaderAt, fileSize int64) (trailer, error) {
 		return parsed, fmt.Errorf("read config length: %w", err)
 	}
 	configSize := uint64(binary.LittleEndian.Uint32(lenBuf[:]))
-	if configSize == 0 || configSize > maxConfigSize || configSize > uint64(configLenStart) {
+	availForConfig := uint64(configLenStart - regionStart)
+	if configSize == 0 || configSize > maxConfigSize || configSize > availForConfig {
 		return parsed, fmt.Errorf("invalid config size %d (file size %d)", configSize, fileSize)
 	}
 
@@ -126,40 +202,60 @@ func readTrailer(r io.ReaderAt, fileSize int64) (trailer, error) {
 	if err := json.Unmarshal(configBytes, &cfg); err != nil {
 		return parsed, fmt.Errorf("decode config json: %w", err)
 	}
-	cfg, err := cfg.normalize()
+	cfg, err = cfg.normalize()
 	if err != nil {
 		return parsed, fmt.Errorf("invalid launch config: %w", err)
 	}
 	parsed.Config = cfg
 
-	if parsed.PayloadSize == 0 || parsed.PayloadSize > uint64(configStart) {
+	availForPayload := uint64(configStart - regionStart)
+	if parsed.PayloadSize == 0 || parsed.PayloadSize > availForPayload {
 		return parsed, fmt.Errorf("invalid payload size %d (file size %d)", parsed.PayloadSize, fileSize)
 	}
 	parsed.PayloadOffset = configStart - int64(parsed.PayloadSize)
 	return parsed, nil
 }
 
-func resolveRuntimeBase(cfg launchConfig, getenv func(string) string, userHomeDir func() (string, error)) (string, error) {
+func resolveRuntimeBase(
+	cfg launchConfig,
+	getenv func(string) string,
+	userCacheDir func() (string, error),
+	userHomeDir func() (string, error),
+) (string, error) {
 	envKey := cfg.envKey("RUNTIME_HOME")
 	raw := strings.TrimSpace(getenv(envKey))
-	if raw == "" || raw == "~" || strings.HasPrefix(raw, "~/") {
-		homeDir, err := userHomeDir()
+	if raw != "" {
+		if raw == "~" || strings.HasPrefix(raw, "~/") || strings.HasPrefix(raw, `~\`) {
+			homeDir, err := userHomeDir()
+			if err != nil {
+				return "", fmt.Errorf("resolve home directory: %w", err)
+			}
+			if raw == "~" {
+				return filepath.Clean(homeDir), nil
+			}
+			return filepath.Clean(filepath.Join(homeDir, filepath.FromSlash(strings.ReplaceAll(raw[2:], `\`, "/")))), nil
+		}
+		abs, err := filepath.Abs(raw)
 		if err != nil {
-			return "", fmt.Errorf("resolve home directory: %w", err)
+			return "", fmt.Errorf("resolve %s %q: %w", envKey, raw, err)
 		}
-		if raw == "" {
-			return filepath.Clean(filepath.Join(homeDir, "."+cfg.AppName, "runtime")), nil
-		}
-		if raw == "~" {
-			return filepath.Clean(homeDir), nil
-		}
-		return filepath.Clean(filepath.Join(homeDir, raw[2:])), nil
+		return abs, nil
 	}
-	abs, err := filepath.Abs(raw)
+
+	if cacheDir, err := userCacheDir(); err == nil && strings.TrimSpace(cacheDir) != "" {
+		return filepath.Clean(filepath.Join(cacheDir, cfg.AppName, "runtime")), nil
+	}
+	homeDir, err := userHomeDir()
 	if err != nil {
-		return "", fmt.Errorf("resolve %s %q: %w", envKey, raw, err)
+		return "", fmt.Errorf("resolve home directory: %w", err)
 	}
-	return abs, nil
+	if runtime.GOOS == "windows" {
+		return filepath.Clean(filepath.Join(homeDir, "AppData", "Local", cfg.AppName, "runtime")), nil
+	}
+	if runtime.GOOS == "darwin" {
+		return filepath.Clean(filepath.Join(homeDir, "Library", "Caches", cfg.AppName, "runtime")), nil
+	}
+	return filepath.Clean(filepath.Join(homeDir, ".cache", cfg.AppName, "runtime")), nil
 }
 
 func pythonBinaryPath(cfg launchConfig, targetDir string) string {
@@ -171,11 +267,15 @@ func isCacheReady(cfg launchConfig, targetDir string) bool {
 	if err != nil || !markerInfo.Mode().IsRegular() {
 		return false
 	}
-	pyInfo, err := os.Stat(pythonBinaryPath(cfg, targetDir))
-	if err != nil || !pyInfo.Mode().IsRegular() {
+	targetBin := pythonBinaryPath(cfg, targetDir)
+	if cfg.ExecRelpath != "" {
+		targetBin = filepath.Join(targetDir, cfg.AppName, filepath.FromSlash(cfg.ExecRelpath))
+	}
+	pyInfo, err := os.Stat(targetBin)
+	if err != nil {
 		return false
 	}
-	return pyInfo.Mode().Perm()&0o111 != 0
+	return isExecutableFile(pyInfo)
 }
 
 func ensureExtracted(exeFile io.ReaderAt, t trailer, baseDir string) (string, error) {
@@ -270,10 +370,10 @@ func ensureExtracted(exeFile io.ReaderAt, t trailer, baseDir string) (string, er
 		}
 
 		if !isCacheReady(t.Config, stagingDir) {
-			return fmt.Errorf("extracted runtime missing executable python at %s", pythonBinaryPath(t.Config, targetDir))
+			return fmt.Errorf("extracted runtime missing executable at %s", pythonBinaryPath(t.Config, targetDir))
 		}
 
-		if err := os.Rename(stagingDir, targetDir); err != nil {
+		if err := renameDirWithRetry(stagingDir, targetDir); err != nil {
 			return fmt.Errorf("promote runtime directory %s: %w", targetDir, err)
 		}
 		cleanupStaging = false
@@ -285,310 +385,20 @@ func ensureExtracted(exeFile io.ReaderAt, t trailer, baseDir string) (string, er
 	return targetDir, nil
 }
 
-func isWithinDir(baseDir, candidate string) bool {
-	rel, err := filepath.Rel(baseDir, candidate)
-	if err != nil {
-		return false
-	}
-	if rel == "." {
-		return true
-	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-}
-
-func safeJoinWithin(baseDir, rawName string) (string, error) {
-	if rawName == "" || strings.ContainsRune(rawName, 0) || strings.ContainsRune(rawName, '\\') {
-		return "", fmt.Errorf("invalid tar entry name %q", rawName)
-	}
-	if strings.HasPrefix(rawName, "/") || filepath.IsAbs(rawName) {
-		return "", fmt.Errorf("refusing absolute tar path %q", rawName)
-	}
-	trimmed := strings.TrimSuffix(rawName, "/")
-	if trimmed == "." {
-		return baseDir, nil
-	}
-	for _, seg := range strings.Split(trimmed, "/") {
-		if seg == ".." {
-			return "", fmt.Errorf("refusing traversal tar path %q", rawName)
-		}
-	}
-	joined := filepath.Clean(filepath.Join(baseDir, filepath.FromSlash(trimmed)))
-	if !isWithinDir(baseDir, joined) {
-		return "", fmt.Errorf("refusing escaping tar path %q", rawName)
-	}
-	return joined, nil
-}
-
-func ensureRealDirWithin(rootDir, absTarget string, mode fs.FileMode, create bool) error {
-	rel, err := filepath.Rel(rootDir, absTarget)
-	if err != nil {
-		return fmt.Errorf("resolve relative directory %s: %w", absTarget, err)
-	}
-	if rel == "." {
-		return nil
-	}
-	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return fmt.Errorf("refusing directory outside staging root: %s", absTarget)
-	}
-	cur := rootDir
-	for _, part := range strings.Split(rel, string(filepath.Separator)) {
-		if part == "" || part == "." {
-			continue
-		}
-		cur = filepath.Join(cur, part)
-		info, lstatErr := os.Lstat(cur)
-		if lstatErr == nil {
-			if info.Mode()&os.ModeSymlink != 0 {
-				return fmt.Errorf("refusing symlink in directory path %s", cur)
-			}
-			if !info.IsDir() {
-				return fmt.Errorf("non-directory component in path %s", cur)
-			}
-			continue
-		}
-		if !errors.Is(lstatErr, os.ErrNotExist) {
-			return fmt.Errorf("stat directory %s: %w", cur, lstatErr)
-		}
-		if !create {
-			return fmt.Errorf("missing directory %s: %w", cur, lstatErr)
-		}
-		if mkErr := os.Mkdir(cur, mode); mkErr != nil {
-			return fmt.Errorf("create directory %s: %w", cur, mkErr)
-		}
-	}
-	resolved, err := filepath.EvalSymlinks(absTarget)
-	if err != nil {
-		return fmt.Errorf("verify directory %s: %w", absTarget, err)
-	}
-	if !isWithinDir(rootDir, resolved) {
-		return fmt.Errorf("refusing escaped directory %s", absTarget)
-	}
-	return nil
-}
-
-func removeExisting(rootHandle *os.Root, relSlash string) error {
-	if err := rootHandle.Remove(relSlash); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("remove existing entry %s: %w", relSlash, err)
-	}
-	return nil
-}
-
-func verifySymlinkWithin(realDest, symlinkPath string) error {
-	const maxHops = 40
-	target, err := os.Readlink(symlinkPath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.EINVAL) {
-			return nil
-		}
-		return fmt.Errorf("read symlink %s: %w", symlinkPath, err)
-	}
-	if strings.HasPrefix(target, "/") || strings.ContainsRune(target, '\\') {
-		return fmt.Errorf("refusing invalid or absolute symlink target %s -> %q", symlinkPath, target)
-	}
-	cur := filepath.Dir(symlinkPath)
-	pending := strings.Split(target, "/")
-	hops := 1
-	for len(pending) > 0 {
-		seg := pending[0]
-		pending = pending[1:]
-		if seg == "" || seg == "." {
-			continue
-		}
-		if seg == ".." {
-			if cur == realDest {
-				return fmt.Errorf("refusing symlink resolving outside root %s -> %q", symlinkPath, target)
-			}
-			cur = filepath.Dir(cur)
-			if !isWithinDir(realDest, cur) {
-				return fmt.Errorf("refusing symlink resolving outside root %s -> %q", symlinkPath, target)
-			}
-			continue
-		}
-		next := filepath.Join(cur, seg)
-		info, lstatErr := os.Lstat(next)
-		if lstatErr != nil {
-			if errors.Is(lstatErr, os.ErrNotExist) || errors.Is(lstatErr, syscall.ENOTDIR) {
-				cur = next
-				continue
-			}
-			return fmt.Errorf("stat symlink component %s: %w", next, lstatErr)
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			hops++
-			if hops > maxHops {
-				return fmt.Errorf("refusing symlink loop at %s", symlinkPath)
-			}
-			subTarget, readErr := os.Readlink(next)
-			if readErr != nil {
-				return fmt.Errorf("read symlink %s: %w", next, readErr)
-			}
-			if strings.HasPrefix(subTarget, "/") || strings.ContainsRune(subTarget, '\\') {
-				return fmt.Errorf("refusing invalid or absolute symlink target %s -> %q", next, subTarget)
-			}
-			pending = append(strings.Split(subTarget, "/"), pending...)
-			continue
-		}
-		cur = next
-	}
-	if !isWithinDir(realDest, cur) {
-		return fmt.Errorf("refusing symlink resolving outside root %s -> %q", symlinkPath, target)
-	}
-	return nil
-}
-
-func extractTarSafely(tr *tar.Reader, destDir string) error {
-	absDest, err := filepath.Abs(destDir)
-	if err != nil {
-		return fmt.Errorf("resolve staging directory: %w", err)
-	}
-	realDest, err := filepath.EvalSymlinks(absDest)
-	if err != nil {
-		return fmt.Errorf("canonicalize staging directory: %w", err)
-	}
-	rootHandle, err := os.OpenRoot(realDest)
-	if err != nil {
-		return fmt.Errorf("open staging root: %w", err)
-	}
-	defer rootHandle.Close()
-
-	var createdSymlinks []string
-	for {
-		hdr, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return fmt.Errorf("read tar entry: %w", err)
-		}
-
-		switch hdr.Typeflag {
-		case tar.TypeXHeader, tar.TypeXGlobalHeader, tar.TypeGNULongName, tar.TypeGNULongLink:
-			continue
-		}
-
-		targetPath, err := safeJoinWithin(realDest, hdr.Name)
-		if err != nil {
-			return err
-		}
-		relPath, err := filepath.Rel(realDest, targetPath)
-		if err != nil {
-			return fmt.Errorf("resolve relative entry path %s: %w", targetPath, err)
-		}
-		relSlash := filepath.ToSlash(relPath)
-
-		switch hdr.Typeflag {
-		case tar.TypeDir:
-			mode := fs.FileMode((hdr.Mode & 0o777) | 0o700)
-			if err := ensureRealDirWithin(realDest, targetPath, mode, true); err != nil {
-				return err
-			}
-		case tar.TypeReg:
-			if targetPath == realDest {
-				return errors.New("refusing regular file at archive root")
-			}
-			if err := ensureRealDirWithin(realDest, filepath.Dir(targetPath), 0o755, true); err != nil {
-				return fmt.Errorf("create parent directory for %s: %w", targetPath, err)
-			}
-			mode := fs.FileMode(hdr.Mode & 0o777)
-			if mode == 0 {
-				mode = 0o644
-			}
-			if err := removeExisting(rootHandle, relSlash); err != nil {
-				return err
-			}
-			out, err := rootHandle.OpenFile(relSlash, os.O_CREATE|os.O_WRONLY|os.O_EXCL, mode)
-			if err != nil {
-				return fmt.Errorf("create file %s: %w", targetPath, err)
-			}
-			_, copyErr := io.Copy(out, tr)
-			chmodErr := out.Chmod(mode)
-			closeErr := out.Close()
-			if copyErr != nil {
-				return fmt.Errorf("write file %s: %w", targetPath, copyErr)
-			}
-			if chmodErr != nil {
-				return fmt.Errorf("chmod file %s: %w", targetPath, chmodErr)
-			}
-			if closeErr != nil {
-				return fmt.Errorf("close file %s: %w", targetPath, closeErr)
-			}
-		case tar.TypeSymlink:
-			if targetPath == realDest {
-				return errors.New("refusing symlink at archive root")
-			}
-			if hdr.Linkname == "" || strings.ContainsRune(hdr.Linkname, 0) || strings.ContainsRune(hdr.Linkname, '\\') || strings.HasPrefix(hdr.Linkname, "/") || filepath.IsAbs(hdr.Linkname) {
-				return fmt.Errorf("refusing invalid or absolute symlink target %q -> %q", hdr.Name, hdr.Linkname)
-			}
-			if err := ensureRealDirWithin(realDest, filepath.Dir(targetPath), 0o755, true); err != nil {
-				return fmt.Errorf("create parent directory for symlink %s: %w", targetPath, err)
-			}
-			realParent, err := filepath.EvalSymlinks(filepath.Dir(targetPath))
-			if err != nil || !isWithinDir(realDest, realParent) {
-				return fmt.Errorf("refusing symlink with escaped parent %q", hdr.Name)
-			}
-			linkDest := filepath.Clean(filepath.Join(realParent, filepath.FromSlash(hdr.Linkname)))
-			if !isWithinDir(realDest, linkDest) {
-				return fmt.Errorf("refusing escaping symlink target %q -> %q", hdr.Name, hdr.Linkname)
-			}
-			if err := removeExisting(rootHandle, relSlash); err != nil {
-				return err
-			}
-			if err := os.Symlink(hdr.Linkname, targetPath); err != nil {
-				return fmt.Errorf("create symlink %s: %w", targetPath, err)
-			}
-			if err := verifySymlinkWithin(realDest, targetPath); err != nil {
-				_ = rootHandle.Remove(relSlash)
-				return err
-			}
-			createdSymlinks = append(createdSymlinks, targetPath)
-		case tar.TypeLink:
-			if targetPath == realDest {
-				return errors.New("refusing hardlink at archive root")
-			}
-			linkTarget, err := safeJoinWithin(realDest, hdr.Linkname)
-			if err != nil {
-				return fmt.Errorf("refusing unsafe hardlink target %q -> %q: %w", hdr.Name, hdr.Linkname, err)
-			}
-			if linkTarget == realDest {
-				return fmt.Errorf("refusing hardlink to archive root %q -> %q", hdr.Name, hdr.Linkname)
-			}
-			if err := ensureRealDirWithin(realDest, filepath.Dir(linkTarget), 0o755, false); err != nil {
-				return fmt.Errorf("refusing unsafe hardlink target %q -> %q: %w", hdr.Name, hdr.Linkname, err)
-			}
-			realLinkTarget, err := filepath.EvalSymlinks(linkTarget)
-			if err != nil || !isWithinDir(realDest, realLinkTarget) || realLinkTarget == realDest {
-				return fmt.Errorf("refusing hardlink escaping staging directory %q -> %q", hdr.Name, hdr.Linkname)
-			}
-			if err := ensureRealDirWithin(realDest, filepath.Dir(targetPath), 0o755, true); err != nil {
-				return fmt.Errorf("create parent directory for hardlink %s: %w", targetPath, err)
-			}
-			if err := removeExisting(rootHandle, relSlash); err != nil {
-				return err
-			}
-			if err := os.Link(realLinkTarget, targetPath); err != nil {
-				return fmt.Errorf("create hardlink %s: %w", targetPath, err)
-			}
-		default:
-			return fmt.Errorf("refusing unsupported tar entry type %q for %q", hdr.Typeflag, hdr.Name)
-		}
-	}
-	for _, symlinkPath := range createdSymlinks {
-		if err := verifySymlinkWithin(realDest, symlinkPath); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func resolveDefaultSSLCertFile(cfg launchConfig, bundleRoot string, candidates []string) string {
 	for _, candidate := range candidates {
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
 			return candidate
 		}
 	}
-	bundled := filepath.Join(bundleRoot, "python", "lib", "python"+cfg.PythonMinor, "site-packages", "certifi", "cacert.pem")
-	if info, err := os.Stat(bundled); err == nil && !info.IsDir() {
-		return bundled
+	bundledCandidates := []string{
+		filepath.Join(bundleRoot, "python", "lib", "python"+cfg.PythonMinor, "site-packages", "certifi", "cacert.pem"),
+		filepath.Join(bundleRoot, "python", "Lib", "site-packages", "certifi", "cacert.pem"),
+	}
+	for _, bundled := range bundledCandidates {
+		if info, err := os.Stat(bundled); err == nil && !info.IsDir() {
+			return bundled
+		}
 	}
 	return ""
 }
@@ -601,48 +411,117 @@ func resolveDefaultExtensionDir(cfg launchConfig, bundleRoot string) string {
 	return ""
 }
 
+func normalizeEnvKey(key string, caseInsensitive bool) string {
+	if caseInsensitive {
+		return strings.ToUpper(key)
+	}
+	return key
+}
+
 func buildPythonEnv(cfg launchConfig, baseEnv []string, targetDir, baseDir, hexHash, exePath string) []string {
-	scrubbed := make(map[string]struct{}, len(baseScrubbedEnvKeys)+4)
+	return buildPythonEnvForOS(cfg, baseEnv, targetDir, baseDir, hexHash, exePath, runtime.GOOS == "windows")
+}
+
+func buildPythonEnvForOS(
+	cfg launchConfig,
+	baseEnv []string,
+	targetDir, baseDir, hexHash, exePath string,
+	caseInsensitive bool,
+) []string {
+	scrubbed := make(map[string]struct{}, len(baseScrubbedEnvKeys)+6)
 	for _, k := range baseScrubbedEnvKeys {
-		scrubbed[k] = struct{}{}
+		scrubbed[normalizeEnvKey(k, caseInsensitive)] = struct{}{}
 	}
 	modeKey := cfg.envKey("RUNTIME_MODE")
 	hashKey := cfg.envKey("RUNTIME_HASH")
 	baseKey := cfg.envKey("RUNTIME_BASE")
+	dirKey := cfg.envKey("RUNTIME_DIR")
 	binaryKey := cfg.envKey("RUNTIME_BINARY")
 	extKey := cfg.envKey("EXTENSION_PATH")
-	scrubbed[modeKey] = struct{}{}
-	scrubbed[hashKey] = struct{}{}
-	scrubbed[baseKey] = struct{}{}
-	scrubbed[binaryKey] = struct{}{}
+	for _, k := range []string{modeKey, hashKey, baseKey, dirKey, binaryKey} {
+		scrubbed[normalizeEnvKey(k, caseInsensitive)] = struct{}{}
+	}
 
-	result := make([]string, 0, len(baseEnv)+6)
-	seen := make(map[string]bool, 2)
+	bundleRoot := filepath.Join(targetDir, cfg.AppName)
+	var prependPaths []string
+	for _, rel := range cfg.PathPrepend {
+		prependPaths = append(prependPaths, filepath.Join(bundleRoot, filepath.FromSlash(rel)))
+	}
+	pathListSep := string(os.PathListSeparator)
+	if caseInsensitive {
+		pathListSep = ";"
+	}
+
+	result := make([]string, 0, len(baseEnv)+len(cfg.Env)+8)
+	seen := make(map[string]bool, 8)
+	pathUpdated := false
 
 	for _, entry := range baseEnv {
 		key, val, ok := strings.Cut(entry, "=")
 		if !ok {
 			continue
 		}
-		if _, drop := scrubbed[key]; drop {
+		normKey := normalizeEnvKey(key, caseInsensitive)
+		if _, drop := scrubbed[normKey]; drop {
 			continue
 		}
-		if key == "SSL_CERT_FILE" || key == extKey {
+		if normKey == normalizeEnvKey("PATH", caseInsensitive) && len(prependPaths) > 0 {
+			prefix := strings.Join(prependPaths, pathListSep)
+			if val != "" {
+				result = append(result, key+"="+prefix+pathListSep+val)
+			} else {
+				result = append(result, key+"="+prefix)
+			}
+			pathUpdated = true
+			seen[normKey] = true
+			continue
+		}
+		if normKey == normalizeEnvKey("SSL_CERT_FILE", caseInsensitive) || normKey == normalizeEnvKey(extKey, caseInsensitive) {
 			if val == "" {
 				continue
 			}
-			seen[key] = true
 		}
+		seen[normKey] = true
 		result = append(result, entry)
 	}
 
-	bundleRoot := filepath.Join(targetDir, cfg.AppName)
-	defaults := [2][2]string{
+	if len(prependPaths) > 0 && !pathUpdated {
+		result = append(result, "PATH="+strings.Join(prependPaths, pathListSep))
+	}
+
+	if len(cfg.PythonPath) > 0 {
+		pyPaths := make([]string, 0, len(cfg.PythonPath))
+		for _, rel := range cfg.PythonPath {
+			pyPaths = append(pyPaths, filepath.Join(bundleRoot, filepath.FromSlash(rel)))
+		}
+		result = append(result, "PYTHONPATH="+strings.Join(pyPaths, pathListSep))
+		seen[normalizeEnvKey("PYTHONPATH", caseInsensitive)] = true
+	}
+
+	if len(cfg.Env) > 0 {
+		envKeys := make([]string, 0, len(cfg.Env))
+		for k := range cfg.Env {
+			envKeys = append(envKeys, k)
+		}
+		sort.Strings(envKeys)
+		for _, k := range envKeys {
+			normKey := normalizeEnvKey(k, caseInsensitive)
+			if !seen[normKey] {
+				expanded := strings.ReplaceAll(cfg.Env[k], "${BUNDLE_ROOT}", bundleRoot)
+				result = append(result, k+"="+expanded)
+				seen[normKey] = true
+			}
+		}
+	}
+
+	defaults := [3][2]string{
 		{"SSL_CERT_FILE", resolveDefaultSSLCertFile(cfg, bundleRoot, systemCABundles)},
 		{extKey, resolveDefaultExtensionDir(cfg, bundleRoot)},
+		{"PYTHONDONTWRITEBYTECODE", "1"},
 	}
 	for _, pair := range defaults {
-		if !seen[pair[0]] && pair[1] != "" {
+		normKey := normalizeEnvKey(pair[0], caseInsensitive)
+		if !seen[normKey] && pair[1] != "" {
 			result = append(result, pair[0]+"="+pair[1])
 		}
 	}
@@ -652,9 +531,48 @@ func buildPythonEnv(cfg launchConfig, baseEnv []string, targetDir, baseDir, hexH
 		modeKey+"=onefile",
 		hashKey+"="+hexHash,
 		baseKey+"="+baseDir,
+		dirKey+"="+bundleRoot,
 		binaryKey+"="+exePath,
 	)
 	return result
+}
+
+func supportsSafePathFlag(pythonMinor string) bool {
+	cleaned := strings.TrimSuffix(strings.TrimSpace(pythonMinor), "t")
+	parts := strings.Split(cleaned, ".")
+	if len(parts) < 2 {
+		return true
+	}
+	major, err1 := strconv.Atoi(parts[0])
+	minor, err2 := strconv.Atoi(parts[1])
+	if err1 != nil || err2 != nil {
+		return true
+	}
+	return major > 3 || (major == 3 && minor >= 11)
+}
+
+func buildExecCommand(cfg launchConfig, bundleRoot, pythonBin string, userArgs []string) (string, []string) {
+	if cfg.ExecRelpath != "" {
+		execBin := filepath.Join(bundleRoot, filepath.FromSlash(cfg.ExecRelpath))
+		argv := make([]string, 0, 1+len(userArgs))
+		argv = append(argv, execBin)
+		argv = append(argv, userArgs...)
+		return execBin, argv
+	}
+
+	argv := make([]string, 0, 5+len(userArgs))
+	argv = append(argv, pythonBin)
+	if supportsSafePathFlag(cfg.PythonMinor) {
+		argv = append(argv, "-P")
+	}
+	argv = append(argv, "-s")
+	if cfg.PythonScript != "" {
+		argv = append(argv, filepath.Join(bundleRoot, filepath.FromSlash(cfg.PythonScript)))
+	} else {
+		argv = append(argv, "-m", cfg.PythonModule)
+	}
+	argv = append(argv, userArgs...)
+	return pythonBin, argv
 }
 
 func run() error {
@@ -682,7 +600,7 @@ func run() error {
 		return err
 	}
 
-	baseDir, err := resolveRuntimeBase(t.Config, os.Getenv, os.UserHomeDir)
+	baseDir, err := resolveRuntimeBase(t.Config, os.Getenv, os.UserCacheDir, os.UserHomeDir)
 	if err != nil {
 		return err
 	}
@@ -693,14 +611,22 @@ func run() error {
 	}
 
 	hexHash := hex.EncodeToString(t.SHA256[:])
-	pythonBin := pythonBinaryPath(t.Config, targetDir)
-	argv := make([]string, 0, 5+len(os.Args))
-	argv = append(argv, pythonBin, "-P", "-s", "-m", t.Config.PythonModule)
-	if len(os.Args) > 1 {
-		argv = append(argv, os.Args[1:]...)
+	bundleRoot := filepath.Join(targetDir, t.Config.AppName)
+	if t.Config.WorkingDir != "" {
+		workPath := filepath.Join(bundleRoot, filepath.FromSlash(t.Config.WorkingDir))
+		if err := os.Chdir(workPath); err != nil {
+			return fmt.Errorf("change working directory %s: %w", workPath, err)
+		}
 	}
+
+	pythonBin := pythonBinaryPath(t.Config, targetDir)
+	var userArgs []string
+	if len(os.Args) > 1 {
+		userArgs = os.Args[1:]
+	}
+	execBin, argv := buildExecCommand(t.Config, bundleRoot, pythonBin, userArgs)
 	env := buildPythonEnv(t.Config, os.Environ(), targetDir, baseDir, hexHash, exePath)
-	return execProcess(pythonBin, argv, env)
+	return execProcess(execBin, argv, env)
 }
 
 func main() {
