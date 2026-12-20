@@ -5,7 +5,7 @@ chapter_id: ch02-distro-assets-and-runtimes
 title: "Extend LaunchConfig, harden archiving, wire Packer and CLI"
 description: "Add backward-compatible path_prepend and extra_env to LaunchConfig, harden cross-OS tar archiving, wire distro/assets/runtimes/compat into Packer, and update vacpack pack CLI."
 status: stable
-state: pending
+state: completed
 priority: high
 verification_strategy: unit
 worksheet_format: full
@@ -36,7 +36,7 @@ tests:
 estimated_loc: 280
 plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
-commit: null
+commit: "29c860fd801ed4f2f0e8b465e45538c9cd5b4422"
 sources:
   - id: ch02
     resource: "repo:.agents/bundles/specs/cross-platform-api-and-signing/chapters/ch02-distro-assets-and-runtimes/spec.md"

@@ -5,7 +5,7 @@ chapter_id: ch02-distro-assets-and-runtimes
 title: "Stage python-build-standalone, local distros, and uv wheels"
 description: "Implement pinned PBS download/cache, local --python-dist ingestion, safe archive extraction on Python 3.9–3.15, and uv wheel/project installation."
 status: stable
-state: pending
+state: completed
 priority: high
 verification_strategy: unit
 worksheet_format: full
@@ -23,7 +23,7 @@ tests:
 estimated_loc: 280
 plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
-commit: null
+commit: "29c860fd801ed4f2f0e8b465e45538c9cd5b4422"
 sources:
   - id: ch02
     resource: "repo:.agents/bundles/specs/cross-platform-api-and-signing/chapters/ch02-distro-assets-and-runtimes/spec.md"

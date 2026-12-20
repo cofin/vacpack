@@ -11,15 +11,15 @@ chapters:
   - ch02-distro-assets-and-runtimes
   - ch03-cross-platform-launcher
   - ch04-signing-and-ci
-current_chapter: ch02-distro-assets-and-runtimes
-last_reviewed_chapter: ch01-api-config-and-targets
+current_chapter: ch03-cross-platform-launcher
+last_reviewed_chapter: ch02-distro-assets-and-runtimes
 planning_quality: standard
 planning_degraded_reason: null
 plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 current_task: null
-last_verified_checkpoint: "d195c3c138f93f4339061b4b3b480282d8086eec"
-last_reviewed_commit: "d195c3c138f93f4339061b4b3b480282d8086eec"
+last_verified_checkpoint: "29c860fd801ed4f2f0e8b465e45538c9cd5b4422"
+last_reviewed_commit: "29c860fd801ed4f2f0e8b465e45538c9cd5b4422"
 generated:
   by: "agent:flow-spec"
   at: "2026-12-20T20:22:00Z"
@@ -142,7 +142,7 @@ Checklist (`[0/18 files documented]`):
 ## 5. Implementation Plan
 
 - [x] [`d195c3c`] `ch01-api-config-and-targets` — Targets, OS cache paths, `[tool.vacpack]`, `PackSpec`/`Packer`, `VacpackPlugin`, Hatch extension (`t01`–`t04`)
-- [ ] `ch02-distro-assets-and-runtimes` — PBS/`--python-dist`/`uv` staging, asset hooks, `bun`/`node` runtimes, ELF/Mach-O/PE checks, CLI (`t01`–`t04`, parallel with `ch03`)
+- [x] [`29c860f`] `ch02-distro-assets-and-runtimes` — PBS/`--python-dist`/`uv` staging, asset hooks, `bun`/`node` runtimes, ELF/Mach-O/PE checks, CLI (`t01`–`t04`)
 - [ ] `ch03-cross-platform-launcher` — Go `UserCacheDir`, Windows lock/Job Object/tar confinement, `debug/macho` & `debug/pe` trailer reader (`t01`–`t03`, parallel with `ch02`)
 - [ ] `ch04-signing-and-ci` — Mach-O `__VACPACK` injector + cross-host ad-hoc signing, PE parser, signing facade, 6-launcher CI, docs & OKF sync (`t01`–`t04`)
 
@@ -154,7 +154,7 @@ uv run --no-sync ruff check src/py tools && uv run --no-sync pytest src/py/tests
 
 ## 6. Current State & Remaining Plan Snapshot
 
-Chapter 1 (`ch01-api-config-and-targets`) is complete and reviewed at `d195c3c138f93f4339061b4b3b480282d8086eec`. `ch02-distro-assets-and-runtimes` is the active chapter, followed by `ch03-cross-platform-launcher` and `ch04-signing-and-ci`.
+Chapters 1 (`d195c3c`) and 2 (`29c860f`) are complete and reviewed. `ch03-cross-platform-launcher` is the active chapter, followed by `ch04-signing-and-ci`.
 
 [^pyproject]: `pyproject.toml`
 [^targets]: `src/py/vacpack/targets.py::TARGET_SPECS`

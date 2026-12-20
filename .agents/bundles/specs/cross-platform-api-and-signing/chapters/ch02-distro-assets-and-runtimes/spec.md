@@ -5,7 +5,7 @@ chapter_id: ch02-distro-assets-and-runtimes
 title: "Chapter 2: Python Distros, Asset Hooks, Companion JS Runtimes & CLI"
 description: "Add pinned python-build-standalone and local --python-dist staging with uv wheel installation, asset build/mount integration, opt-in bun/node companion runtimes, cross-platform binary compatibility checks, and updated vacpack pack CLI."
 status: stable
-state: planned
+state: completed
 planning_status: complete
 depends_on_chapters:
   - ch01-api-config-and-targets
@@ -14,8 +14,8 @@ planning_degraded_reason: null
 plan_revision: 3
 plan_commit: "8ff40a26383a48901c634cecb77cdf97bdcb9040"
 current_task: null
-last_verified_checkpoint: null
-last_reviewed_commit: null
+last_verified_checkpoint: "29c860fd801ed4f2f0e8b465e45538c9cd5b4422"
+last_reviewed_commit: "29c860fd801ed4f2f0e8b465e45538c9cd5b4422"
 generated:
   by: "agent:flow-spec"
   at: "2026-12-20T20:22:00Z"
@@ -106,10 +106,10 @@ Documentation and OKF knowledge updates are consolidated in `ch04:t04` (`[0/18 f
 
 ## 5. Implementation Plan
 
-- [ ] `ch02:t01` — Implement Python distro resolver, local `--python-dist`, and `uv` installer (`tasks/t01-python-distro-and-uv-staging.md`)
-- [ ] `ch02:t02` — Implement asset build/mount stage and `bun`/`node` companion runtimes (`tasks/t02-assets-and-companion-runtimes.md`)
-- [ ] `ch02:t03` — Implement pure-Python ELF, Mach-O, and PE compatibility checks (`tasks/t03-cross-platform-compat-checks.md`)
-- [ ] `ch02:t04` — Extend `LaunchConfig`, harden archiving, wire `Packer`, and update `vacpack pack` CLI (`tasks/t04-trailer-v1-ext-and-cli.md`)
+- [x] [`29c860f`] `ch02:t01` — Implement Python distro resolver, local `--python-dist`, and `uv` installer (`tasks/t01-python-distro-and-uv-staging.md`)
+- [x] [`29c860f`] `ch02:t02` — Implement asset build/mount stage and `bun`/`node` companion runtimes (`tasks/t02-assets-and-companion-runtimes.md`)
+- [x] [`29c860f`] `ch02:t03` — Implement pure-Python ELF, Mach-O, and PE compatibility checks (`tasks/t03-cross-platform-compat-checks.md`)
+- [x] [`29c860f`] `ch02:t04` — Extend `LaunchConfig`, harden archiving, wire `Packer`, and update `vacpack pack` CLI (`tasks/t04-trailer-v1-ext-and-cli.md`)
 
 Fast chapter recovery check (`< 60s`):
 
@@ -119,7 +119,7 @@ uv run --no-sync ruff check src/py/vacpack src/py/tests && uv run --no-sync zuba
 
 ## 6. Current State & Remaining Plan Snapshot
 
-Chapter 2 is approved and locked (`plan_revision: 3`). Tasks `t01`, `t02`, and `t03` have disjoint file ownership and run in parallel after `ch01:t01`/`ch01:t02`, converging into `ch02:t04`.
+Chapter 2 is complete, independently reviewed (`python-packager-reviewer`), and verified at commit `29c860fd801ed4f2f0e8b465e45538c9cd5b4422` (`55 passed`, `make lint-py`, `scan_public_docstrings.py`).
 
 [^root_spec]: `.agents/bundles/specs/cross-platform-api-and-signing/spec.md`
 [^bundler]: `src/py/vacpack/bundler.py::archive_distribution`
