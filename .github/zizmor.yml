@@ -1,0 +1,13 @@
+rules:
+  artipacked:
+    config:
+      severity: high
+  unpinned-uses:
+    config:
+      policies:
+        actions/*: hash-pin
+        astral-sh/*: hash-pin
+        amannn/*: hash-pin
+        pypa/*: hash-pin
+  self-repository:
+    disable: true

@@ -1,0 +1,215 @@
+[project]
+name = "vacpack"
+version = "0.1.0"
+description = "Hermetic standalone Python executables and relocatable archives."
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Vacpack Contributors" }]
+keywords = [
+    "packaging",
+    "standalone",
+    "onefile",
+    "hermetic",
+    "go",
+    "python-build-standalone",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+]
+dependencies = []
+
+[project.optional-dependencies]
+hatch = ["hatchling>=1.26.0"]
+toml = ["tomli>=2.0.1; python_version < '3.11'"]
+
+[project.urls]
+Homepage = "https://github.com/cofin/vacpack"
+Documentation = "https://cofin.github.io/vacpack/"
+Source = "https://github.com/cofin/vacpack"
+Issues = "https://github.com/cofin/vacpack/issues"
+Changelog = "https://github.com/cofin/vacpack/blob/main/CHANGELOG.md"
+
+[project.scripts]
+vacpack = "vacpack.cli:main"
+
+[project.entry-points.hatch]
+vacpack = "vacpack.extensions.hatch"
+
+[dependency-groups]
+lint = [
+    "codespell>=2.4.1; python_version >= '3.11'",
+    "prek>=0.4.11; python_version >= '3.11'",
+    "ruff>=0.14.0; python_version >= '3.11'",
+    "slotscheck>=0.16.5; python_version >= '3.11'",
+    "zizmor>=1.28.0; python_version >= '3.11'",
+    "zuban>=0.11.0; python_version >= '3.11'",
+]
+test = [
+    "coverage[toml]>=7.6",
+    "pytest>=8.3",
+    "pytest-cov>=5.0",
+]
+doc = [
+    "mkdocstrings-python>=2.0.1; python_version >= '3.11'",
+    "pymdown-extensions>=10.16; python_version >= '3.11'",
+    "zensical>=0.0.71; python_version >= '3.11'",
+]
+build = [
+    "bump-my-version>=1.2.0; python_version >= '3.11'",
+    "twine>=6.1.0; python_version >= '3.11'",
+]
+dev = [
+    { include-group = "lint" },
+    { include-group = "test" },
+    { include-group = "doc" },
+    { include-group = "build" },
+]
+
+[build-system]
+requires = ["uv_build>=0.11.0,<0.15.0"]
+build-backend = "uv_build"
+
+[tool.uv]
+exclude-newer = "7 days"
+
+[tool.uv.exclude-newer-package]
+ruff = false
+zuban = false
+uv-build = false
+
+[tool.uv.build-backend]
+module-root = "src/py"
+module-name = "vacpack"
+source-exclude = [
+    "/.agents/**",
+    "/.github/**",
+    "/docs/**",
+    "/tools/**",
+    "/site/**",
+    "/.cache/**",
+    "**/.DS_Store",
+    "**/__pycache__",
+]
+wheel-exclude = [
+    "**/.DS_Store",
+    "**/.gitkeep",
+    "**/SHA256SUMS",
+]
+
+[tool.zuban]
+mode = "default"
+python_version = "3.9"
+python_executable = ".venv/bin/python"
+mypy_path = ["src/py"]
+strict = true
+disallow_untyped_defs = true
+warn_unreachable = true
+untyped_strict_optional = true
+exclude_gitignore = true
+
+[tool.ruff]
+line-length = 120
+src = ["src/py", "tools"]
+target-version = "py39"
+
+[tool.ruff.format]
+preview = true
+skip-magic-trailing-comma = true
+docstring-code-format = true
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "COM812",
+    "ISC001",
+    "D203",
+    "D213",
+    "D100",
+    "D104",
+    "D107",
+    "TD",
+    "FIX",
+    "CPY001",
+    "FA",
+]
+
+[tool.ruff.lint.pylint]
+max-args = 6
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.isort]
+known-first-party = ["vacpack", "tools", "tests"]
+extra-standard-library = ["tomllib"]
+split-on-trailing-comma = false
+
+[tool.ruff.lint.per-file-ignores]
+"src/py/vacpack/assets.py" = ["S603"]
+"src/py/vacpack/cli.py" = ["T201"]
+"src/py/vacpack/distro.py" = ["S310", "S603"]
+"src/py/vacpack/signing.py" = ["S603"]
+"src/py/tests/**" = ["S101", "PLR2004", "SLF001", "D", "ANN", "S603", "S607"]
+"tools/**" = ["T201", "S603", "S607", "D", "INP001"]
+"tools/scripts/sync_upstream_releases.py" = ["S310"]
+
+[tool.slotscheck]
+strict-imports = true
+require-superclass = true
+require-subclass = true
+exclude-classes = "vacpack\\.(trailer:LaunchConfig|plugins:PackContext|config:(TargetOverride|PythonConfig|AssetConfig|RuntimeConfig|SignConfig|PackConfig))"
+
+[tool.codespell]
+skip = "uv.lock,site,.git,*.tar.gz"
+
+[tool.coverage.run]
+source_pkgs = ["vacpack"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+
+[tool.pytest.ini_options]
+pythonpath = ["src/py", "."]
+testpaths = ["src/py/tests"]
+addopts = "--strict-markers --strict-config"
+markers = [
+    "unit: fast isolated unit tests",
+    "integration: end-to-end tests requiring Go or Linux host",
+]
+
+[tool.bumpversion]
+current_version = "0.1.0"
+commit = true
+tag = false
+message = "chore(release): bump version {current_version} -> {new_version}"
+
+[[tool.bumpversion.files]]
+filename = "pyproject.toml"
+search = 'version = "{current_version}"'
+replace = 'version = "{new_version}"'
+
+[[tool.bumpversion.files]]
+filename = "src/py/vacpack/__metadata__.py"
+search = '__version__: Final[str] = "{current_version}"'
+replace = '__version__: Final[str] = "{new_version}"'
+
+[[tool.bumpversion.files]]
+filename = "uv.lock"
+search = "name = \"vacpack\"\nversion = \"{current_version}\""
+replace = "name = \"vacpack\"\nversion = \"{new_version}\""

@@ -1,0 +1,10 @@
+{
+  "glibc_baseline": "2.28",
+  "manylinux_tag": "2026.08.01-1",
+  "linux_lts": {
+    "ubuntu": "24.04",
+    "debian": "13",
+    "rhel": "10",
+    "alpine": "3.21"
+  }
+}

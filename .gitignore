@@ -13,11 +13,13 @@ htmlcov/
 # Build artifacts
 dist/
 build/
-src/py/vacpack/_stubs/
+site/
+.cache/
+src/py/vacpack/_launchers/
 *.sha256
 
 # Go
-src/go/launcher/vacpack-stub*
+src/go/launcher/vacpack-launcher*
 
 # OS / Editor
 .DS_Store

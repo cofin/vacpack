@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none" role="img" aria-label="vacpack">
+  <title>vacpack</title>
+  <path d="M62 24 H194 Q214 24 214 44 V68 C214 98 188 114 188 146 C188 178 214 192 214 212 Q214 232 194 232 H62 Q42 232 42 212 C42 192 68 178 68 146 C68 114 42 98 42 68 V44 Q42 24 62 24 Z" stroke="#6366F1" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M42 68 H214" stroke="#6366F1" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

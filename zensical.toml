@@ -1,0 +1,146 @@
+[project]
+site_name = "vacpack"
+site_description = "Hermetic standalone Python executables and relocatable archives."
+site_url = "https://cofin.github.io/vacpack/"
+repo_url = "https://github.com/cofin/vacpack"
+repo_name = "cofin/vacpack"
+docs_dir = "docs"
+site_dir = "site"
+use_directory_urls = true
+exclude_docs = """
+examples/*.py
+_tapes/*
+"""
+extra_css = ["stylesheets/extra.css"]
+
+nav = [
+  { "Home" = "index.md" },
+  { "Getting Started" = [
+    { "Overview" = "getting-started/index.md" },
+    { "Installation" = "getting-started/installation.md" },
+    { "Quickstart" = "getting-started/quickstart.md" },
+    { "CLI" = "getting-started/cli.md" },
+    { "Changelog" = "changelog.md" },
+  ] },
+  { "Usage" = [
+    { "Relocatable Archives" = "usage/archives.md" },
+    { "Single-File Executables" = "usage/onefile.md" },
+    { "Configuration & Plugins" = "usage/configuration-and-plugins.md" },
+    { "Targets & Compatibility" = "usage/targets-and-glibc.md" },
+    { "Custom Python & Provenance" = "usage/custom-python-and-provenance.md" },
+    { "Binary Signing" = "usage/signing.md" },
+    { "Runtime Cache" = "usage/runtime-cache.md" },
+  ] },
+  { "Architecture" = [
+    { "Binary Layout" = "architecture/binary-layout.md" },
+    { "Native Launcher" = "architecture/go-launcher.md" },
+    { "Security Model" = "architecture/security-model.md" },
+    { "Prior Art & Inspiration" = "architecture/prior-art.md" },
+  ] },
+  { "Reference" = [
+    { "Overview" = "reference/index.md" },
+    { "Configuration" = "reference/config.md" },
+    { "Packer & Plugins" = "reference/packer.md" },
+    { "Staging & Compatibility" = "reference/staging.md" },
+    { "Containers & Signing" = "reference/signing.md" },
+    { "Bundler" = "reference/bundler.md" },
+    { "Trailer" = "reference/trailer.md" },
+    { "ELF Inspection" = "reference/elf.md" },
+    { "Targets" = "reference/targets.md" },
+    { "Runtime Cache" = "reference/runtime-cache.md" },
+    { "Build Extensions" = "reference/extensions.md" },
+    { "Exceptions" = "reference/exceptions.md" },
+    { "CLI Reference" = "reference/cli.md" },
+  ] },
+]
+
+[project.theme]
+variant = "modern"
+language = "en"
+logo = "assets/logo.svg"
+favicon = "assets/favicon.svg"
+features = [
+  "content.code.annotate",
+  "content.code.copy",
+  "content.tabs.link",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.tabs",
+  "navigation.top",
+  "search.highlight",
+  "toc.follow",
+]
+
+[project.theme.font]
+text = "Inter"
+code = "JetBrains Mono"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+primary = "indigo"
+accent = "indigo"
+toggle = { icon = "lucide/sun", name = "Switch to dark mode" }
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+primary = "indigo"
+accent = "indigo"
+toggle = { icon = "lucide/moon", name = "Switch to light mode" }
+
+[project.extra]
+generator = false
+
+[project.plugins.search]
+
+[project.plugins.mkdocstrings]
+default_handler = "python"
+
+[project.plugins.mkdocstrings.handlers.python]
+paths = ["src/py"]
+
+[project.plugins.mkdocstrings.handlers.python.options]
+docstring_style = "google"
+docstring_section_style = "table"
+heading_level = 3
+inherited_members = false
+line_length = 80
+members_order = "source"
+preload_modules = ["vacpack"]
+separate_signature = true
+show_bases = true
+show_root_heading = true
+show_source = false
+filters = ["!^_"]
+
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+def_list = {}
+footnotes = {}
+md_in_html = {}
+tables = {}
+toc = { permalink = true, toc_depth = "2-3" }
+
+[project.markdown_extensions.pymdownx.details]
+[project.markdown_extensions.pymdownx.inlinehilite]
+[project.markdown_extensions.pymdownx.keys]
+
+[project.markdown_extensions.pymdownx.highlight]
+anchor_linenums = true
+line_spans = "__span"
+pygments_lang_class = true
+
+[project.markdown_extensions.pymdownx.snippets]
+base_path = ["."]
+check_paths = true
+dedent_subsections = true
+
+[project.markdown_extensions.pymdownx.superfences]
+custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]
+
+[project.markdown_extensions.pymdownx.tabbed]
+alternate_style = true

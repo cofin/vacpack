@@ -1,0 +1,175 @@
+"""Unit tests for Packer orchestration, plugin lifecycle order, guardrails, and outputs."""
+
+from pathlib import Path
+
+import pytest
+
+from tests.conftest import build_synthetic_elf64_verneed
+from vacpack.config import PackConfig, PackResult, SignConfig, TargetOverride
+from vacpack.exceptions import VacpackError
+from vacpack.packer import pack
+from vacpack.plugins import BaseVacpackPlugin, PackContext
+from vacpack.trailer import verify_onefile_trailer
+
+
+class _RecordingPlugin(BaseVacpackPlugin):
+    name = "recorder"
+
+    def __init__(self, events: list[str]) -> None:
+        self.events = events
+
+    def configure(self, spec: PackConfig) -> PackConfig:
+        self.events.append("configure")
+        return spec
+
+    def before_stage(self, ctx: PackContext) -> None:
+        self.events.append("before_stage")
+        (ctx.staging_dir / "marker.txt").write_text("before", encoding="utf-8")
+
+    def after_stage(self, ctx: PackContext) -> None:
+        self.events.append("after_stage")
+        (ctx.staging_dir / "extra.txt").write_text("after", encoding="utf-8")
+
+    def after_pack(self, ctx: PackContext, result: PackResult) -> None:
+        _ = ctx
+        self.events.append(f"after_pack:{result.name}")
+
+
+def test_packer_runs_plugin_lifecycle_and_emits_dir_archive_onefile(tmp_path: Path) -> None:
+    staging = tmp_path / "staging"
+    (staging / "python" / "bin").mkdir(parents=True)
+    (staging / "python" / "bin" / "python3").write_text("#!/bin/sh\n", encoding="utf-8")
+
+    launcher = tmp_path / "fake-launcher"
+    launcher.write_bytes(b"\x7fELF" + b"\x00" * 64)
+
+    events: list[str] = []
+    plugin = _RecordingPlugin(events)
+    spec = PackConfig(
+        name="demo",
+        entry_point="demo.cli:main",
+        target="linux-x64",
+        bundle_dir=staging,
+        custom_launcher=launcher,
+        directory=tmp_path / "out" / "standalone",
+        archive=tmp_path / "out" / "demo.tar.gz",
+        output=tmp_path / "out" / "demo",
+        discover_plugins=False,
+    )
+
+    result = pack(spec, plugins=[plugin])
+    assert events == ["configure", "before_stage", "after_stage", "after_pack:demo"]
+    assert result.directory_path is not None
+    assert (result.directory_path / "extra.txt").is_file()
+    assert result.archive_path is not None
+    assert result.archive_path.is_file()
+    assert result.output_path is not None
+    assert result.output_path.is_file()
+    assert result.warnings == ()
+    info = verify_onefile_trailer(result.output_path)
+    assert info.config.app_name == "demo"
+    assert info.config.entry_point == "demo.cli:main"
+    assert info.sha256 == result.archive_sha256
+
+
+def test_packer_honors_max_glibc_overrides_and_rejects_symlink_dir_output(tmp_path: Path) -> None:
+    staging = tmp_path / "staging"
+    (staging / "python" / "bin").mkdir(parents=True)
+    (staging / "python" / "bin" / "python3").write_text("#!/bin/sh\n", encoding="utf-8")
+    (staging / "ext.so").write_bytes(build_synthetic_elf64_verneed(["GLIBC_2.17", "GLIBC_2.34"]))
+
+    launcher = tmp_path / "fake-launcher"
+    launcher.write_bytes(b"\x7fELF" + b"\x00" * 64)
+
+    default_spec = PackConfig(
+        name="demo",
+        module="demo.cli",
+        target="linux-x64",
+        bundle_dir=staging,
+        custom_launcher=launcher,
+        output=tmp_path / "out" / "demo-default",
+        discover_plugins=False,
+    )
+    with pytest.raises(VacpackError, match=r"GLIBC 2\.34"):
+        pack(default_spec)
+
+    top_level_override = default_spec.with_overrides(max_glibc=(2, 34), output=tmp_path / "out" / "demo-top")
+    assert pack(top_level_override).output_path is not None
+
+    per_target_override = default_spec.with_overrides(
+        target_overrides=(("x86_64-unknown-linux-gnu", TargetOverride(max_glibc=(2, 34))),),
+        output=tmp_path / "out" / "demo-per-target",
+    )
+    assert pack(per_target_override).output_path is not None
+
+    real_target = tmp_path / "real-out"
+    real_target.mkdir()
+    symlink_dest = tmp_path / "link-out"
+    symlink_dest.symlink_to(real_target)
+    symlink_spec = top_level_override.with_overrides(directory=symlink_dest)
+    with pytest.raises(VacpackError, match="symlink dir_output"):
+        pack(symlink_spec)
+
+
+def test_packer_guardrails_and_warnings(tmp_path: Path) -> None:
+    staging = tmp_path / "staging"
+    (staging / "python" / "bin").mkdir(parents=True)
+    (staging / "python" / "bin" / "python3").write_text("#!/bin/sh\n", encoding="utf-8")
+    (staging / "python" / "python.exe").write_bytes(b"MZfake")
+    launcher = tmp_path / "fake-launcher"
+    launcher.write_bytes(b"\x7fELF" + b"\x00" * 64)
+
+    with pytest.raises(VacpackError, match=r"Configured script 'missing\.py'"):
+        pack(
+            PackConfig(
+                name="demo",
+                script="missing.py",
+                target="linux-x64",
+                bundle_dir=staging,
+                custom_launcher=launcher,
+                output=tmp_path / "demo",
+                discover_plugins=False,
+            )
+        )
+
+    with pytest.raises(VacpackError, match="Configured command 'bin/missing'"):
+        pack(
+            PackConfig(
+                name="demo",
+                command="bin/missing",
+                target="linux-x64",
+                bundle_dir=staging,
+                custom_launcher=launcher,
+                output=tmp_path / "demo",
+                discover_plugins=False,
+            )
+        )
+
+    skip_res = pack(
+        PackConfig(
+            name="demo",
+            module="demo.cli",
+            target="linux-x64",
+            bundle_dir=staging,
+            custom_launcher=launcher,
+            output=tmp_path / "demo-skip",
+            verify_compat=False,
+            discover_plugins=False,
+        )
+    )
+    assert any("Compatibility checks were skipped" in w for w in skip_res.warnings)
+
+    win_res = pack(
+        PackConfig(
+            name="demo",
+            module="demo.cli",
+            target="windows-x64",
+            bundle_dir=staging,
+            custom_launcher=launcher,
+            output=tmp_path / "demo-no-exe",
+            verify_compat=False,
+            sign=SignConfig(mode="none"),
+            discover_plugins=False,
+        )
+    )
+    assert any("does not end with '.exe'" in w for w in win_res.warnings)
