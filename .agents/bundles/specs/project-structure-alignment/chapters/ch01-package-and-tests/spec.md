@@ -14,7 +14,7 @@ replan_trigger: null
 plan_revision: 2
 plan_commit: "9305321"
 current_task: null
-last_verified_checkpoint: null
+last_verified_checkpoint: "987aace"
 last_reviewed_commit: null
 generated:
   by: "flow/spec"
@@ -25,20 +25,20 @@ verified:
     commit: "9305321"
 sources:
   - id: pkg_errors
-    resource: "repo:src/py/vacpack/errors.py"
-    title: "Current exceptions module"
+    resource: "repo:src/py/vacpack/exceptions.py"
+    title: "Exceptions module (renamed from errors.py)"
   - id: pkg_init
     resource: "repo:src/py/vacpack/__init__.py"
     title: "Public package exports"
   - id: pkg_bundler
     resource: "repo:src/py/vacpack/bundler.py::check_staged_glibc"
-    title: "Bundler module missing check_staged_glibc in __all__"
+    title: "Bundler module exporting check_staged_glibc in __all__"
   - id: pkg_cli
     resource: "repo:src/py/vacpack/cli.py::main"
     title: "CLI entrypoint"
   - id: test_trailer
-    resource: "repo:src/py/tests/test_trailer.py"
-    title: "Existing flat trailer tests"
+    resource: "repo:src/py/tests/unit/test_trailer.py"
+    title: "Unit trailer tests"
 tags: [packaging, exceptions, testing, python]
 ---
 
@@ -69,7 +69,7 @@ This chapter delivers Requirements `R1`, `R2`, and `R3` from the root spec (`../
 
 - Every task leaves the package importable and existing tests green.
 - Zero mocked filesystem I/O in unit or integration tests (`tmp_path` and `monkeypatch.setenv` only).
-- `test_onefile_roundtrip.py` skips cleanly when `go` is absent or `platform.system().lower() != "linux"`.
+- `test_onefile_roundtrip.py` skips cleanly when `go` is absent, cross-compiles and verifies on any OS with `go` installed, and skips binary execution on non-Linux hosts.
 
 ## 3. Documentation & OKF Knowledge Plan
 
@@ -98,11 +98,11 @@ uv run --no-sync ruff check src/py && uv run --no-sync pytest src/py/tests/unit 
 
 ## 6. Current State & Remaining Plan Snapshot
 
-- **State**: `planned` (`0/4` tasks complete).
-- **Ready Now**: `project-structure-alignment:ch01:t01`.
+- **State**: `completed` (`4/4` tasks complete; verified at `987aace` with `22 passed` unit tests, `ruff check`, `ruff format --check`, and `mypy`).
+- **Next Action**: Stamp chapter review and advance to `ch02-tooling-and-quality`.
 
-[^pkg_errors]: `src/py/vacpack/errors.py`
+[^pkg_errors]: `src/py/vacpack/exceptions.py`
 [^pkg_init]: `src/py/vacpack/__init__.py`
 [^pkg_bundler]: `src/py/vacpack/bundler.py::check_staged_glibc`
 [^pkg_cli]: `src/py/vacpack/cli.py::main`
-[^test_trailer]: `src/py/tests/test_trailer.py`
+[^test_trailer]: `src/py/tests/unit/test_trailer.py`

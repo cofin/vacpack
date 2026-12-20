@@ -21,7 +21,7 @@ depends_on_chapters: []
 replan_trigger: null
 plan_revision: 2
 plan_commit: "9305321"
-last_verified_checkpoint: null
+last_verified_checkpoint: "987aace"
 last_reviewed_chapter: null
 last_reviewed_commit: null
 research:
@@ -230,10 +230,10 @@ Progress: `[0/15 files documented]`
 
 ## 6. Current State & Remaining Plan Snapshot
 
-- **State**: `planned` (`status: stable`, `plan_revision: 2`, anchored at `9305321`).
-- **Completed Chapters**: `0/3`.
-- **Remaining Chapters**: `ch01-package-and-tests` (4 tasks) &rarr; `ch02-tooling-and-quality` (4 tasks) &rarr; `ch03-docs-and-ci` (4 tasks).
-- **Next Action**: Execute `/flow implement project-structure-alignment` starting with `ch01-package-and-tests`.
+- **State**: `active` (`status: stable`, `plan_revision: 2`, anchored at `9305321`).
+- **Completed Chapters**: `1/3` (`ch01-package-and-tests`).
+- **Remaining Chapters**: `ch02-tooling-and-quality` (4 tasks) &rarr; `ch03-docs-and-ci` (4 tasks).
+- **Next Action**: Execute `ch02-tooling-and-quality` starting with `ch02:t01`.
 
 [^pyproject]: `pyproject.toml`
 [^makefile]: `Makefile`

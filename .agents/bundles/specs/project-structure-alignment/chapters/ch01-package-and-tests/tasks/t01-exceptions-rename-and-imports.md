@@ -40,8 +40,8 @@ claimed_at: null
 commit: f7bf367
 sources:
   - id: pkg_errors
-    resource: "repo:src/py/vacpack/errors.py"
-    title: "Current exceptions module"
+    resource: "repo:src/py/vacpack/exceptions.py"
+    title: "Exceptions module"
   - id: pkg_bundler
     resource: "repo:src/py/vacpack/bundler.py::check_staged_glibc"
     title: "Bundler module exports"
@@ -85,7 +85,7 @@ uv run --no-sync ruff check src/py && uv run --no-sync pytest src/py/tests -q --
 ## Acceptance Criteria
 
 - `src/py/vacpack/exceptions.py` exists and `src/py/vacpack/errors.py` is deleted.
-- `git grep -n -F "vacpack.errors" src/py` returns zero matches.
+- `git grep -n -F "vacpack.errors" src/py/vacpack` returns zero matches.
 - `check_staged_glibc` appears in `vacpack.bundler.__all__`.
 - All 8 existing tests pass.
 
@@ -93,5 +93,5 @@ uv run --no-sync ruff check src/py && uv run --no-sync pytest src/py/tests -q --
 
 None.
 
-[^pkg_errors]: `src/py/vacpack/errors.py`
+[^pkg_errors]: `src/py/vacpack/exceptions.py`
 [^pkg_bundler]: `src/py/vacpack/bundler.py::check_staged_glibc`

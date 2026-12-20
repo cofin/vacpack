@@ -42,8 +42,8 @@ claimed_at: null
 commit: e19290f
 sources:
   - id: test_trailer
-    resource: "repo:src/py/tests/test_trailer.py"
-    title: "Existing trailer tests"
+    resource: "repo:src/py/tests/unit/test_trailer.py"
+    title: "Unit trailer tests"
   - id: pkg_elf
     resource: "repo:src/py/vacpack/elf.py::verify_elf_glibc_ceiling"
     title: "Pure-Python ELF64 glibc verifier"
@@ -94,6 +94,6 @@ uv run --no-sync ruff check src/py && uv run --no-sync pytest src/py/tests/unit 
 - Zero flat `src/py/tests/test_*.py` files remain.
 - All unit test modules under `src/py/tests/unit/` pass (`exit 0`).
 
-[^test_trailer]: `src/py/tests/test_trailer.py`
+[^test_trailer]: `src/py/tests/unit/test_trailer.py`
 [^pkg_elf]: `src/py/vacpack/elf.py::verify_elf_glibc_ceiling`
 [^pkg_cli]: `src/py/vacpack/cli.py::main`
