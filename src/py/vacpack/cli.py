@@ -8,7 +8,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from vacpack.bundler import archive_distribution, assemble_onefile, check_staged_glibc, compile_go_launcher
-from vacpack.errors import VacpackError
+from vacpack.exceptions import VacpackError
 from vacpack.runtime_cache import inspect_runtime_environment, prune_runtime_cache
 from vacpack.targets import resolve_target
 from vacpack.trailer import LaunchConfig, extract_payload_archive, verify_onefile_trailer

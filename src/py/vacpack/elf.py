@@ -5,7 +5,7 @@ import struct
 from pathlib import Path
 from typing import Final
 
-from vacpack.errors import VacpackError
+from vacpack.exceptions import VacpackError
 
 __all__ = (
     "extract_elf_glibc_versions",

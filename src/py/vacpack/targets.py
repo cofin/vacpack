@@ -4,7 +4,7 @@ import platform as host_platform
 from dataclasses import dataclass
 from typing import Final
 
-from vacpack.errors import VacpackError
+from vacpack.exceptions import VacpackError
 
 __all__ = (
     "PBS_CPYTHON_VERSION",

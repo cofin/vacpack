@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Final
 
 from vacpack.elf import verify_elf_glibc_ceiling
-from vacpack.errors import VacpackError, VacpackIntegrityError
+from vacpack.exceptions import VacpackError, VacpackIntegrityError
 from vacpack.targets import TargetSpec, resolve_target
 from vacpack.trailer import LaunchConfig, encode_trailer
 
@@ -19,6 +19,7 @@ __all__ = (
     "PackConfig",
     "archive_distribution",
     "assemble_onefile",
+    "check_staged_glibc",
     "compile_go_launcher",
     "resolve_stub_binary",
     "verify_file_sha256",

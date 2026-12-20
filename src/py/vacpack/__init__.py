@@ -10,7 +10,7 @@ from vacpack.bundler import (
     verify_file_sha256,
 )
 from vacpack.elf import extract_elf_glibc_versions, verify_elf_glibc_ceiling
-from vacpack.errors import VacpackError, VacpackIntegrityError
+from vacpack.exceptions import VacpackError, VacpackIntegrityError
 from vacpack.runtime_cache import (
     RuntimeCacheEntry,
     RuntimeEnvironmentReport,

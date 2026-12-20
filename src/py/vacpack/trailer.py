@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Final
 
-from vacpack.errors import VacpackIntegrityError
+from vacpack.exceptions import VacpackIntegrityError
 
 __all__ = (
     "CONFIG_LEN_STRUCT",

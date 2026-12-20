@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from vacpack.elf import extract_elf_glibc_versions
-from vacpack.errors import VacpackError
+from vacpack.exceptions import VacpackError
 from vacpack.targets import TARGET_SPECS, resolve_target
 
 

@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from vacpack.bundler import archive_distribution, assemble_onefile
-from vacpack.errors import VacpackIntegrityError
+from vacpack.exceptions import VacpackIntegrityError
 from vacpack.trailer import LaunchConfig, extract_payload_archive, verify_onefile_trailer
 
 
