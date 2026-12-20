@@ -1,0 +1,126 @@
+"""Unit tests for the vacpack CLI, module entrypoint, metadata, and clean-break exceptions."""
+
+import importlib
+import importlib.resources
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import vacpack
+from vacpack import __metadata__
+from vacpack.cli import main
+
+
+def test_metadata_and_py_typed_exports() -> None:
+    assert __metadata__.__project__ == "vacpack"
+    assert __metadata__.__version__ == vacpack.__version__
+    assert vacpack.__project__ == "vacpack"
+    assert "__project__" in vacpack.__all__
+    assert "__version__" in vacpack.__all__
+    assert importlib.resources.files("vacpack").joinpath("py.typed").is_file()
+
+
+def test_vacpack_errors_module_removed() -> None:
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module("vacpack.errors")
+
+
+def test_python_m_vacpack_help() -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "vacpack", "--help"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0
+    assert "Hermetic standalone Python packager" in result.stdout
+
+
+def test_cli_pack_verify_and_extract_roundtrip(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    staging = tmp_path / "staging"
+    (staging / "python" / "bin").mkdir(parents=True)
+    (staging / "python" / "bin" / "python3").write_text("#!/bin/sh\n", encoding="utf-8")
+    stub = tmp_path / "stub"
+    stub.write_bytes(b"\x7fELF-FAKE-STUB")
+    archive_out = tmp_path / "dist" / "demo.tar.gz"
+    binary_out = tmp_path / "dist" / "demo"
+
+    rc = main([
+        "pack",
+        "--staging-dir",
+        str(staging),
+        "--app-name",
+        "demo",
+        "--module",
+        "demo.cli",
+        "--target",
+        "x86_64-unknown-linux-gnu",
+        "--stub",
+        str(stub),
+        "--archive-output",
+        str(archive_out),
+        "--output",
+        str(binary_out),
+    ])
+    assert rc == 0
+    assert archive_out.is_file()
+    assert binary_out.is_file()
+
+    assert main(["verify", str(binary_out)]) == 0
+    verify_payload = json.loads(capsys.readouterr().out)
+    assert verify_payload["config"]["app_name"] == "demo"
+    assert verify_payload["config"]["python_module"] == "demo.cli"
+
+    extracted = tmp_path / "extracted.tar.gz"
+    assert main(["verify", str(binary_out), "--extract-archive", str(extracted)]) == 0
+    capsys.readouterr()
+    assert extracted.read_bytes() == archive_out.read_bytes()
+
+
+def test_cli_runtime_status_and_prune(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    cache_dir = tmp_path / "cache"
+    stale_hash = "c" * 64
+    (cache_dir / stale_hash).mkdir(parents=True)
+    (cache_dir / stale_hash / "data.txt").write_text("stale", encoding="utf-8")
+    monkeypatch.setenv("DEMO_RUNTIME_HOME", str(cache_dir))
+
+    assert main(["runtime", "status", "--app-name", "demo"]) == 0
+    status_data = json.loads(capsys.readouterr().out)
+    assert status_data["runtime_base"] == str(cache_dir.resolve())
+    assert len(status_data["cache_entries"]) == 1
+
+    assert main(["runtime", "prune", "--app-name", "demo", "--dry-run"]) == 0
+    prune_data = json.loads(capsys.readouterr().out)
+    assert prune_data["dry_run"] is True
+    assert len(prune_data["pruned_paths"]) == 1
+    assert (cache_dir / stale_hash).exists()
+
+
+def test_cli_build_stub_missing_go_and_invalid_verify_return_exit_one(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("PATH", "")
+    rc_stub = main([
+        "build-stub",
+        "--launcher-dir",
+        str(tmp_path),
+        "--target",
+        "x86_64-unknown-linux-gnu",
+        "--output",
+        str(tmp_path / "stub"),
+    ])
+    assert rc_stub == 1
+    assert "vacpack error:" in capsys.readouterr().err
+
+    rc_verify = main(["verify", str(tmp_path / "missing-binary")])
+    assert rc_verify == 1
+    assert "vacpack error:" in capsys.readouterr().err
