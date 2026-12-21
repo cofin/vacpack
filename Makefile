@@ -14,7 +14,6 @@ UV ?= uv
 LAUNCHER_OUT_DIR ?= src/py/vacpack/_launchers
 DIST_DIR ?= dist
 TARGETS ?= linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64
-BUMP ?= patch
 
 BLUE := $(shell printf "\033[1;34m")
 GREEN := $(shell printf "\033[1;32m")
@@ -182,17 +181,66 @@ release-smoke: ## Build distributions and smoke-test offline wheel installation
 
 .PHONY: _release-preflight
 _release-preflight:
-	@branch="$$(git rev-parse --abbrev-ref HEAD)"; \
-	if [ "$$branch" = "main" ]; then echo "$(ERROR) Releases must not run directly on main"; exit 1; fi; \
-	if [ -n "$$(git status --porcelain)" ]; then echo "$(ERROR) Working tree must be clean before release"; exit 1; fi
+	@if [ "$$(git rev-parse --abbrev-ref HEAD)" = "main" ]; then
+		echo "$(ERROR) Releases are prepared on a branch and merged by pull request. Run: git switch -c release/next"
+		exit 1
+	fi
+
+.PHONY: _release-finish
+_release-finish:
+	@$(UV) lock --offline
+	@$(MAKE) --no-print-directory docs
+	@version="$$($(UV) run --no-sync bump-my-version show current_version)"
+	@prerelease=""
+	@case "$$version" in *-*) prerelease=" --prerelease" ;; esac
+	@echo "$(OK) Version bumped to $$version"
+	@echo ""
+	@echo "$(INFO) Next steps:"
+	@echo "  1. Add a '## [$$version]' section to CHANGELOG.md"
+	@echo "  2. Commit: git commit -S -am 'chore(release): bump to v$$version'"
+	@echo "  3. Push the branch and open a pull request"
+	@echo "  4. After it merges, publish: gh release create v$$version --target main --generate-notes$$prerelease --title v$$version"
 
 .PHONY: pre-release
-pre-release: _release-preflight ## Preview next version bump with bump-my-version
-	@$(UV) run --no-sync bump-my-version bump --dry-run --verbose $(BUMP)
+pre-release: ## Start or advance a pre-release: make pre-release version=X.Y.Z-alpha.N
+	@if ! [[ "$(version)" =~ ^[0-9]+\.[0-9]+\.[0-9]+-(alpha|beta|rc)\.[0-9]+$$ ]]; then
+		echo "$(ERROR) Usage: make pre-release version=X.Y.Z-(alpha|beta|rc).N"
+		echo ""
+		echo "Pre-release workflow:"
+		echo "  1. Start alpha:     make pre-release version=0.2.0-alpha.1"
+		echo "  2. Next alpha:      make pre-release version=0.2.0-alpha.2"
+		echo "  3. Move to beta:    make pre-release version=0.2.0-beta.1"
+		echo "  4. Move to rc:      make pre-release version=0.2.0-rc.1"
+		echo "  5. Final release:   make release"
+		exit 1
+	fi
+	@$(MAKE) --no-print-directory _release-preflight
+	@echo "$(INFO) Preparing pre-release $(version)..."
+	@$(UV) run --no-sync bump-my-version bump --new-version "$(version)" pre
+	@$(MAKE) --no-print-directory _release-finish
 
 .PHONY: release
-release: _release-preflight ## Bump project version with bump-my-version (set BUMP=patch|minor|major)
-	@$(UV) run --no-sync bump-my-version bump $(BUMP)
+release: ## Bump a stable release (bump=patch|minor|major) or finalize the current pre-release (no bump)
+	@$(MAKE) --no-print-directory _release-preflight
+	@current="$$($(UV) run --no-sync bump-my-version show current_version)"
+	@case "$(bump)" in
+		patch|minor|major)
+			echo "$(INFO) Bumping $$current ($(bump))..."
+			$(UV) run --no-sync bump-my-version bump "$(bump)" ;;
+		"")
+			case "$$current" in
+				*-*)
+					echo "$(INFO) Finalizing pre-release $$current as $${current%%-*}..."
+					$(UV) run --no-sync bump-my-version bump --new-version "$${current%%-*}" pre ;;
+				*)
+					echo "$(ERROR) $$current is already stable. Usage: make release bump=patch|minor|major"
+					exit 1 ;;
+			esac ;;
+		*)
+			echo "$(ERROR) Unknown bump '$(bump)'. Usage: make release bump=patch|minor|major"
+			exit 1 ;;
+	esac
+	@$(MAKE) --no-print-directory _release-finish
 
 ##@ Documentation
 

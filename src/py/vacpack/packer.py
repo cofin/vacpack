@@ -257,7 +257,7 @@ class Packer:
             AssetStager.run(spec.assets, ctx.staging_dir, project_root=project_root)
 
         if self._should_stage_python(spec):
-            python_root, site_packages = DistributionStager.stage_python(
+            _python_root, site_packages = DistributionStager.stage_python(
                 spec.python, target, ctx.staging_dir, offline=spec.offline
             )
             ctx.site_packages = site_packages
@@ -265,18 +265,6 @@ class Packer:
             DistributionStager.install_dependencies(
                 site_packages, target, spec, uv_platform=effective_wheel_platform, python_executable=python_exe
             )
-            if spec.compile_bytecode != "none":
-                try:
-                    host_triple = TargetSpec.detect_host()
-                except VacpackError:
-                    host_triple = None
-                if host_triple != target.target_triple:
-                    msg = (
-                        f"compile_bytecode={spec.compile_bytecode!r} is only supported on native host builds "
-                        f"(host {host_triple or 'unknown'}, target {target.target_triple})."
-                    )
-                    raise VacpackError(msg)
-                DistributionStager.compile_bytecode(python_exe, python_root, mode=spec.compile_bytecode)
 
         if spec.runtimes:
             runtime_paths = RuntimeStager.stage_all(spec.runtimes, target, ctx.staging_dir, offline=spec.offline)
@@ -304,6 +292,25 @@ class Packer:
             shutil.copytree(resolved, staging_dir, symlinks=True)
             return staging_dir
         return resolved
+
+    @staticmethod
+    def _compile_staged_bytecode(ctx: PackContext) -> None:
+        spec = ctx.config
+        if spec.compile_bytecode == "none":
+            return
+        target = ctx.target
+        try:
+            host_triple = TargetSpec.detect_host()
+        except VacpackError:
+            host_triple = None
+        if host_triple != target.target_triple:
+            msg = (
+                f"compile_bytecode={spec.compile_bytecode!r} is only supported on native host builds "
+                f"(host {host_triple or 'unknown'}, target {target.target_triple})."
+            )
+            raise VacpackError(msg)
+        python_exe = ctx.staging_dir / target.python_relpath
+        DistributionStager.compile_bytecode(python_exe, ctx.staging_dir, mode=spec.compile_bytecode)
 
     def run(self) -> PackResult:
         """Execute the configured packaging pipeline and return a ``PackResult``."""
@@ -337,6 +344,8 @@ class Packer:
 
             for plugin in self._plugins:
                 plugin.after_stage(ctx)
+
+            self._compile_staged_bytecode(ctx)
 
             entry_warnings = self._validate_staged_entrypoint(ctx)
 

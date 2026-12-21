@@ -1,6 +1,6 @@
 [project]
 name = "vacpack"
-version = "0.1.0"
+version = "0.1.1"
 description = "Hermetic standalone Python executables and relocatable archives."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -197,10 +197,33 @@ markers = [
 ]
 
 [tool.bumpversion]
-current_version = "0.1.0"
-commit = true
+allow_dirty = true
+commit = false
+commit_args = "--no-verify"
+current_version = "0.1.1"
+ignore_missing_files = false
+ignore_missing_version = false
+message = "chore(release): bump to v{new_version}"
+parse = """(?x)
+    (?P<major>\\d+)\\.(?P<minor>\\d+)\\.(?P<patch>\\d+)
+    (-(?P<pre>alpha|beta|rc)\\.(?P<pre_n>\\d+))?
+"""
+regex = false
+replace = "{new_version}"
+search = "{current_version}"
+serialize = ["{major}.{minor}.{patch}", "{major}.{minor}.{patch}-{pre}.{pre_n}"]
+sign_tags = false
 tag = false
-message = "chore(release): bump version {current_version} -> {new_version}"
+tag_message = "chore(release): v{new_version}"
+tag_name = "v{new_version}"
+
+[tool.bumpversion.parts.pre]
+first_value = "stable"
+optional_value = "stable"
+values = ["alpha", "beta", "rc", "stable"]
+
+[tool.bumpversion.parts.pre_n]
+first_value = "1"
 
 [[tool.bumpversion.files]]
 filename = "pyproject.toml"
@@ -211,8 +234,3 @@ replace = 'version = "{new_version}"'
 filename = "src/py/vacpack/__metadata__.py"
 search = '__version__: Final[str] = "{current_version}"'
 replace = '__version__: Final[str] = "{new_version}"'
-
-[[tool.bumpversion.files]]
-filename = "uv.lock"
-search = "name = \"vacpack\"\nversion = \"{current_version}\""
-replace = "name = \"vacpack\"\nversion = \"{new_version}\""
