@@ -110,6 +110,7 @@ _PBS_SHA256: Final[dict[tuple[str, str], str]] = {
 }
 
 _WHEEL_MIN_TAG_PARTS: Final[int] = 5
+_STDLIB_TEST_EXCLUDE_RE: Final[str] = r"(?:^|[\\/])python[\\/](?:lib[\\/]python[^\\/]+|Lib)[\\/]test(?:[\\/]|$)"
 
 
 class ArchiveExtractor:
@@ -484,11 +485,16 @@ class DistributionStager:
         direct = extract_dir / "python"
         if (direct / python_rel).is_file():
             return direct
+        if (direct / "install" / python_rel).is_file():
+            return direct / "install"
         if (extract_dir / python_rel).is_file():
             return extract_dir
         for child in sorted(extract_dir.iterdir()):
-            if child.is_dir() and (child / python_rel).is_file():
-                return child
+            if child.is_dir():
+                if (child / python_rel).is_file():
+                    return child
+                if (child / "install" / python_rel).is_file():
+                    return child / "install"
         msg = f"Extracted Python distribution does not contain expected executable {target.python_relpath!r}"
         raise VacpackError(msg)
 
@@ -580,22 +586,24 @@ class DistributionStager:
             raise VacpackError(msg)
 
     @staticmethod
-    def _build_uv_install_cmd(
-        uv_bin: str, site_packages: Path, spec: PackConfig, effective_platform: str, python_exe: Optional[Path]
-    ) -> list[str]:
-        cmd = [
-            uv_bin,
-            "pip",
-            "install",
-            "--target",
-            str(site_packages),
-            "--python-platform",
-            effective_platform,
-            "--python-version",
-            spec.python.version,
-        ]
+    def _append_uv_python_args(cmd: list[str], python_version: str, python_exe: Optional[Path]) -> None:
+        py_ver = python_version.strip()
+        if py_ver.endswith("t"):
+            if python_exe is not None and python_exe.is_file():
+                cmd.extend(["--python", str(python_exe)])
+            else:
+                cmd.extend(["--python", py_ver])
+            return
+        cmd.extend(["--python-version", py_ver])
         if python_exe is not None and python_exe.is_file():
             cmd.extend(["--python", str(python_exe)])
+
+    @classmethod
+    def _build_uv_install_cmd(
+        cls, uv_bin: str, site_packages: Path, spec: PackConfig, effective_platform: str, python_exe: Optional[Path]
+    ) -> list[str]:
+        cmd = [uv_bin, "pip", "install", "--target", str(site_packages), "--python-platform", effective_platform]
+        cls._append_uv_python_args(cmd, spec.python.version, python_exe)
         if not spec.allow_source:
             cmd.append("--only-binary=:all:")
         if spec.offline:
@@ -612,6 +620,26 @@ class DistributionStager:
             cmd.extend(["--find-links", str(link_dir)])
         if spec.requirements is not None:
             cmd.extend(["-r", str(spec.requirements.resolve())])
+        return cmd
+
+    @classmethod
+    def _build_uv_local_wheel_cmd(
+        cls, uv_bin: str, site_packages: Path, spec: PackConfig, effective_platform: str, python_exe: Optional[Path]
+    ) -> list[str]:
+        cmd = [
+            uv_bin,
+            "pip",
+            "install",
+            "--target",
+            str(site_packages),
+            "--python-platform",
+            effective_platform,
+            "--no-deps",
+            "--no-index",
+        ]
+        cls._append_uv_python_args(cmd, spec.python.version, python_exe)
+        if spec.offline:
+            cmd.append("--offline")
         return cmd
 
     @classmethod
@@ -633,6 +661,31 @@ class DistributionStager:
             msg = f"uv build produced no wheel for project {project_dir}"
             raise VacpackError(msg)
         return built_wheels[0]
+
+    @classmethod
+    def _dispatch_uv_install(
+        cls,
+        uv_bin: str,
+        site_packages: Path,
+        spec: PackConfig,
+        wheel_to_install: Optional[Path],
+        env_opts: tuple[str, Optional[Path]],
+    ) -> None:
+        effective_platform, effective_py = env_opts
+        install_cmd = cls._build_uv_install_cmd(uv_bin, site_packages, spec, effective_platform, effective_py)
+        if spec.require_hashes and wheel_to_install is not None:
+            if spec.packages:
+                install_cmd.extend(spec.packages)
+            cls._run_uv(install_cmd)
+            local_cmd = cls._build_uv_local_wheel_cmd(uv_bin, site_packages, spec, effective_platform, effective_py)
+            local_cmd.append(str(wheel_to_install))
+            cls._run_uv(local_cmd)
+            return
+        if wheel_to_install is not None:
+            install_cmd.append(str(wheel_to_install))
+        if spec.packages:
+            install_cmd.extend(spec.packages)
+        cls._run_uv(install_cmd)
 
     @classmethod
     def install_dependencies(
@@ -673,36 +726,58 @@ class DistributionStager:
                 wheel_to_install = cls._build_project_wheel(uv_bin, spec.project, Path(tmp_wheel_dir.name), spec)
             if wheel_to_install is not None:
                 cls._validate_wheel_target_compatibility(wheel_to_install, target)
-            install_cmd = cls._build_uv_install_cmd(
-                uv_bin, site_packages, spec, uv_platform or target.uv_platform, python_executable if is_native else None
-            )
-            if wheel_to_install is not None:
-                install_cmd.append(str(wheel_to_install))
-            if spec.packages:
-                install_cmd.extend(spec.packages)
-            cls._run_uv(install_cmd)
+            env_opts = (uv_platform or target.uv_platform, python_executable if is_native else None)
+            cls._dispatch_uv_install(uv_bin, site_packages, spec, wheel_to_install, env_opts)
         finally:
             if tmp_wheel_dir is not None:
                 tmp_wheel_dir.cleanup()
 
     @staticmethod
-    def compile_bytecode(python_exe: Path, staging_dir: Path, *, mode: BytecodeMode = "none") -> None:
+    def _run_compileall(cmd: list[str], *, allow_partial: bool) -> None:
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=_DEFAULT_TOOL_TIMEOUT_SECS)
+        except subprocess.TimeoutExpired as exc:
+            msg = f"Bytecode compilation timed out after {_DEFAULT_TOOL_TIMEOUT_SECS:.0f}s"
+            raise VacpackError(msg) from exc
+        ok_codes = {0, 1} if allow_partial else {0}
+        if proc.returncode not in ok_codes:
+            snippet = (proc.stderr or proc.stdout or "").strip()
+            msg = f"Bytecode compilation failed: {snippet}"
+            raise VacpackError(msg)
+
+    @classmethod
+    def compile_bytecode(cls, python_exe: Path, staging_dir: Path, *, mode: BytecodeMode = "none") -> None:
         """Optionally precompile ``.pyc`` files under ``staging_dir`` using ``python_exe``."""
         if mode == "none":
             return
         if not python_exe.is_file():
             msg = f"Python executable not found for bytecode compilation: {python_exe}"
             raise VacpackError(msg)
-        cmd = [str(python_exe), "-m", "compileall", "-q", f"--invalidation-mode={mode}", str(staging_dir)]
-        try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=_DEFAULT_TOOL_TIMEOUT_SECS)
-        except subprocess.TimeoutExpired as exc:
-            msg = f"Bytecode compilation timed out after {_DEFAULT_TOOL_TIMEOUT_SECS:.0f}s"
-            raise VacpackError(msg) from exc
-        if proc.returncode != 0:
-            snippet = (proc.stderr or proc.stdout or "").strip()
-            msg = f"Bytecode compilation failed: {snippet}"
-            raise VacpackError(msg)
+        root = staging_dir.resolve()
+        base_cmd = [
+            str(python_exe),
+            "-I",
+            "-B",
+            "-m",
+            "compileall",
+            "-j",
+            "0",
+            f"--invalidation-mode={mode}",
+            "-s",
+            str(root),
+        ]
+        python_dir = root / "python"
+        if python_dir.is_dir():
+            cls._run_compileall([*base_cmd, "-qq", "-x", _STDLIB_TEST_EXCLUDE_RE, str(python_dir)], allow_partial=True)
+            siblings = [
+                str(child)
+                for child in sorted(root.iterdir())
+                if child.name != "python" and (child.is_dir() or child.suffix == ".py")
+            ]
+            if siblings:
+                cls._run_compileall([*base_cmd, "-q", *siblings], allow_partial=False)
+            return
+        cls._run_compileall([*base_cmd, "-q", "-x", _STDLIB_TEST_EXCLUDE_RE, str(root)], allow_partial=False)
 
 
 def resolve_pbs_pin(target: TargetSpec, python_version: str) -> ArtifactPin:

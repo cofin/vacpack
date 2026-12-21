@@ -1,5 +1,6 @@
 """Unit tests for Packer orchestration, plugin lifecycle order, guardrails, and outputs."""
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ from vacpack.exceptions import VacpackError
 from vacpack.macho import MachOBinary
 from vacpack.packer import pack
 from vacpack.plugins import BaseVacpackPlugin, PackContext
+from vacpack.targets import TargetSpec
 from vacpack.trailer import verify_onefile_trailer
 
 
@@ -213,3 +215,40 @@ def test_packer_guardrails_and_warnings(tmp_path: Path) -> None:
     file_bundle.write_text("file", encoding="utf-8")
     with pytest.raises(VacpackError, match="Staging directory not found"):
         pack(missing_spec.with_overrides(bundle_dir=file_bundle), plugins=[_RecordingPlugin([])])
+
+
+class _AppStagingPlugin(BaseVacpackPlugin):
+    name = "app-stager"
+
+    def after_stage(self, ctx: PackContext) -> None:
+        app_dir = ctx.staging_dir / "app"
+        app_dir.mkdir(parents=True, exist_ok=True)
+        (app_dir / "hello.py").write_text("VALUE = 42\n", encoding="utf-8")
+
+
+def test_packer_compiles_bytecode_after_plugin_after_stage(tmp_path: Path) -> None:
+    target = TargetSpec.resolve()
+    staging = tmp_path / "staging"
+    py_exe = staging / target.python_relpath
+    py_exe.parent.mkdir(parents=True, exist_ok=True)
+    py_exe.symlink_to(sys.executable)
+
+    out_dir = tmp_path / "out_dir"
+    spec = PackConfig(
+        name="demo",
+        module="app.hello",
+        target=target,
+        bundle_dir=staging,
+        directory=out_dir,
+        compile_bytecode="checked-hash",
+        verify_compat=False,
+        sign=SignConfig(mode="none"),
+        discover_plugins=False,
+    )
+    result = pack(spec, plugins=[_AppStagingPlugin()])
+    assert result.directory_path is not None
+    tag = sys.implementation.cache_tag
+    pyc = result.directory_path / "app" / "__pycache__" / f"hello.{tag}.pyc"
+    assert pyc.is_file()
+    assert b"vacpack-" not in pyc.read_bytes()
+    assert b"app/hello.py" in pyc.read_bytes() or b"app\\hello.py" in pyc.read_bytes()

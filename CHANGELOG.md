@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-20
+
+### Fixed
+
+- Pass `--python` instead of `--python-version` to `uv pip install` for free-threaded Python targets (`3.14t`, `3.15t`) so `uv` does not reject the trailing `t` suffix ([#5](https://github.com/cofin/vacpack/issues/5)).
+- Split `uv pip install` into hash-verified requirements installation followed by `--no-deps --no-index` local wheel/project installation when `require_hashes=True` ([#6](https://github.com/cofin/vacpack/issues/6)).
+- Strip staging directory prefixes (`-s <staging_dir>`) during bytecode compilation, exclude stdlib `test/` fixtures, tolerate third-party syntax fixtures while remaining strict on user/plugin code, and run bytecode compilation after `plugin.after_stage` ([#7](https://github.com/cofin/vacpack/issues/7)).
+- Detect `python/install/` layouts in full `python-build-standalone` archives during `DistributionStager._locate_extracted_python_root` ([#8](https://github.com/cofin/vacpack/issues/8)).
+
+### Changed
+
+- Align `[tool.bumpversion]` and `make release` / `make pre-release` targets with the shared pre-release and offline lockfile workflow.
+
 ## [0.1.0] - 2026-12-20
 
 Initial release merged in [#1](https://github.com/cofin/vacpack/pull/1).
