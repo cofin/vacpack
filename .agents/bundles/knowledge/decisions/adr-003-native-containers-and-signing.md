@@ -5,12 +5,12 @@ description: "Rationale for pure-Python Mach-O __VACPACK injection, PE Authentic
 status: stable
 tags: [adr, macho, pe, signing, extensions, zero-deps]
 generated:
-  by: "agent:flow-learn"
+  by: "agent:bb-learn"
   at: "2026-12-20T21:55:00Z"
 verified:
-  - by: "agent:flow-learn"
-    at: "2026-12-20T21:55:00Z"
-    commit: "5769e74"
+  - by: "agent:bb-review"
+    at: "2026-12-20T23:55:00Z"
+    commit: "5e009ad"
 sources:
   - id: py_macho
     resource: "repo:src/py/vacpack/macho.py::MachOBinary"
@@ -39,11 +39,11 @@ sources:
 
 ## Context
 
-`vacpack` must produce signed, executable standalone binaries for Linux, macOS (including Apple Silicon), and Windows from any host OS while keeping zero runtime dependencies (`dependencies = []`) across Python 3.9–3.15.[^pyproject] Appending raw payload bytes after EOF works on Linux ELF, but fails on macOS (Apple Silicon kills unsigned or post-`__LINKEDIT` binaries with `SIGKILL (137)` and `codesign` rejects trailing bytes) and breaks on Windows once Authenticode signing appends a PKCS#7 certificate table after EOF.[^py_macho][^py_pe] Separately, `uv_build` provides no custom build-target plugin hook, whereas Hatchling exposes a `pluggy` builder hook.
+`vacpack` must emit signed standalone binaries for Linux, macOS (including Apple Silicon), and Windows from any host OS. Core packaging keeps `dependencies = []` across Python 3.9–3.15.[^pyproject] Appending raw bytes at EOF works on Linux ELF. On macOS, Apple Silicon kills unsigned binaries or payloads placed after `__LINKEDIT` with `SIGKILL (137)`. `codesign` also rejects trailing bytes.[^py_macho] On Windows, Authenticode appends a PKCS#7 certificate table after EOF.[^py_pe] Separately, `uv_build` lacks a custom build-target hook, while Hatchling exposes a `pluggy` builder hook.
 
 ## Decision
 
-1. **Pure-Python Mach-O `__VACPACK` Injection & Ad-Hoc Signing**: `MachOBinary.inject_payload` strips any stale `LC_CODE_SIGNATURE`, inserts `LC_SEGMENT_64(__VACPACK)` / `section_64(__payload)` immediately before `__LINKEDIT`, shifts all 9 offset-bearing load commands by the page-aligned delta (`0x4000` arm64 / `0x1000` x86_64), computes the closed-form SuperBlob size, and appends an 88-byte big-endian `CS_CodeDirectory` v`0x20400` ad-hoc signature (`CS_ADHOC | CS_LINKER_SIGNED`).[^py_macho] Go reads the section directly via `debug/macho`.[^go_format]
+1. **Pure-Python Mach-O `__VACPACK` Injection & Ad-Hoc Signing**: `MachOBinary.inject_payload` strips stale `LC_CODE_SIGNATURE` entries and inserts `LC_SEGMENT_64(__VACPACK)` / `section_64(__payload)` before `__LINKEDIT`. It shifts all 9 offset-bearing load commands by the page-aligned delta (`0x4000` arm64, `0x1000` x86_64). It computes the closed-form SuperBlob size and appends an 88-byte big-endian `CS_CodeDirectory` v`0x20400` ad-hoc signature (`CS_ADHOC | CS_LINKER_SIGNED`).[^py_macho] Go reads the section directly via `debug/macho`.[^go_format]
 2. **PE Authenticode 0–7 Zero-Pad Magic Probe**: Both `PEBinary.find_trailer_end` and Go `locatePEBounds` read `OptionalHeader64.DataDirectory[4]` and probe `pad` in `0..7` requiring both all `pad` bytes to be `0x00` and the 8 bytes at `cert_offset - pad - 48` to equal `VACPCK01`.[^py_pe][^go_format]
 3. **Lazy Optional Build Extensions**: Hatchling targets (`onefile`, `vacpack`) live under `src/py/vacpack/extensions/hatch.py`, decorate `hatch_register_builder` with the `hatch_impl` `pluggy` marker, and import `hatchling` only when Hatch invokes the builder (`vacpack[hatch]`).[^py_hatch]
 
@@ -57,11 +57,5 @@ sources:
 ## Consequences
 
 - Cross-host builds on Linux can emit valid ad-hoc signed `darwin-arm64` executables and Authenticode-ready Windows `.exe` binaries without native SDKs.
-- Post-signing digest recomputation is mandatory whenever `ArtifactSigner.sign()` modifies a binary in place (`Packer._emit_outputs` computes `onefile_sha256` and writes `.sha256` after signing).
+- Post-signing digest recomputation is mandatory whenever `ArtifactSigner.sign()` modifies a binary in place (`Packer._emit_outputs` computes `output_sha256` and writes `.sha256` after signing). `SignatureReport.verified` separates signature presence from cryptographic verification.
 - Both Python and Go container parsers must stay synchronized when modifying trailer or Mach-O/PE layout constants.
-
-[^py_macho]: `src/py/vacpack/macho.py::MachOBinary`
-[^py_pe]: `src/py/vacpack/pe.py::PEBinary`
-[^go_format]: `src/go/launcher/trailer_format.go::locateTrailerBounds`
-[^py_hatch]: `src/py/vacpack/extensions/hatch.py::hatch_register_builder`
-[^pyproject]: `pyproject.toml`

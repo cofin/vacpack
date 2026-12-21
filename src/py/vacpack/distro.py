@@ -1,16 +1,17 @@
 """Base Python distribution staging, confined archive extraction, and ``uv`` wheel installation."""
 
+import contextlib
 import hashlib
 import importlib
 import os
 import shutil
+import stat
 import subprocess
 import tarfile
 import tempfile
 import urllib.parse
 import urllib.request
 import zipfile
-from collections.abc import Sequence
 from pathlib import Path
 from typing import Final, Optional
 from urllib.request import Request
@@ -36,6 +37,8 @@ __all__ = (
 PBS_SUPPORTED_VERSIONS: Final[tuple[str, ...]] = ("3.11", "3.12", "3.13", "3.14", "3.14t", "3.15", "3.15t")
 _PBS_BASE_URL: Final[str] = f"https://github.com/astral-sh/python-build-standalone/releases/download/{PBS_RELEASE_TAG}"
 _DOWNLOAD_CHUNK_SIZE: Final[int] = 1024 * 1024
+_MAX_SYMLINK_HOPS: Final[int] = 40
+_DEFAULT_TOOL_TIMEOUT_SECS: Final[float] = 600.0
 
 _PBS_FULL_VERSIONS: Final[dict[str, tuple[str, str]]] = {
     "3.11": ("3.11.15", ""),
@@ -145,39 +148,114 @@ class ArchiveExtractor:
             msg = f"Archive link escapes extraction root: {linkname!r}"
             raise VacpackIntegrityError(msg) from exc
 
+    @staticmethod
+    def _record_missing_parents(dest_root: Path, directory: Path, created_entries: list[Path]) -> None:
+        missing: list[Path] = []
+        cursor = directory
+        while cursor != dest_root and not cursor.exists():
+            missing.append(cursor)
+            cursor = cursor.parent
+        for item in reversed(missing):
+            item.mkdir(exist_ok=True)
+            created_entries.append(item)
+
+    @staticmethod
+    def _cleanup_created_entries(created_entries: list[Path]) -> None:
+        for entry in reversed(created_entries):
+            with contextlib.suppress(OSError):
+                if entry.is_dir() and not entry.is_symlink():
+                    entry.rmdir()
+                else:
+                    entry.unlink()
+
+    @staticmethod
+    def _read_safe_symlink(path: Path) -> list[str]:
+        link_target = str(path.readlink())
+        if (
+            not link_target
+            or link_target.startswith("/")
+            or "\\" in link_target
+            or ":" in link_target
+            or "\x00" in link_target
+        ):
+            msg = f"Unsafe archive link target: {link_target!r}"
+            raise VacpackIntegrityError(msg)
+        return link_target.split("/")
+
     @classmethod
-    def _write_tar_member(cls, tar: tarfile.TarFile, member: tarfile.TarInfo, dest_root: Path) -> None:
+    def _verify_symlink_within(cls, dest_root: Path, symlink_path: Path) -> None:
+        cursor = dest_root
+        pending = list(symlink_path.relative_to(dest_root).parts)
+        hops = 0
+        while pending:
+            part = pending.pop(0)
+            if part in {"", "."}:
+                continue
+            if part == "..":
+                if cursor == dest_root:
+                    msg = f"Archive symlink escapes extraction root: {symlink_path}"
+                    raise VacpackIntegrityError(msg)
+                cursor = cursor.parent
+                continue
+            nxt = cursor / part
+            try:
+                entry_stat = os.lstat(nxt)
+            except FileNotFoundError:
+                cursor = nxt
+                continue
+            if stat.S_ISLNK(entry_stat.st_mode):
+                hops += 1
+                if hops > _MAX_SYMLINK_HOPS:
+                    msg = f"Archive symlink exceeds {_MAX_SYMLINK_HOPS} hops: {symlink_path}"
+                    raise VacpackIntegrityError(msg)
+                pending = cls._read_safe_symlink(nxt) + pending
+                continue
+            cursor = nxt
+
+    @classmethod
+    def _write_tar_link(
+        cls, member: tarfile.TarInfo, target_path: Path, dest_root: Path, created_entries: list[Path]
+    ) -> Optional[Path]:
+        is_symlink = member.issym()
+        cls._validate_link_target(dest_root, target_path, member.linkname, is_symlink=is_symlink)
+        link_src = None if is_symlink else cls._validate_member_path(dest_root, member.linkname)
+        cls._record_missing_parents(dest_root, target_path.parent, created_entries)
+        existed = target_path.exists() or target_path.is_symlink()
+        if existed:
+            target_path.unlink()
+        if is_symlink:
+            target_path.symlink_to(member.linkname)
+        elif link_src is not None:
+            os.link(link_src, target_path)
+        if not existed:
+            created_entries.append(target_path)
+        return target_path if is_symlink else None
+
+    @classmethod
+    def _write_tar_member(
+        cls, tar: tarfile.TarFile, member: tarfile.TarInfo, dest_root: Path, created_entries: list[Path]
+    ) -> Optional[Path]:
         target_path = cls._validate_member_path(dest_root, member.name)
         if member.isdir():
-            target_path.mkdir(parents=True, exist_ok=True)
-            return
+            cls._record_missing_parents(dest_root, target_path, created_entries)
+            return None
         if target_path == dest_root:
             msg = f"Refusing non-directory archive member at extraction root: {member.name!r}"
             raise VacpackIntegrityError(msg)
         if member.isfile():
-            target_path.parent.mkdir(parents=True, exist_ok=True)
+            cls._record_missing_parents(dest_root, target_path.parent, created_entries)
             extracted = tar.extractfile(member)
             if extracted is not None:
+                existed = target_path.exists() or target_path.is_symlink()
                 with extracted, target_path.open("wb") as sink:
                     shutil.copyfileobj(extracted, sink)
+                if not existed:
+                    created_entries.append(target_path)
                 if member.mode:
                     target_path.chmod(member.mode & 0o777)
-            return
-        if member.issym():
-            cls._validate_link_target(dest_root, target_path, member.linkname, is_symlink=True)
-            target_path.parent.mkdir(parents=True, exist_ok=True)
-            if target_path.exists() or target_path.is_symlink():
-                target_path.unlink()
-            target_path.symlink_to(member.linkname)
-            return
-        if member.islnk():
-            cls._validate_link_target(dest_root, target_path, member.linkname, is_symlink=False)
-            link_src = cls._validate_member_path(dest_root, member.linkname)
-            target_path.parent.mkdir(parents=True, exist_ok=True)
-            if target_path.exists() or target_path.is_symlink():
-                target_path.unlink()
-            os.link(link_src, target_path)
-            return
+            return None
+        if member.issym() or member.islnk():
+            return cls._write_tar_link(member, target_path, dest_root, created_entries)
         msg = f"Unsupported special tar member: {member.name!r}"
         raise VacpackIntegrityError(msg)
 
@@ -193,8 +271,18 @@ class ArchiveExtractor:
             elif not (member.isdir() or member.isfile()):
                 msg = f"Unsupported special tar member: {member.name!r}"
                 raise VacpackIntegrityError(msg)
-        for member in members:
-            cls._write_tar_member(tar, member, dest_root)
+        created_entries: list[Path] = []
+        created_symlinks: list[Path] = []
+        try:
+            for member in members:
+                sym = cls._write_tar_member(tar, member, dest_root, created_entries)
+                if sym is not None:
+                    created_symlinks.append(sym)
+            for sym in created_symlinks:
+                cls._verify_symlink_within(dest_root, sym)
+        except Exception:
+            cls._cleanup_created_entries(created_entries)
+            raise
 
     @classmethod
     def _extract_tar_zst_via_cli(cls, archive_path: Path, dest_root: Path) -> None:
@@ -204,12 +292,17 @@ class ArchiveExtractor:
             raise VacpackError(msg)
         with tempfile.TemporaryDirectory(prefix="vacpack-zst-") as tmp:
             raw_tar = Path(tmp) / "archive.tar"
-            proc = subprocess.run(
-                [zstd_bin, "-d", "-f", "-o", str(raw_tar), str(archive_path)],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
+            try:
+                proc = subprocess.run(
+                    [zstd_bin, "-d", "-f", "-o", str(raw_tar), str(archive_path)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=_DEFAULT_TOOL_TIMEOUT_SECS,
+                )
+            except subprocess.TimeoutExpired as exc:
+                msg = f"zstd decompression timed out after {_DEFAULT_TOOL_TIMEOUT_SECS:.0f}s for {archive_path}"
+                raise VacpackError(msg) from exc
             if proc.returncode != 0:
                 msg = f"zstd decompression failed for {archive_path}: {proc.stderr.strip()}"
                 raise VacpackError(msg)
@@ -223,9 +316,19 @@ class ArchiveExtractor:
         except ModuleNotFoundError:
             cls._extract_tar_zst_via_cli(archive_path, dest_root)
             return
-        with zstd_mod.open(archive_path, "rb") as stream, tarfile.open(fileobj=stream, mode="r|*") as tar:
-            for member in tar:
-                cls._write_tar_member(tar, member, dest_root)
+        created_entries: list[Path] = []
+        created_symlinks: list[Path] = []
+        try:
+            with zstd_mod.open(archive_path, "rb") as stream, tarfile.open(fileobj=stream, mode="r|*") as tar:
+                for member in tar:
+                    sym = cls._write_tar_member(tar, member, dest_root, created_entries)
+                    if sym is not None:
+                        created_symlinks.append(sym)
+            for sym in created_symlinks:
+                cls._verify_symlink_within(dest_root, sym)
+        except Exception:
+            cls._cleanup_created_entries(created_entries)
+            raise
 
     @classmethod
     def _extract_zip(cls, archive_path: Path, dest_root: Path) -> None:
@@ -267,7 +370,13 @@ class ArchiveExtractor:
 
     @staticmethod
     def download_verified(
-        url: str, destination: Path, expected_sha256: str, *, refresh: bool = False, offline: bool = False
+        url: str,
+        destination: Path,
+        expected_sha256: str,
+        *,
+        refresh: bool = False,
+        offline: bool = False,
+        offline_hint: str = "Pre-populate the download cache or pass --python-build / python.path.",
     ) -> Path:
         """Download ``url`` into ``destination`` atomically and verify its SHA-256 digest."""
         parsed = urllib.parse.urlparse(url)
@@ -284,31 +393,37 @@ class ArchiveExtractor:
                 return dest
 
         if offline:
-            msg = (
-                f"Offline mode is enabled, but verified archive is not cached at {dest}. "
-                "Pre-populate the download cache or pass --python-build / python.path."
-            )
+            msg = f"Offline mode is enabled, but verified archive is not cached at {dest}. {offline_hint}"
             raise VacpackError(msg)
 
         dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = dest.with_name(f".{dest.name}.tmp-{os.getpid()}")
         opener = urllib.request.build_opener()
         req = Request(url, headers={"User-Agent": "vacpack"})
         hasher = hashlib.sha256()
+        with tempfile.NamedTemporaryFile(
+            dir=str(dest.parent), prefix=f".{dest.name}.", suffix=".tmp", delete=False
+        ) as sink:
+            tmp_path = Path(sink.name)
+            try:
+                with opener.open(req, timeout=120) as response:
+                    while chunk := response.read(_DOWNLOAD_CHUNK_SIZE):
+                        sink.write(chunk)
+                        hasher.update(chunk)
+            except BaseException:
+                sink.close()
+                tmp_path.unlink(missing_ok=True)
+                raise
+        digest = hasher.hexdigest()
+        expected = expected_sha256.strip().lower()
+        if digest != expected:
+            tmp_path.unlink(missing_ok=True)
+            msg = f"SHA-256 mismatch for {url}: expected {expected}, got {digest}"
+            raise VacpackIntegrityError(msg)
         try:
-            with opener.open(req, timeout=120) as response, tmp_path.open("wb") as sink:
-                while chunk := response.read(_DOWNLOAD_CHUNK_SIZE):
-                    sink.write(chunk)
-                    hasher.update(chunk)
-            digest = hasher.hexdigest()
-            expected = expected_sha256.strip().lower()
-            if digest != expected:
-                msg = f"SHA-256 mismatch for {url}: expected {expected}, got {digest}"
-                raise VacpackIntegrityError(msg)
             tmp_path.replace(dest)
-        finally:
-            if tmp_path.exists():
-                tmp_path.unlink()
+        except BaseException:
+            tmp_path.unlink(missing_ok=True)
+            raise
         return dest
 
 
@@ -327,7 +442,7 @@ class DistributionStager:
             supported = ", ".join(PBS_SUPPORTED_VERSIONS)
             msg = (
                 f"No pinned python-build-standalone release for Python {python_version!r} on {target.target_triple}. "
-                f"Supported pinned versions: {supported}. Pass --python-dist or --python-url with --python-sha256."
+                f"Supported pinned versions: {supported}. Pass --python-build or --python-url with --python-sha256."
             )
             raise VacpackError(msg)
         full_ver, ft_suffix = meta
@@ -437,11 +552,15 @@ class DistributionStager:
         platform_tag = parts[-1].lower()
         if platform_tag == "any":
             return
-        os_markers = {"linux": ("linux", "manylinux", "musllinux"), "darwin": ("macosx",), "windows": ("win",)}
+        tags = platform_tag.split(".")
+        if target.os_name == "linux":
+            prefixes: tuple[str, ...] = ("musllinux",) if target.abi == "musl" else ("manylinux", "linux_")
+        elif target.os_name == "darwin":
+            prefixes = ("macosx",)
+        else:
+            prefixes = ("win",)
         arch_markers = {"x86_64": ("x86_64", "amd64", "universal2"), "aarch64": ("aarch64", "arm64", "universal2")}
-        if not any(tok in platform_tag for tok in os_markers[target.os_name]) or not any(
-            tok in platform_tag for tok in arch_markers[target.arch]
-        ):
+        if not any(tag.startswith(prefixes) and any(tok in tag for tok in arch_markers[target.arch]) for tag in tags):
             msg = (
                 f"Built or supplied wheel {wheel_path.name!r} (platform tag {platform_tag!r}) "
                 f"is not compatible with target {target.target_triple}"
@@ -449,10 +568,12 @@ class DistributionStager:
             raise VacpackError(msg)
 
     @staticmethod
-    def _run_uv(cmd: list[str], *, cwd: Optional[Path] = None) -> None:
-        proc = subprocess.run(
-            cmd, cwd=str(cwd) if cwd is not None else None, capture_output=True, text=True, check=False
-        )
+    def _run_uv(cmd: list[str]) -> None:
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=_DEFAULT_TOOL_TIMEOUT_SECS)
+        except subprocess.TimeoutExpired as exc:
+            msg = f"uv command timed out after {_DEFAULT_TOOL_TIMEOUT_SECS:.0f}s ({' '.join(cmd)})"
+            raise VacpackError(msg) from exc
         if proc.returncode != 0:
             snippet = (proc.stderr or proc.stdout or "").strip()
             msg = f"uv command failed ({' '.join(cmd)}): {snippet}"
@@ -494,22 +615,17 @@ class DistributionStager:
         return cmd
 
     @classmethod
-    def _build_project_wheel(
-        cls,
-        uv_bin: str,
-        project_dir: Path,
-        out_dir: Path,
-        *,
-        offline: bool,
-        no_pypi: bool = False,
-        wheels_dir: Sequence[Path] = (),
-    ) -> Path:
+    def _build_project_wheel(cls, uv_bin: str, project_dir: Path, out_dir: Path, spec: PackConfig) -> Path:
         build_cmd = [uv_bin, "build", "--wheel", "--out-dir", str(out_dir), str(project_dir.resolve())]
-        if offline:
+        if spec.offline:
             build_cmd.append("--offline")
-        if no_pypi:
+        if spec.effective_no_pypi:
             build_cmd.append("--no-index")
-        for link_dir in wheels_dir:
+        if spec.index_url:
+            build_cmd.extend(["--index-url", spec.index_url])
+        for extra_url in spec.extra_index_urls:
+            build_cmd.extend(["--extra-index-url", extra_url])
+        for link_dir in spec.wheels_dir:
             build_cmd.extend(["--find-links", str(link_dir)])
         cls._run_uv(build_cmd)
         built_wheels = sorted(out_dir.glob("*.whl"))
@@ -554,14 +670,7 @@ class DistributionStager:
         try:
             if spec.project is not None and wheel_to_install is None:
                 tmp_wheel_dir = tempfile.TemporaryDirectory(prefix="vacpack-wheel-")
-                wheel_to_install = cls._build_project_wheel(
-                    uv_bin,
-                    spec.project,
-                    Path(tmp_wheel_dir.name),
-                    offline=spec.offline,
-                    no_pypi=spec.effective_no_pypi,
-                    wheels_dir=spec.wheels_dir,
-                )
+                wheel_to_install = cls._build_project_wheel(uv_bin, spec.project, Path(tmp_wheel_dir.name), spec)
             if wheel_to_install is not None:
                 cls._validate_wheel_target_compatibility(wheel_to_install, target)
             install_cmd = cls._build_uv_install_cmd(
@@ -585,7 +694,11 @@ class DistributionStager:
             msg = f"Python executable not found for bytecode compilation: {python_exe}"
             raise VacpackError(msg)
         cmd = [str(python_exe), "-m", "compileall", "-q", f"--invalidation-mode={mode}", str(staging_dir)]
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=_DEFAULT_TOOL_TIMEOUT_SECS)
+        except subprocess.TimeoutExpired as exc:
+            msg = f"Bytecode compilation timed out after {_DEFAULT_TOOL_TIMEOUT_SECS:.0f}s"
+            raise VacpackError(msg) from exc
         if proc.returncode != 0:
             snippet = (proc.stderr or proc.stdout or "").strip()
             msg = f"Bytecode compilation failed: {snippet}"

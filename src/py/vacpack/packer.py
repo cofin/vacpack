@@ -33,12 +33,7 @@ class Packer:
     @staticmethod
     def _default_output_path(spec: PackConfig, target: TargetSpec) -> Path:
         base_dir = (spec.project or Path.cwd()) / "dist"
-        filename = (
-            spec.sidecar_filename(target)
-            if spec.tauri_sidecar
-            else f"{spec.name}-{target.target_triple}{target.exe_suffix}"
-        )
-        return base_dir / filename
+        return base_dir / f"{spec.name}-{target.target_triple}{target.exe_suffix}"
 
     @staticmethod
     def _publish_dir_atomically(staging_dir: Path, destination: Path) -> Path:
@@ -46,7 +41,7 @@ class Packer:
         parent.mkdir(parents=True, exist_ok=True)
         target_dir = parent / destination.name
         if target_dir.is_symlink():
-            msg = f"Refusing to overwrite symlink dir_output: {target_dir}"
+            msg = f"Refusing to overwrite symlink directory: {target_dir}"
             raise VacpackError(msg)
         tmp_dir = Path(tempfile.mkdtemp(prefix=f".{target_dir.name}.tmp-", dir=str(parent)))
         backup_dir: Optional[Path] = None
@@ -212,11 +207,19 @@ class Packer:
                 python_path=spec.python_path,
             )
             ctx.launch_config = launch
-            output_path, _ = bundler.assemble(built_archive, output_target, launch, write_sha256_sidecar=False)
+            output_path, assembled_sha = bundler.assemble(
+                built_archive, output_target, launch, write_sha256_sidecar=False, adhoc_sign=(spec.sign.mode != "none")
+            )
+            pre_stat = output_path.stat()
             sig_report = ArtifactSigner.sign(output_path, target, spec.sign)
             signed = sig_report.signed
             signature_path = sig_report.signature_path
-            output_sha256 = OnefileBundler.sha256_bytes(output_path).hex()
+            post_stat = output_path.stat()
+            modified_in_place = sig_report.tool in {"codesign", "signtool", "osslsigncode"} or (
+                post_stat.st_size,
+                post_stat.st_mtime_ns,
+            ) != (pre_stat.st_size, pre_stat.st_mtime_ns)
+            output_sha256 = OnefileBundler.sha256_bytes(output_path).hex() if modified_in_place else assembled_sha
             output_path.with_name(f"{output_path.name}.sha256").write_text(
                 f"{output_sha256}  {output_path.name}\n", encoding="utf-8"
             )
@@ -281,6 +284,27 @@ class Packer:
                 if rel_dir not in ctx.path_prepend:
                     ctx.path_prepend.append(rel_dir)
 
+    def _prepare_staging_dir(self, spec: PackConfig, target: TargetSpec, work_dir: Path) -> Path:
+        if spec.bundle_dir is None:
+            staging_dir = work_dir / "staging"
+            staging_dir.mkdir(parents=True, exist_ok=True)
+            return staging_dir
+        resolved = spec.bundle_dir.resolve()
+        if not resolved.is_dir():
+            msg = f"Staging directory not found: {resolved}"
+            raise VacpackError(msg)
+        needs_copy = (
+            spec.assets is not None
+            or bool(spec.runtimes)
+            or bool(self._plugins)
+            or (target.os_name == "darwin" and spec.sign.sign_inner_macho)
+        )
+        if needs_copy:
+            staging_dir = work_dir / "staging"
+            shutil.copytree(resolved, staging_dir, symlinks=True)
+            return staging_dir
+        return resolved
+
     def run(self) -> PackResult:
         """Execute the configured packaging pipeline and return a ``PackResult``."""
         spec = self._configure_spec()
@@ -289,9 +313,7 @@ class Packer:
         bundler = OnefileBundler(target, launcher_path=spec.custom_launcher)
         work_dir = Path(tempfile.mkdtemp(prefix=f"vacpack-{spec.name}-"))
         try:
-            staging_dir = spec.bundle_dir.resolve() if spec.bundle_dir is not None else (work_dir / "staging")
-            if spec.bundle_dir is None:
-                staging_dir.mkdir(parents=True, exist_ok=True)
+            staging_dir = self._prepare_staging_dir(spec, target, work_dir)
 
             ctx = PackContext(
                 config=spec,

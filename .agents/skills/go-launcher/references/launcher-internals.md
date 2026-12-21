@@ -13,10 +13,10 @@
 4. **Resolve OS-standard runtime cache (`main.go::resolveRuntimeBase`)**:
    - Checks `<PREFIX>_RUNTIME_HOME` (expanding `~`, `~/`, `~\`), otherwise uses `os.UserCacheDir()` (`<cache>/<app>/runtime`) with Windows `%LocalAppData%` fallback (`~/AppData/Local/<app>/runtime`).
 5. **Extract or warm-start (`main.go::ensureExtracted`)**:
-   - Warm-start stats `.complete` and target executable (`isExecutableFile` in `platform_*.go`).
+   - Warm-start stats `.complete` and `targetBinaryPath` (`isExecutableFile` in `platform_*.go`).
    - Cold path acquires exclusive lock (`lock_unix.go` `flock` or `lock_windows.go` Win32 `LockFileEx`), verifies SHA-256, extracts via `tar_extract.go::extractTarSafely` (`os.OpenRoot`, Windows drive/UNC/reserved-device-name/trailing-dot-space checks, two-pass 40-hop `verifySymlinkWithin`), writes `.complete`, and promotes atomically via `renameDirWithRetry` (Defender backoff on Windows).
-6. **Environment scrubbing & exec (`main.go::buildPythonEnv`, `buildExecCommand`, `lock_*.go::execProcess`)**:
-   - Scrubs host Python vars, `VIRTUAL_ENV`, `LD_*`, `DYLD_*`, and `<PREFIX>_RUNTIME_*` (case-insensitively on Windows), defaults `PYTHONDONTWRITEBYTECODE=1`, prepends `PathPrepend` in place on `PATH`/`Path`, expands `${BUNDLE_ROOT}` in `Env`, exports `<PREFIX>_RUNTIME_DIR`, probes both POSIX and Windows `certifi` paths, strips trailing `t` (`3.14t`) before `-P >= 3.11` check, and supports `ExecRelpath`, `PythonScript`, `WorkingDir`, and `PythonPath`.
+6. **Environment scrubbing & exec (`main.go::buildPythonEnvForOS`, `buildExecCommand`, `lock_*.go::execProcess`)**:
+   - Scrubs host Python vars, `VIRTUAL_ENV`, `LD_*`/`DYLD_*` prefixes, and `<PREFIX>_RUNTIME_*` (case-insensitively on Windows), defaults `PYTHONDONTWRITEBYTECODE=1`, prepends `PathPrepend` in place on `PATH`/`Path`, expands `${BUNDLE_ROOT}` in `Env`, exports `<PREFIX>_RUNTIME_DIR`, probes both POSIX and Windows `certifi` paths, strips trailing `t` (`3.14t`) before `-P >= 3.11` check, and supports `ExecRelpath`, `PythonScript`, `WorkingDir`, and `PythonPath`.
    - Executes via `syscall.Exec` on Unix (`lock_unix.go`) or `os/exec` + Win32 Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) on Windows (`lock_windows.go`).
 
 ## Build & Platform Isolation Rules

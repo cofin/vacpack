@@ -5,11 +5,12 @@ description: "Core purpose, artifacts, and audience for vacpack."
 status: stable
 tags: [product, packaging, hermetic]
 generated:
-  by: "flow/setup"
+  by: "tool:bb-setup"
   at: "2026-12-20T18:36:00Z"
 verified:
-  - by: "agent:flow-executor"
-    at: "2026-12-20T21:30:00Z"
+  - by: "agent:bb-review"
+    at: "2026-12-20T23:55:00Z"
+    commit: "5e009ad"
 sources:
   - id: readme
     resource: "repo:README.md"
@@ -34,8 +35,5 @@ Downstream consumers package apps via CLI, Python API (`PackConfig`/`pack()`), `
 
 ## Target Consumers
 
-- Python frameworks, fullstack apps, and CLI tools (such as Litestar/Vite apps and Vertebra) that want offline single-file executables without compiling native launchers at package time.
+- Python frameworks, fullstack apps, and CLI tools (such as Litestar/Vite apps, desktop bundlers, or CLI tools) that want offline single-file executables without compiling native launchers at package time.
 - Operators deploying to Linux, macOS, or Windows hosts without host Python, pip, or network access.
-
-[^readme]: `README.md`
-[^trailer]: `src/py/vacpack/trailer.py::encode_trailer`

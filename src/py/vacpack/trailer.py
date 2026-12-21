@@ -7,7 +7,7 @@ import struct
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final, Optional
+from typing import Final, Optional
 
 from vacpack.exceptions import VacpackIntegrityError
 from vacpack.macho import MachOBinary
@@ -32,17 +32,18 @@ TRAILER_MAGIC: Final[bytes] = b"VACPCK01"
 TRAILER_STRUCT: Final[struct.Struct] = struct.Struct("<8sQ32s")
 TRAILER_SIZE: Final[int] = TRAILER_STRUCT.size
 CONFIG_LEN_STRUCT: Final[struct.Struct] = struct.Struct("<I")
-CONFIG_LEN_SIZE: Final[int] = CONFIG_LEN_STRUCT.size
+_CONFIG_LEN_SIZE: Final[int] = CONFIG_LEN_STRUCT.size
 MAX_CONFIG_SIZE: Final[int] = 64 * 1024
 DEFAULT_PYTHON_RELPATH: Final[str] = "python/bin/python3"
 _HASH_CHUNK_SIZE: Final[int] = 1024 * 1024
 _SHA256_DIGEST_SIZE: Final[int] = 32
-_ENTRY_POINT_RE: Final[re.Pattern[str]] = re.compile(
+ENTRY_POINT_RE: Final[re.Pattern[str]] = re.compile(
     r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$"
 )
 
 
-def _validate_rel_posix(value: str, field_name: str, *, allow_empty: bool = True) -> str:
+def validate_rel_posix(value: str, field_name: str, *, allow_empty: bool = True) -> str:
+    """Validate and normalize a bundle-relative POSIX path without traversal."""
     if not value:
         if allow_empty:
             return ""
@@ -78,46 +79,31 @@ class LaunchConfig:
 
     def normalized(self) -> "LaunchConfig":
         """Validate required fields and return a copy with defaulted env and extension paths."""
-        if not self.app_name or self.app_name in {".", ".."} or any(ch in self.app_name for ch in "/\\ \t\r\n"):
-            msg = f"Invalid app_name: {self.app_name!r}"
-            raise VacpackIntegrityError(msg)
-        if not self.python_module and not self.entry_point and not self.python_script and not self.exec_relpath:
-            msg = "LaunchConfig requires at least one of python_module, entry_point, python_script, or exec_relpath"
-            raise VacpackIntegrityError(msg)
-        if self.python_module and any(ch in self.python_module for ch in " \t\r\n"):
-            msg = f"Invalid python_module: {self.python_module!r}"
-            raise VacpackIntegrityError(msg)
-        if self.entry_point and not _ENTRY_POINT_RE.fullmatch(self.entry_point):
-            msg = f"Invalid entry_point: {self.entry_point!r} (expected 'module.path:callable')"
-            raise VacpackIntegrityError(msg)
-        if not self.python_minor:
-            msg = "python_minor must be non-empty"
-            raise VacpackIntegrityError(msg)
-
-        norm_prepend = tuple(_validate_rel_posix(item, "path_prepend", allow_empty=False) for item in self.path_prepend)
-        norm_pypath = tuple(_validate_rel_posix(item, "python_path", allow_empty=False) for item in self.python_path)
-        norm_script = _validate_rel_posix(self.python_script, "python_script")
-        norm_exec = _validate_rel_posix(self.exec_relpath, "exec_relpath")
-        norm_workdir = _validate_rel_posix(self.working_dir, "working_dir")
-        norm_env: list[tuple[str, str]] = []
-        for key, val in self.extra_env:
-            if not key or "=" in key or "\x00" in key:
-                msg = f"Invalid extra_env key: {key!r}"
-                raise VacpackIntegrityError(msg)
-            norm_env.append((key, val))
+        self._validate_identity_and_mode()
+        norm_prepend = tuple(validate_rel_posix(item, "path_prepend", allow_empty=False) for item in self.path_prepend)
+        norm_pypath = tuple(validate_rel_posix(item, "python_path", allow_empty=False) for item in self.python_path)
+        norm_script = validate_rel_posix(self.python_script, "python_script")
+        norm_exec = validate_rel_posix(self.exec_relpath, "exec_relpath")
+        norm_workdir = validate_rel_posix(self.working_dir, "working_dir")
+        norm_env = self._validate_extra_env()
 
         env_prefix = self.env_prefix or self.app_name.replace("-", "_").upper()
-        extension_subdir = self.extension_subdir or f"python/share/{self.app_name}/extensions"
+        python_relpath = validate_rel_posix(
+            self.python_relpath or DEFAULT_PYTHON_RELPATH, "python_relpath", allow_empty=False
+        )
+        extension_subdir = validate_rel_posix(
+            self.extension_subdir or f"python/share/{self.app_name}/extensions", "extension_subdir", allow_empty=False
+        )
         return LaunchConfig(
             app_name=self.app_name,
             python_module=self.python_module,
             entry_point=self.entry_point,
             python_minor=self.python_minor,
             env_prefix=env_prefix,
-            python_relpath=self.python_relpath or DEFAULT_PYTHON_RELPATH,
+            python_relpath=python_relpath,
             extension_subdir=extension_subdir,
             path_prepend=norm_prepend,
-            extra_env=tuple(norm_env),
+            extra_env=norm_env,
             python_script=norm_script,
             exec_relpath=norm_exec,
             working_dir=norm_workdir,
@@ -127,7 +113,7 @@ class LaunchConfig:
     def to_json_bytes(self) -> bytes:
         """Serialize normalized config as compact UTF-8 JSON bytes (omitting empty v1-ext fields)."""
         norm = self.normalized()
-        payload: dict[str, Any] = {
+        payload: dict[str, object] = {
             "app_name": norm.app_name,
             "env_prefix": norm.env_prefix,
             "extension_subdir": norm.extension_subdir,
@@ -208,6 +194,43 @@ class LaunchConfig:
             raise VacpackIntegrityError(msg) from exc
         return cfg.normalized()
 
+    def _validate_identity_and_mode(self) -> None:
+        if not self.app_name or self.app_name in {".", ".."} or any(ch in self.app_name for ch in "/\\: \t\r\n\x00"):
+            msg = f"Invalid app_name: {self.app_name!r}"
+            raise VacpackIntegrityError(msg)
+        mode_count = sum(
+            bool(val) for val in (self.python_module, self.entry_point, self.python_script, self.exec_relpath)
+        )
+        if mode_count == 0:
+            msg = "LaunchConfig requires at least one of python_module, entry_point, python_script, or exec_relpath"
+            raise VacpackIntegrityError(msg)
+        if mode_count > 1:
+            msg = "LaunchConfig accepts only one of python_module, entry_point, python_script, or exec_relpath"
+            raise VacpackIntegrityError(msg)
+        if self.python_module and any(ch in self.python_module for ch in " \t\r\n"):
+            msg = f"Invalid python_module: {self.python_module!r}"
+            raise VacpackIntegrityError(msg)
+        if self.entry_point and not ENTRY_POINT_RE.fullmatch(self.entry_point):
+            msg = f"Invalid entry_point: {self.entry_point!r} (expected 'module.path:callable')"
+            raise VacpackIntegrityError(msg)
+        if (
+            not self.python_minor
+            or self.python_minor == "."
+            or ".." in self.python_minor
+            or any(ch in self.python_minor for ch in "/\\ \t\r\n\x00")
+        ):
+            msg = f"Invalid python_minor: {self.python_minor!r}"
+            raise VacpackIntegrityError(msg)
+
+    def _validate_extra_env(self) -> tuple[tuple[str, str], ...]:
+        norm_env: list[tuple[str, str]] = []
+        for key, val in self.extra_env:
+            if not key or "=" in key or "\x00" in key:
+                msg = f"Invalid extra_env key: {key!r}"
+                raise VacpackIntegrityError(msg)
+            norm_env.append((key, val))
+        return tuple(norm_env)
+
 
 @dataclass(frozen=True)
 class TrailerInfo:
@@ -269,7 +292,7 @@ class TrailerCodec:
             raise VacpackIntegrityError(msg)
         file_size = binary_path.stat().st_size
         region_start, region_end = cls._locate_region(binary_path, file_size)
-        min_size = TRAILER_SIZE + CONFIG_LEN_SIZE
+        min_size = TRAILER_SIZE + _CONFIG_LEN_SIZE
         if region_end - region_start < min_size:
             msg = f"Executable too small ({file_size} bytes) for VACPCK01 trailer"
             raise VacpackIntegrityError(msg)
@@ -282,9 +305,9 @@ class TrailerCodec:
                 msg = f"Missing {TRAILER_MAGIC.decode('ascii')} trailer magic in {binary_path}"
                 raise VacpackIntegrityError(msg)
 
-            config_len_start = trailer_start - CONFIG_LEN_SIZE
+            config_len_start = trailer_start - _CONFIG_LEN_SIZE
             stream.seek(config_len_start)
-            (config_size,) = CONFIG_LEN_STRUCT.unpack(stream.read(CONFIG_LEN_SIZE))
+            (config_size,) = CONFIG_LEN_STRUCT.unpack(stream.read(_CONFIG_LEN_SIZE))
             if config_size == 0 or config_size > MAX_CONFIG_SIZE or config_size > config_len_start - region_start:
                 msg = f"Invalid launch config size {config_size} in {binary_path}"
                 raise VacpackIntegrityError(msg)

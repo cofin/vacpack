@@ -7,26 +7,27 @@ import pytest
 
 from vacpack.config import RuntimeConfig
 from vacpack.exceptions import VacpackError
-from vacpack.runtimes import SUPPORTED_JS_RUNTIMES, resolve_runtime_pin, stage_companion_runtimes
+from vacpack.runtimes import SUPPORTED_JS_RUNTIMES, RuntimeStager, resolve_runtime_pin, stage_companion_runtimes
 from vacpack.targets import TARGET_SPECS, TargetSpec
 
 
-def test_resolve_runtime_pin_covers_bun_and_node_and_rejects_deno() -> None:
+@pytest.mark.parametrize("target", list(TARGET_SPECS.values()), ids=list(TARGET_SPECS.keys()))
+def test_resolve_runtime_pin_covers_bun_and_node(target: TargetSpec) -> None:
     assert SUPPORTED_JS_RUNTIMES == ("bun", "node")
+    bun_pin = resolve_runtime_pin("bun", target)
+    assert len(bun_pin.sha256) == 64
+    assert "oven-sh/bun" in bun_pin.url
 
-    for target in TARGET_SPECS.values():
-        bun_pin = resolve_runtime_pin("bun", target)
-        assert len(bun_pin.sha256) == 64
-        assert "oven-sh/bun" in bun_pin.url
+    if target.abi == "musl":
+        with pytest.raises(VacpackError, match=r"Official Node\.js binaries"):
+            resolve_runtime_pin("node", target)
+    else:
+        node_pin = resolve_runtime_pin("node", target)
+        assert len(node_pin.sha256) == 64
+        assert "nodejs.org/dist" in node_pin.url
 
-        if target.abi == "musl":
-            with pytest.raises(VacpackError, match=r"Official Node\.js binaries"):
-                resolve_runtime_pin("node", target)
-        else:
-            node_pin = resolve_runtime_pin("node", target)
-            assert len(node_pin.sha256) == 64
-            assert "nodejs.org/dist" in node_pin.url
 
+def test_resolve_runtime_pin_rejects_deno_and_unpinned_custom_version() -> None:
     with pytest.raises(VacpackError, match="Deno is not a built-in"):
         resolve_runtime_pin("deno", TargetSpec.resolve("linux-x64"))
 
@@ -58,3 +59,10 @@ def test_stage_companion_runtimes_from_local_archive_and_binary(tmp_path: Path) 
         stage_companion_runtimes(
             [RuntimeConfig(name="bun", path=bun_zip, executable="../../etc/passwd")], linux_target, staging
         )
+
+    extract_dir = tmp_path / "extract"
+    extract_dir.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (extract_dir / "link").symlink_to(outside)
+    assert RuntimeStager._unwrap_single_root(extract_dir) == extract_dir

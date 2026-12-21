@@ -8,11 +8,11 @@ NC='\033[0m'
 INFO="${BLUE}ℹ${NC}"
 OK="${GREEN}✓${NC}"
 
-if [ -f "/etc/os-release" ] && grep -q "rodete" /etc/os-release; then
+if [ "${VACPACK_WRITE_UV_TOML:-0}" = "1" ] || [ -n "${VACPACK_INDEX_URL:-}" ]; then
+    index_url="${VACPACK_INDEX_URL:-https://pypi.org/simple}"
     rm -f uv.toml
-    echo -e "${INFO} Detected internal environment (Rodete)."
-    echo -e "${INFO} Creating uv.toml to configure public PyPI registry..."
-    cat <<'EOF' > uv.toml
+    echo -e "${INFO} Writing uv.toml targeting ${index_url}..."
+    cat <<EOF > uv.toml
 exclude-newer = "7 days"
 
 [exclude-newer-package]
@@ -22,10 +22,10 @@ uv-build = false
 
 [[index]]
 name = "pypi"
-url = "https://pypi.org/simple"
+url = "${index_url}"
 default = true
 EOF
     echo -e "${OK} uv.toml configured."
 else
-    echo -e "${INFO} Not running on Rodete. Skipping internal environment setup."
+    echo -e "${INFO} Using default uv configuration (set VACPACK_WRITE_UV_TOML=1 to generate uv.toml)."
 fi

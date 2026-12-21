@@ -53,6 +53,7 @@ func validateTarSegment(seg string) error {
 	if dot := strings.IndexByte(stem, '.'); dot >= 0 {
 		stem = stem[:dot]
 	}
+	stem = strings.TrimRight(stem, " ")
 	if _, reserved := windowsReservedNames[strings.ToUpper(stem)]; reserved {
 		return fmt.Errorf("refusing reserved Windows device name %q", seg)
 	}
@@ -74,7 +75,7 @@ func safeJoinWithin(baseDir, rawName string) (string, error) {
 	if rawName == "" || strings.ContainsRune(rawName, 0) || strings.ContainsRune(rawName, '\\') {
 		return "", fmt.Errorf("invalid tar entry name %q", rawName)
 	}
-	if strings.HasPrefix(rawName, "/") || strings.HasPrefix(rawName, "//") || filepath.IsAbs(rawName) {
+	if strings.HasPrefix(rawName, "/") || filepath.IsAbs(rawName) {
 		return "", fmt.Errorf("refusing absolute or UNC tar path %q", rawName)
 	}
 	trimmed := strings.TrimSuffix(rawName, "/")

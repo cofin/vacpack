@@ -1,13 +1,20 @@
 """Inspect active vacpack runtime environments and prune stale cache directories."""
 
+import contextlib
 import os
 import platform
 import re
 import shutil
 import sys
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal, Optional
+
+if sys.platform == "win32":
+    import msvcrt
+else:
+    import fcntl
 
 __all__ = (
     "RUNTIME_HASH_RE",
@@ -183,29 +190,79 @@ class RuntimeCache:
             total_bytes=sum(entry.size_bytes for entry in entries),
         )
 
+    @staticmethod
+    @contextlib.contextmanager
+    def _try_exclusive_lock(lock_path: Path, *, create: bool) -> Iterator[bool]:
+        if not create and not lock_path.exists():
+            yield True
+            return
+        flags = os.O_RDWR | (os.O_CREAT if create else 0)
+        try:
+            fd = os.open(str(lock_path), flags, 0o600)
+        except OSError:
+            yield False
+            return
+        locked = False
+        try:
+            if sys.platform == "win32":
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            else:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            locked = True
+        except OSError:
+            locked = False
+        try:
+            yield locked
+        finally:
+            if locked:
+                with contextlib.suppress(OSError):
+                    if sys.platform == "win32":
+                        os.lseek(fd, 0, os.SEEK_SET)
+                        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                    else:
+                        fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+
+    @staticmethod
+    def _lock_hash_for_entry(entry: RuntimeCacheEntry, active_hash: Optional[str]) -> tuple[bool, Optional[str]]:
+        if entry.kind == "runtime-cas":
+            return (not entry.active), entry.name
+        if entry.name.startswith(".extract-"):
+            candidate = entry.name.removeprefix(".extract-").split("-", 1)[0]
+            if RUNTIME_HASH_RE.fullmatch(candidate):
+                return (candidate != active_hash), candidate
+            return True, None
+        return False, None
+
     def prune(self, *, dry_run: bool = False) -> RuntimePruneReport:
-        """Remove inactive SHA-256-keyed runtime cache directories and stale staging folders."""
+        """Remove unlocked inactive SHA-256 runtime cache directories and stale staging folders."""
         report = self.inspect()
+        base = Path(report.runtime_base)
         pruned: list[str] = []
         kept: list[str] = []
         reclaimed = 0
 
         for entry in report.cache_entries:
             entry_path = Path(entry.path)
-            removable = (entry.kind in {"runtime-cas", "lock"} and not entry.active) or entry.name.startswith(
-                ".extract-"
-            )
+            removable, lock_hash = self._lock_hash_for_entry(entry, report.active_hash)
             if not removable:
                 kept.append(entry.path)
                 continue
-            pruned.append(entry.path)
-            reclaimed += entry.size_bytes
-            if dry_run:
+            if lock_hash is None:
+                pruned.append(entry.path)
+                reclaimed += entry.size_bytes
+                if not dry_run:
+                    self._remove_path(entry_path)
                 continue
-            if entry_path.is_dir() and not entry_path.is_symlink():
-                shutil.rmtree(entry_path)
-            elif entry_path.exists() or entry_path.is_symlink():
-                entry_path.unlink()
+            with self._try_exclusive_lock(base / f"{lock_hash}.lock", create=not dry_run) as acquired:
+                if not acquired:
+                    kept.append(entry.path)
+                    continue
+                pruned.append(entry.path)
+                reclaimed += entry.size_bytes
+                if not dry_run:
+                    self._remove_path(entry_path)
 
         return RuntimePruneReport(
             runtime_base=report.runtime_base,
@@ -215,6 +272,13 @@ class RuntimeCache:
             kept_paths=kept,
             reclaimed_bytes=reclaimed,
         )
+
+    @staticmethod
+    def _remove_path(entry_path: Path) -> None:
+        if entry_path.is_dir() and not entry_path.is_symlink():
+            shutil.rmtree(entry_path)
+        elif entry_path.exists() or entry_path.is_symlink():
+            entry_path.unlink()
 
 
 def default_runtime_base(

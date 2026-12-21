@@ -1,10 +1,10 @@
 """Drop-in plugin protocol and entry-point discovery for vacpack."""
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from importlib import metadata
 from pathlib import Path
-from typing import Any, Final, Optional, Protocol, runtime_checkable
+from typing import Final, Optional, Protocol, cast, runtime_checkable
 
 from vacpack.config import PackConfig, PackResult
 from vacpack.exceptions import VacpackError
@@ -40,7 +40,7 @@ class PackContext:
 
 @runtime_checkable
 class VacpackPlugin(Protocol):
-    """Structural protocol for drop-in packaging plugins (for example ``litestar-vite`` or ``vertebra``)."""
+    """Structural protocol for drop-in packaging plugins (for example ``litestar-vite`` or a desktop bundler)."""
 
     name: str
 
@@ -82,18 +82,24 @@ class BaseVacpackPlugin:
         """No-op post-pack hook."""
 
 
+@runtime_checkable
+class _SelectableEntryPoints(Protocol):
+    def select(self, *, group: str) -> Iterable[metadata.EntryPoint]: ...
+
+
 class PluginRegistry:
     """Discover, instantiate, and deduplicate ``VacpackPlugin`` instances."""
 
     __slots__ = ()
 
     @staticmethod
-    def _select_entry_points(group: str) -> list[Any]:
-        eps: Any = metadata.entry_points()
-        if hasattr(eps, "select"):
+    def _select_entry_points(group: str) -> list[metadata.EntryPoint]:
+        eps: object = metadata.entry_points()
+        if isinstance(eps, _SelectableEntryPoints):
             return list(eps.select(group=group))
-        if isinstance(eps, dict):
-            return list(eps.get(group, ()))
+        if isinstance(eps, Mapping):
+            selected = eps.get(group, ())
+            return list(cast("Sequence[metadata.EntryPoint]", selected))
         return []
 
     @staticmethod
@@ -112,12 +118,10 @@ class PluginRegistry:
     @classmethod
     def discover(cls) -> tuple[VacpackPlugin, ...]:
         """Discover and instantiate registered ``vacpack.plugins`` entry-point plugins."""
-        selected = sorted(
-            cls._select_entry_points(PLUGIN_ENTRYPOINT_GROUP), key=lambda ep: str(getattr(ep, "name", ""))
-        )
+        selected = sorted(cls._select_entry_points(PLUGIN_ENTRYPOINT_GROUP), key=lambda ep: ep.name)
         plugins: list[VacpackPlugin] = []
         for ep in selected:
-            ep_name = str(getattr(ep, "name", "<unknown>"))
+            ep_name = ep.name
             try:
                 loaded = ep.load()
                 plugins.append(cls._instantiate(ep_name, loaded))

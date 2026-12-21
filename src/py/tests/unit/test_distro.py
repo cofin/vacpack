@@ -3,6 +3,7 @@
 import hashlib
 import io
 import subprocess
+import sys
 import tarfile
 import zipfile
 from pathlib import Path
@@ -13,6 +14,7 @@ from vacpack.config import PackConfig, PythonConfig
 from vacpack.distro import (
     PBS_SUPPORTED_VERSIONS,
     ArchiveExtractor,
+    compile_staged_bytecode,
     find_site_packages,
     install_dependencies,
     resolve_pbs_pin,
@@ -38,16 +40,18 @@ def _make_python_tar_gz(archive_path: Path, *, windows: bool = False) -> str:
     return hashlib.sha256(archive_path.read_bytes()).hexdigest()
 
 
-def test_resolve_pbs_pin_covers_all_supported_versions_and_targets() -> None:
-    for version in PBS_SUPPORTED_VERSIONS:
-        for target in TARGET_SPECS.values():
-            pin = resolve_pbs_pin(target, version)
-            assert len(pin.sha256) == 64
-            assert target.target_triple in pin.url
-            if version.endswith("t"):
-                assert "-freethreaded-" in pin.filename
+@pytest.mark.parametrize("version", PBS_SUPPORTED_VERSIONS)
+@pytest.mark.parametrize("target", list(TARGET_SPECS.values()), ids=list(TARGET_SPECS.keys()))
+def test_resolve_pbs_pin_covers_all_supported_versions_and_targets(version: str, target: TargetSpec) -> None:
+    pin = resolve_pbs_pin(target, version)
+    assert len(pin.sha256) == 64
+    assert target.target_triple in pin.url
+    if version.endswith("t"):
+        assert "-freethreaded-" in pin.filename
 
-    with pytest.raises(VacpackError, match="No pinned python-build-standalone"):
+
+def test_resolve_pbs_pin_rejects_unsupported_version() -> None:
+    with pytest.raises(VacpackError, match=r"No pinned python-build-standalone.*--python-build"):
         resolve_pbs_pin(TargetSpec.resolve("linux-x64"), "3.8")
 
 
@@ -75,6 +79,34 @@ def test_safe_extract_archive_rejects_traversal_and_escaping_symlinks(tmp_path: 
     with pytest.raises(VacpackIntegrityError, match="escapes extraction root"):
         safe_extract_archive(bad_zip, tmp_path / "out3")
 
+    chain_tar = tmp_path / "chain.tar.gz"
+    with tarfile.open(chain_tar, "w:gz") as tar:
+        first = tarfile.TarInfo(name="sub/deep/link")
+        first.type = tarfile.SYMTYPE
+        first.linkname = "../hop/.."
+        tar.addfile(first)
+        second = tarfile.TarInfo(name="sub/hop")
+        second.type = tarfile.SYMTYPE
+        second.linkname = ".."
+        tar.addfile(second)
+    chain_out = tmp_path / "out_chain"
+    with pytest.raises(VacpackIntegrityError, match="escapes extraction root"):
+        safe_extract_archive(chain_tar, chain_out)
+    assert list(chain_out.rglob("*")) == []
+
+    loop_tar = tmp_path / "loop.tar.gz"
+    with tarfile.open(loop_tar, "w:gz") as tar:
+        link_a = tarfile.TarInfo(name="a")
+        link_a.type = tarfile.SYMTYPE
+        link_a.linkname = "b"
+        tar.addfile(link_a)
+        link_b = tarfile.TarInfo(name="b")
+        link_b.type = tarfile.SYMTYPE
+        link_b.linkname = "a"
+        tar.addfile(link_b)
+    with pytest.raises(VacpackIntegrityError, match="exceeds 40 hops"):
+        safe_extract_archive(loop_tar, tmp_path / "out_loop")
+
 
 def test_download_verified_enforces_offline_mode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def _forbid_network(*_args: object, **_kwargs: object) -> object:
@@ -91,6 +123,11 @@ def test_download_verified_enforces_offline_mode(tmp_path: Path, monkeypatch: py
     missing = tmp_path / "missing.tar.gz"
     with pytest.raises(VacpackError, match="Offline mode is enabled"):
         ArchiveExtractor.download_verified("https://example.invalid/missing.tar.gz", missing, digest, offline=True)
+
+    with pytest.raises(VacpackError, match="pass --runtime-path"):
+        ArchiveExtractor.download_verified(
+            "https://example.invalid/missing.tar.gz", missing, digest, offline=True, offline_hint="pass --runtime-path"
+        )
 
 
 def test_stage_python_distribution_from_local_dir_tar_and_zip(tmp_path: Path) -> None:
@@ -185,7 +222,83 @@ def test_install_dependencies_constructs_uv_command_and_checks_cross_target(
     with pytest.raises(VacpackError, match="allow_source=True is not supported when cross-targeting"):
         install_dependencies(site_packages, target, spec.with_overrides(allow_source=True))
 
-    wrong_wheel = tmp_path / "native-1.0.0-cp313-cp313-macosx_14_0_arm64.whl"
-    wrong_wheel.write_bytes(b"PK\x03\x04")
+
+def test_build_project_wheel_forwards_index_urls(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    site_packages = tmp_path / "site-packages"
+    site_packages.mkdir()
+    recorded: list[list[str]] = []
+
+    def _fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        recorded.append(cmd)
+        if len(cmd) >= 2 and cmd[1] == "build":
+            out_dir = Path(cmd[cmd.index("--out-dir") + 1])
+            (out_dir / "demo-1.0.0-py3-none-any.whl").write_bytes(b"PK\x03\x04")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr("vacpack.distro.shutil.which", lambda name: "/usr/bin/uv" if name == "uv" else None)
+    monkeypatch.setattr("vacpack.distro.subprocess.run", _fake_run)
+    spec = PackConfig(
+        name="demo",
+        module="demo.cli",
+        project=tmp_path,
+        index_url="https://index.example/simple",
+        extra_index_urls=("https://extra.example/simple",),
+    )
+    install_dependencies(site_packages, TargetSpec.resolve("linux-x64"), spec)
+    build_cmd = recorded[0]
+    assert "--index-url" in build_cmd
+    assert "https://index.example/simple" in build_cmd
+    assert "--extra-index-url" in build_cmd
+    assert "https://extra.example/simple" in build_cmd
+
+
+@pytest.mark.parametrize(
+    ("wheel_name", "target_alias"),
+    [
+        ("native-1.0.0-cp313-cp313-macosx_14_0_arm64.whl", "linux-x64"),
+        ("native-1.0.0-cp313-cp313-musllinux_1_2_x86_64.whl", "linux-x64"),
+        ("native-1.0.0-cp313-cp313-manylinux_2_17_x86_64.whl", "linux-x64-musl"),
+    ],
+)
+def test_install_dependencies_rejects_incompatible_wheel_platform(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wheel_name: str, target_alias: str
+) -> None:
+    site_packages = tmp_path / "site-packages"
+    site_packages.mkdir()
+    wheel_file = tmp_path / wheel_name
+    wheel_file.write_bytes(b"PK\x03\x04")
+    monkeypatch.setattr("vacpack.distro.shutil.which", lambda name: "/usr/bin/uv" if name == "uv" else None)
+    spec = PackConfig(name="demo", module="demo.cli", wheel=wheel_file, offline=True)
     with pytest.raises(VacpackError, match="not compatible with target"):
-        install_dependencies(site_packages, target, spec.with_overrides(wheel=wrong_wheel))
+        install_dependencies(site_packages, TargetSpec.resolve(target_alias), spec)
+
+
+def test_distro_subprocess_timeouts_convert_to_vacpack_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen_timeouts: list[object] = []
+
+    def _timeout_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        seen_timeouts.append(kwargs.get("timeout"))
+        raise subprocess.TimeoutExpired(cmd, timeout=float(kwargs.get("timeout") or 0))
+
+    monkeypatch.setattr("vacpack.distro.subprocess.run", _timeout_run)
+    monkeypatch.setattr("vacpack.distro.shutil.which", lambda name: f"/usr/bin/{name}")
+
+    site_packages = tmp_path / "site-packages"
+    site_packages.mkdir()
+    with pytest.raises(VacpackError, match="uv command timed out"):
+        install_dependencies(
+            site_packages, TargetSpec.resolve("linux-x64"), PackConfig(name="demo", module="demo", packages=("rich",))
+        )
+
+    py_exe = tmp_path / "python3"
+    py_exe.write_text("#!/bin/sh\n", encoding="utf-8")
+    with pytest.raises(VacpackError, match="Bytecode compilation timed out"):
+        compile_staged_bytecode(py_exe, tmp_path, mode="checked-hash")
+
+    monkeypatch.setitem(sys.modules, "compression.zstd", None)
+    zst_archive = tmp_path / "py.tar.zst"
+    zst_archive.write_bytes(b"fake")
+    with pytest.raises(VacpackError, match="zstd decompression timed out"):
+        safe_extract_archive(zst_archive, tmp_path / "out")
+
+    assert seen_timeouts == [600.0, 600.0, 600.0]

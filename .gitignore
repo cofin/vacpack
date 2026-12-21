@@ -28,3 +28,4 @@ src/go/launcher/vacpack-launcher*
 
 # Flow local scratch
 .agents/scratch/
+uv.toml

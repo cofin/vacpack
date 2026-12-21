@@ -9,6 +9,15 @@
     "ignore_policy": "shared",
     "model_routing": "auto",
     "sha_tracking": "strict",
-    "spec_branch": "flow-specs"
-  }
+    "spec_branch": "flow-specs",
+    "feedback_store_dir": "bb-feedback",
+    "slow_check_targets": [
+      "check",
+      "lint-all",
+      "ci"
+    ],
+    "chapter_gate": "targeted",
+    "stop_check": "enforce"
+  },
+  "schema_version": "0.3"
 }

@@ -6,6 +6,7 @@ import hashlib
 import os
 import shutil
 import tarfile
+import tempfile
 from pathlib import Path
 from typing import Final, Optional, Union
 
@@ -150,7 +151,7 @@ class OnefileBundler:
             return bundled
         msg = (
             f"No prebuilt launcher found for {self._target.target_triple} at {bundled}. "
-            "Pass --launcher explicitly or build launchers from source."
+            "Pass --custom-launcher explicitly or build launchers from source."
         )
         raise VacpackError(msg)
 
@@ -168,6 +169,7 @@ class OnefileBundler:
         *,
         launcher_path: Optional[Path] = None,
         write_sha256_sidecar: bool = True,
+        adhoc_sign: bool = True,
     ) -> tuple[Path, str]:
         """Append ``archive_path``, launch config JSON, and the VACPCK01 trailer to a prebuilt native launcher."""
         if not archive_path.is_file():
@@ -183,21 +185,30 @@ class OnefileBundler:
         out.parent.mkdir(parents=True, exist_ok=True)
         if MachOBinary.is_macho64(launcher):
             section_payload = archive_path.read_bytes() + trailer_bytes
-            MachOBinary.inject_payload(launcher, section_payload, out, identifier=normalized.app_name, adhoc_sign=True)
+            MachOBinary.inject_payload(
+                launcher, section_payload, out, identifier=normalized.app_name, adhoc_sign=adhoc_sign
+            )
         else:
-            tmp = out.with_name(f".{out.name}.tmp")
-            try:
-                with tmp.open("wb") as sink:
+            with tempfile.NamedTemporaryFile(
+                dir=str(out.parent), prefix=f".{out.name}.", suffix=".tmp", delete=False
+            ) as sink:
+                tmp = Path(sink.name)
+                try:
                     with launcher.open("rb") as launcher_src:
                         shutil.copyfileobj(launcher_src, sink)
                     with archive_path.open("rb") as archive_src:
                         shutil.copyfileobj(archive_src, sink)
                     sink.write(trailer_bytes)
+                except BaseException:
+                    sink.close()
+                    tmp.unlink(missing_ok=True)
+                    raise
+            try:
                 tmp.chmod(0o755)
                 tmp.replace(out)
-            finally:
-                if tmp.exists():
-                    tmp.unlink()
+            except BaseException:
+                tmp.unlink(missing_ok=True)
+                raise
 
         exe_digest = self.sha256_bytes(out).hex()
         if write_sha256_sidecar:

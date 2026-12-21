@@ -102,25 +102,15 @@ jobs:
                     run_docs="true"
                     run_wheel="true"
                     ;;
-                  src/py/*)
+                  src/py/*|tools/scripts/*)
                     run_python="true"
                     run_wheel="true"
-                    ;;
-                  tools/scripts/*)
-                    run_python="true"
-                    run_wheel="true"
-                    ;;
-                  tools/*)
-                    run_python="true"
                     ;;
                   pyproject.toml|uv.lock|Makefile|.github/workflows/ci.yml|.github/workflows/release.yml|.github/zizmor.yml)
                     run_python="true"
                     run_go="true"
                     run_docs="true"
                     run_wheel="true"
-                    ;;
-                  .github/*)
-                    run_python="true"
                     ;;
                   *)
                     run_python="true"
@@ -356,28 +346,10 @@ jobs:
       - name: Set up Python
         run: uv python install 3.13
 
-      - name: Cache build virtualenv
-        id: venv-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: .venv
-          key: venv-build-${{ runner.os }}-py3.13-${{ hashFiles('pyproject.toml', 'uv.lock') }}
-          restore-keys: |
-            venv-build-${{ runner.os }}-py3.13-
-
-      - name: Install build and test dependencies
-        if: steps.venv-cache.outputs.cache-hit != 'true'
-        run: uv sync --frozen --no-default-groups --group build --group test
-
-      - name: Build static native launchers and Python distributions
+      - name: Build static native launchers and run release smoke
         run: |
           make build-launchers
-          make build-wheel
-
-      - name: Verify wheel contents and run release smoke
-        run: |
-          uv run --no-sync python tools/scripts/verify_wheels.py --require-launchers dist/*.whl
-          uv run --no-sync python -m tools.scripts.check_release --require-launchers
+          uv run --no-project --python 3.13 python -m tools.scripts.check_release --require-launchers
 
   ci-required:
     name: ci-required

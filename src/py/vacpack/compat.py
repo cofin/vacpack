@@ -1,6 +1,7 @@
 """Pure-Python ELF64, Mach-O 64-bit/fat, and PE compatibility verification."""
 
 import struct
+from io import BufferedReader
 from pathlib import Path
 from typing import Final, Optional
 
@@ -73,62 +74,64 @@ class CompatibilityChecker:
         return min_macos, dylibs
 
     @classmethod
-    def _parse_macho_slice(cls, data: bytes, offset: int) -> Optional[tuple[str, Optional[tuple[int, int]], list[str]]]:
-        if offset + _MACHO_HEADER_64_SIZE > len(data):
+    def _read_macho_slice(
+        cls, stream: BufferedReader, offset: int, file_size: int
+    ) -> Optional[tuple[str, Optional[tuple[int, int]], list[str]]]:
+        if offset < 0 or offset + _MACHO_HEADER_64_SIZE > file_size:
             return None
-        magic = struct.unpack_from(">I", data, offset)[0]
+        stream.seek(offset)
+        header = stream.read(_MACHO_HEADER_64_SIZE)
+        if len(header) < _MACHO_HEADER_64_SIZE:
+            return None
+        magic = struct.unpack_from(">I", header, 0)[0]
         if magic == _MH_MAGIC_64:
             endian = ">"
         elif magic == _MH_CIGAM_64:
             endian = "<"
         else:
             return None
-        cputype, _, _, ncmds, sizeofcmds, _ = struct.unpack_from(f"{endian}IIIIII", data, offset + 4)
+        cputype, _, _, ncmds, sizeofcmds, _ = struct.unpack_from(f"{endian}IIIIII", header, 4)
         arch = _MACHO_CPU_MAP.get(cputype)
         if arch is None:
             return None
-        pos = offset + _MACHO_HEADER_64_SIZE
-        end = min(pos + sizeofcmds, len(data))
-        min_macos, dylibs = cls._parse_load_commands(data, endian, pos, end, ncmds)
+        cmd_bytes = stream.read(min(sizeofcmds, max(0, file_size - offset - _MACHO_HEADER_64_SIZE)))
+        min_macos, dylibs = cls._parse_load_commands(cmd_bytes, endian, 0, len(cmd_bytes), ncmds)
         return arch, min_macos, dylibs
 
     @classmethod
     def _inspect_macho_full(cls, path: Path) -> Optional[dict[str, tuple[Optional[tuple[int, int]], list[str]]]]:
+        if not path.is_file():
+            return None
+        file_size = path.stat().st_size
+        if file_size < _MACHO_MIN_BYTES:
+            return None
         with path.open("rb") as stream:
-            prefix = stream.read(_MACHO_MAGIC_SIZE)
-        if len(prefix) < _MACHO_MAGIC_SIZE:
-            return None
-        magic = struct.unpack_from(">I", prefix, 0)[0]
-        if magic not in {_MH_MAGIC_64, _MH_CIGAM_64, _FAT_MAGIC, _FAT_CIGAM, _FAT_MAGIC_64, _FAT_CIGAM_64}:
-            return None
-        data = path.read_bytes()
-        if len(data) < _MACHO_MIN_BYTES:
-            return None
-        if magic in {_MH_MAGIC_64, _MH_CIGAM_64}:
-            parsed = cls._parse_macho_slice(data, 0)
-            if parsed is None:
+            lead = stream.read(_MACHO_MIN_BYTES)
+            if len(lead) < _MACHO_MIN_BYTES:
                 return None
-            arch, min_macos, dylibs = parsed
-            return {arch: (min_macos, dylibs)}
+            magic = struct.unpack_from(">I", lead, 0)[0]
+            if magic in {_MH_MAGIC_64, _MH_CIGAM_64}:
+                parsed = cls._read_macho_slice(stream, 0, file_size)
+                return None if parsed is None else {parsed[0]: (parsed[1], parsed[2])}
+            if magic not in {_FAT_MAGIC, _FAT_CIGAM, _FAT_MAGIC_64, _FAT_CIGAM_64}:
+                return None
 
-        endian = ">" if magic in {_FAT_MAGIC, _FAT_MAGIC_64} else "<"
-        is_fat64 = magic in {_FAT_MAGIC_64, _FAT_CIGAM_64}
-        nfat = struct.unpack_from(f"{endian}I", data, 4)[0]
-        entry_size = 32 if is_fat64 else 20
-        slices: dict[str, tuple[Optional[tuple[int, int]], list[str]]] = {}
-        for idx in range(nfat):
-            off = _MACHO_MIN_BYTES + idx * entry_size
-            if off + entry_size > len(data):
-                break
-            slice_off = (
-                struct.unpack_from(f"{endian}Q", data, off + _MACHO_MIN_BYTES)[0]
-                if is_fat64
-                else struct.unpack_from(f"{endian}I", data, off + _MACHO_MIN_BYTES)[0]
-            )
-            parsed = cls._parse_macho_slice(data, slice_off)
-            if parsed is not None:
-                arch, slice_min, slice_dylibs = parsed
-                slices[arch] = (slice_min, slice_dylibs)
+            endian = ">" if magic in {_FAT_MAGIC, _FAT_MAGIC_64} else "<"
+            is_fat64 = magic in {_FAT_MAGIC_64, _FAT_CIGAM_64}
+            nfat = struct.unpack_from(f"{endian}I", lead, _MACHO_MAGIC_SIZE)[0]
+            entry_size = 32 if is_fat64 else 20
+            table = stream.read(min(nfat * entry_size, max(0, file_size - _MACHO_MIN_BYTES)))
+            slices: dict[str, tuple[Optional[tuple[int, int]], list[str]]] = {}
+            for idx in range(nfat):
+                off = idx * entry_size
+                if off + entry_size > len(table):
+                    break
+                fmt = f"{endian}Q" if is_fat64 else f"{endian}I"
+                slice_off = struct.unpack_from(fmt, table, off + _MACHO_MIN_BYTES)[0]
+                parsed = cls._read_macho_slice(stream, slice_off, file_size)
+                if parsed is not None:
+                    arch, slice_min, slice_dylibs = parsed
+                    slices[arch] = (slice_min, slice_dylibs)
         return slices or None
 
     @classmethod
@@ -165,16 +168,24 @@ class CompatibilityChecker:
         arch = _ELF_MACHINE_MAP.get(machine, f"0x{machine:x}")
         if arch != target.arch:
             violations.append(f"{rel}: ELF arch {arch} does not match target {target.arch}")
-        if target.abi == "gnu" and ceiling is not None:
-            required = ElfInspector.extract_glibc_versions(path)
-            too_new = sorted(v for v in required if v > ceiling)
-            if too_new:
-                req_str = ", ".join(f"{maj}.{minor}" for maj, minor in too_new)
-                violations.append(f"{rel}: requires GLIBC {req_str} (max {ceiling[0]}.{ceiling[1]})")
+        if target.abi == "gnu":
+            interp = ElfInspector.extract_interp(path)
+            if interp and "musl" in interp:
+                violations.append(f"{rel}: ELF interpreter {interp!r} is musl (expected glibc)")
+            if ceiling is not None:
+                required = ElfInspector.extract_glibc_versions(path)
+                too_new = sorted(v for v in required if v > ceiling)
+                if too_new:
+                    req_str = ", ".join(f"{maj}.{minor}" for maj, minor in too_new)
+                    violations.append(f"{rel}: requires GLIBC {req_str} (max {ceiling[0]}.{ceiling[1]})")
         elif target.abi == "musl":
             interp = ElfInspector.extract_interp(path)
             if interp and "musl" not in interp:
                 violations.append(f"{rel}: ELF interpreter {interp!r} is not musl")
+            glibc_syms = sorted(ElfInspector.extract_glibc_versions(path))
+            if glibc_syms:
+                req_str = ", ".join(f"{maj}.{minor}" for maj, minor in glibc_syms)
+                violations.append(f"{rel}: requires GLIBC {req_str} (incompatible with musl)")
         violations.extend(
             f"{rel}: non-relocatable ELF RUNPATH/RPATH {runpath!r}"
             for runpath in ElfInspector.extract_runpaths(path)

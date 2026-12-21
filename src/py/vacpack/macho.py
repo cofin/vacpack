@@ -3,8 +3,9 @@
 import hashlib
 import math
 import struct
+import tempfile
 from pathlib import Path
-from typing import Final, Optional
+from typing import BinaryIO, Final, Optional, Union
 
 from vacpack.exceptions import VacpackError
 
@@ -23,6 +24,14 @@ MACHO_SECTION_NAME: Final[str] = "__payload"
 
 _MH_MAGIC_64: Final[int] = 0xFEEDFACF
 _MH_CIGAM_64: Final[int] = 0xCFFAEDFE
+_FAT_MAGIC: Final[int] = 0xCAFEBABE
+_FAT_CIGAM: Final[int] = 0xBEBAFECA
+_FAT_MAGIC_64: Final[int] = 0xCAFEBABF
+_FAT_CIGAM_64: Final[int] = 0xBFBAFECA
+_FAT_HEADER_SIZE: Final[int] = 8
+_FAT_ARCH_SIZE: Final[int] = 20
+_FAT_ARCH_64_SIZE: Final[int] = 32
+_FAT_MAX_ARCHS: Final[int] = 44
 _CPU_TYPE_ARM64: Final[int] = 0x0100000C
 _HEADER_SIZE_64: Final[int] = 32
 _SEG_CMD_SIZE_64: Final[int] = 72
@@ -74,18 +83,6 @@ _X86_64_PAGE_SIZE: Final[int] = 0x1000
 _SIG_ALIGN: Final[int] = 16
 
 
-def _align_up(value: int, alignment: int) -> int:
-    return (value + alignment - 1) & ~(alignment - 1)
-
-
-def _decode_cstr16(raw: bytes) -> str:
-    return raw.split(b"\x00", 1)[0].decode("ascii", errors="ignore")
-
-
-def _encode_cstr16(name: str) -> bytes:
-    return name.encode("ascii")[:16].ljust(16, b"\x00")
-
-
 class MachOBinary:
     """Pure-Python Mach-O 64-bit segment injector, reader, and ad-hoc signer."""
 
@@ -115,13 +112,50 @@ class MachOBinary:
         return magic in {_MH_MAGIC_64, _MH_CIGAM_64}
 
     @staticmethod
+    def _has_fat_macho64_entry(stream: BinaryIO, header: bytes, magic: int, file_size: int) -> bool:
+        endian = ">" if magic in {_FAT_MAGIC, _FAT_MAGIC_64} else "<"
+        nfat = struct.unpack_from(f"{endian}I", header, _MAGIC_SIZE)[0]
+        is_fat64 = magic in {_FAT_MAGIC_64, _FAT_CIGAM_64}
+        entry_size = _FAT_ARCH_64_SIZE if is_fat64 else _FAT_ARCH_SIZE
+        if nfat == 0 or nfat > _FAT_MAX_ARCHS or file_size < _FAT_HEADER_SIZE + nfat * entry_size:
+            return False
+        table = stream.read(nfat * entry_size)
+        off_fmt = f"{endian}Q" if is_fat64 else f"{endian}I"
+        for idx in range(nfat):
+            entry_off = struct.unpack_from(off_fmt, table, idx * entry_size + _FAT_HEADER_SIZE)[0]
+            if entry_off + _MAGIC_SIZE > file_size:
+                continue
+            stream.seek(entry_off)
+            prefix = stream.read(_MAGIC_SIZE)
+            if len(prefix) == _MAGIC_SIZE and struct.unpack_from(">I", prefix, 0)[0] in {_MH_MAGIC_64, _MH_CIGAM_64}:
+                return True
+        return False
+
+    @classmethod
+    def is_macho_or_fat(cls, path: Path) -> bool:
+        """Return ``True`` if ``path`` begins with a 64-bit Mach-O or a fat binary with a 64-bit Mach-O entry."""
+        if not path.is_file():
+            return False
+        file_size = path.stat().st_size
+        with path.open("rb") as stream:
+            header = stream.read(_FAT_HEADER_SIZE)
+            if len(header) < _MAGIC_SIZE:
+                return False
+            magic = struct.unpack_from(">I", header, 0)[0]
+            if magic in {_MH_MAGIC_64, _MH_CIGAM_64}:
+                return True
+            if magic not in {_FAT_MAGIC, _FAT_CIGAM, _FAT_MAGIC_64, _FAT_CIGAM_64} or len(header) < _FAT_HEADER_SIZE:
+                return False
+            return cls._has_fat_macho64_entry(stream, header, magic, file_size)
+
+    @staticmethod
     def _find_section_in_segment(seg_bytes: bytes, endian: str) -> Optional[tuple[int, int]]:
         nsects = struct.unpack_from(f"{endian}I", seg_bytes, 64)[0]
         sec_pos = _SEG_CMD_SIZE_64
         for _ in range(nsects):
             if sec_pos + _SEC_SIZE_64 > len(seg_bytes):
                 break
-            if _decode_cstr16(seg_bytes[sec_pos : sec_pos + 16]) == MACHO_SECTION_NAME:
+            if MachOBinary._decode_cstr16(seg_bytes[sec_pos : sec_pos + 16]) == MACHO_SECTION_NAME:
                 sec_size = struct.unpack_from(f"{endian}Q", seg_bytes, sec_pos + 40)[0]
                 sec_off = struct.unpack_from(f"{endian}I", seg_bytes, sec_pos + 48)[0]
                 return (int(sec_off), int(sec_size))
@@ -131,13 +165,10 @@ class MachOBinary:
     @classmethod
     def has_code_signature(cls, path: Path) -> bool:
         """Return ``True`` if ``path`` contains a non-empty ``LC_CODE_SIGNATURE`` load command."""
-        if not path.is_file():
+        loaded = cls._read_header_and_commands(path)
+        if loaded is None:
             return False
-        data = path.read_bytes()
-        endian = cls._detect_endian(data)
-        if endian is None:
-            return False
-        _, _, _, ncmds, sizeofcmds, _ = struct.unpack_from(f"{endian}IIIIII", data, 4)
+        endian, ncmds, sizeofcmds, data = loaded
         for cmd_bytes in cls._parse_commands(data, endian, ncmds, sizeofcmds):
             cmd = struct.unpack_from(f"{endian}I", cmd_bytes, 0)[0]
             if cmd == _LC_CODE_SIGNATURE and len(cmd_bytes) >= _LINKEDIT_DATA_CMD_SIZE:
@@ -148,19 +179,16 @@ class MachOBinary:
     @classmethod
     def find_payload_region(cls, path: Path) -> Optional[tuple[int, int]]:
         """Return ``(offset, size)`` of ``(__VACPACK, __payload)`` or ``None`` if absent."""
-        if not path.is_file():
+        loaded = cls._read_header_and_commands(path)
+        if loaded is None:
             return None
-        data = path.read_bytes()
-        endian = cls._detect_endian(data)
-        if endian is None:
-            return None
-        _, _, _, ncmds, sizeofcmds, _ = struct.unpack_from(f"{endian}IIIIII", data, 4)
+        endian, ncmds, sizeofcmds, data = loaded
         for cmd_bytes in cls._parse_commands(data, endian, ncmds, sizeofcmds):
             cmd = struct.unpack_from(f"{endian}I", cmd_bytes, 0)[0]
             if (
                 cmd == _LC_SEGMENT_64
                 and len(cmd_bytes) >= _SEG_CMD_SIZE_64
-                and _decode_cstr16(bytes(cmd_bytes[8:24])) == MACHO_SEGMENT_NAME
+                and cls._decode_cstr16(bytes(cmd_bytes[8:24])) == MACHO_SEGMENT_NAME
             ):
                 return cls._find_section_in_segment(bytes(cmd_bytes), endian)
         return None
@@ -173,7 +201,7 @@ class MachOBinary:
 
     @staticmethod
     def build_adhoc_signature(
-        binary_bytes: bytes,
+        binary_bytes: Union[bytes, bytearray, memoryview],
         *,
         identifier: str,
         page_size: int = _DEFAULT_PAGE_SIZE,
@@ -182,7 +210,8 @@ class MachOBinary:
     ) -> bytes:
         """Build a big-endian Apple-format ad-hoc ``LC_CODE_SIGNATURE`` SuperBlob."""
         ident_bytes = identifier.encode("utf-8") + b"\x00"
-        code_limit = len(binary_bytes)
+        view = memoryview(binary_bytes)
+        code_limit = len(view)
         n_code_slots = (code_limit + page_size - 1) // page_size
         page_shift = int(math.log2(page_size))
 
@@ -192,7 +221,7 @@ class MachOBinary:
         hashes = bytearray()
         for page_idx in range(n_code_slots):
             start = page_idx * page_size
-            chunk = binary_bytes[start : min(start + page_size, code_limit)]
+            chunk = view[start : min(start + page_size, code_limit)]
             hashes.extend(hashlib.sha256(chunk).digest())
 
         cd_length = hash_offset + len(hashes)
@@ -279,16 +308,16 @@ class MachOBinary:
                 sec_pos += _SEC_SIZE_64
         return first_off
 
-    @staticmethod
+    @classmethod
     def _build_vacpack_segment_cmd(
-        endian: str, vmaddr: int, fileoff: int, payload_len: int, aligned_len: int
+        cls, endian: str, vmaddr: int, fileoff: int, payload_len: int, aligned_len: int
     ) -> bytearray:
         seg_cmdsize = _SEG_CMD_SIZE_64 + _SEC_SIZE_64
         seg = struct.pack(
             f"{endian}II16sQQQQIIII",
             _LC_SEGMENT_64,
             seg_cmdsize,
-            _encode_cstr16(MACHO_SEGMENT_NAME),
+            cls._encode_cstr16(MACHO_SEGMENT_NAME),
             vmaddr,
             aligned_len,
             fileoff,
@@ -300,8 +329,8 @@ class MachOBinary:
         )
         sec = struct.pack(
             f"{endian}16s16sQQIIIIIIII",
-            _encode_cstr16(MACHO_SECTION_NAME),
-            _encode_cstr16(MACHO_SEGMENT_NAME),
+            cls._encode_cstr16(MACHO_SECTION_NAME),
+            cls._encode_cstr16(MACHO_SEGMENT_NAME),
             vmaddr,
             payload_len,
             fileoff,
@@ -332,7 +361,7 @@ class MachOBinary:
                     trimmed_len = sig_off
                 continue
             if cmd == _LC_SEGMENT_64 and len(cmd_bytes) >= _SEG_CMD_SIZE_64:
-                segname = _decode_cstr16(bytes(cmd_bytes[8:24]))
+                segname = MachOBinary._decode_cstr16(bytes(cmd_bytes[8:24]))
                 if segname == MACHO_SEGMENT_NAME:
                     msg = f"Mach-O binary already contains a {MACHO_SEGMENT_NAME} segment: {launcher_path}"
                     raise VacpackError(msg)
@@ -347,17 +376,25 @@ class MachOBinary:
         return filtered, linkedit_idx, trimmed_len, text_fileoff, text_filesize
 
     @staticmethod
-    def _write_atomic(body: bytes, output_path: Path) -> Path:
+    def _write_atomic(body: Union[bytes, bytearray, memoryview], output_path: Path) -> Path:
         out = output_path.resolve()
         out.parent.mkdir(parents=True, exist_ok=True)
-        tmp = out.with_name(f".{out.name}.tmp")
+        with tempfile.NamedTemporaryFile(
+            dir=str(out.parent), prefix=f".{out.name}.", suffix=".tmp", delete=False
+        ) as handle:
+            tmp_path = Path(handle.name)
+            try:
+                handle.write(body)
+            except BaseException:
+                handle.close()
+                tmp_path.unlink(missing_ok=True)
+                raise
         try:
-            tmp.write_bytes(body)
-            tmp.chmod(0o755)
-            tmp.replace(out)
-        finally:
-            if tmp.exists():
-                tmp.unlink()
+            tmp_path.chmod(0o755)
+            tmp_path.replace(out)
+        except BaseException:
+            tmp_path.unlink(missing_ok=True)
+            raise
         return out
 
     @classmethod
@@ -382,11 +419,11 @@ class MachOBinary:
 
         le_vmaddr, le_vmsize, le_fileoff, _ = struct.unpack_from(f"{endian}QQQQ", filtered[linkedit_idx], 24)
         le_data = raw[le_fileoff:trimmed_len]
-        vacpack_fileoff = _align_up(le_fileoff, page_align)
+        vacpack_fileoff = cls._align_up(le_fileoff, page_align)
         pre_pad = vacpack_fileoff - le_fileoff
-        vacpack_aligned_size = _align_up(len(payload_bytes), page_align)
+        vacpack_aligned_size = cls._align_up(len(payload_bytes), page_align)
         shift = pre_pad + vacpack_aligned_size
-        vacpack_vmaddr = _align_up(le_vmaddr, page_align)
+        vacpack_vmaddr = cls._align_up(le_vmaddr, page_align)
 
         for cmd_bytes in filtered:
             cls._shift_load_command(cmd_bytes, endian, le_fileoff, shift)
@@ -404,16 +441,18 @@ class MachOBinary:
             msg = f"Insufficient Mach-O header pad space in {launcher_path}: need {needed_hdr}, have {first_sec_off}"
             raise VacpackError(msg)
 
-        body = bytearray(raw[:le_fileoff]) + (b"\x00" * pre_pad) + payload_bytes
+        body = bytearray(raw[:le_fileoff])
+        body.extend(b"\x00" * pre_pad)
+        body.extend(payload_bytes)
         body.extend(b"\x00" * (vacpack_aligned_size - len(payload_bytes)))
         body.extend(le_data)
 
-        sig_pad = (_align_up(len(body), _SIG_ALIGN) - len(body)) if adhoc_sign else 0
+        sig_pad = (cls._align_up(len(body), _SIG_ALIGN) - len(body)) if adhoc_sign else 0
         body.extend(b"\x00" * sig_pad)
         sig_off = len(body)
         sig_len = cls._adhoc_signature_size(sig_off, identifier) if adhoc_sign else 0
         new_le_filesize = len(le_data) + sig_pad + sig_len
-        new_le_vmsize = max(le_vmsize, _align_up(new_le_filesize, page_align))
+        new_le_vmsize = max(le_vmsize, cls._align_up(new_le_filesize, page_align))
         struct.pack_into(f"{endian}QQ", new_linkedit_cmd, 24, vacpack_vmaddr + vacpack_aligned_size, new_le_vmsize)
         struct.pack_into(f"{endian}QQ", new_linkedit_cmd, 40, vacpack_fileoff + vacpack_aligned_size, new_le_filesize)
         if adhoc_sign:
@@ -441,10 +480,39 @@ class MachOBinary:
         if adhoc_sign:
             body.extend(
                 cls.build_adhoc_signature(
-                    bytes(body), identifier=identifier, exec_seg_base=text_fileoff, exec_seg_limit=text_filesize
+                    memoryview(body), identifier=identifier, exec_seg_base=text_fileoff, exec_seg_limit=text_filesize
                 )
             )
-        return cls._write_atomic(bytes(body), output_path)
+        return cls._write_atomic(body, output_path)
+
+    @classmethod
+    def _read_header_and_commands(cls, path: Path) -> Optional[tuple[str, int, int, bytes]]:
+        if not path.is_file():
+            return None
+        file_size = path.stat().st_size
+        if file_size < _HEADER_SIZE_64:
+            return None
+        with path.open("rb") as stream:
+            header = stream.read(_HEADER_SIZE_64)
+            endian = cls._detect_endian(header)
+            if endian is None:
+                return None
+            _, _, _, ncmds, sizeofcmds, _ = struct.unpack_from(f"{endian}IIIIII", header, 4)
+            read_len = min(sizeofcmds, max(0, file_size - _HEADER_SIZE_64))
+            cmd_data = stream.read(read_len)
+        return endian, ncmds, sizeofcmds, header + cmd_data
+
+    @staticmethod
+    def _align_up(value: int, alignment: int) -> int:
+        return (value + alignment - 1) & ~(alignment - 1)
+
+    @staticmethod
+    def _decode_cstr16(raw: bytes) -> str:
+        return raw.split(b"\x00", 1)[0].decode("ascii", errors="ignore")
+
+    @staticmethod
+    def _encode_cstr16(name: str) -> bytes:
+        return name.encode("ascii")[:16].ljust(16, b"\x00")
 
 
 def is_macho64(path: Path) -> bool:

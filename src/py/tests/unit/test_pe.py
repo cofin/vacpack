@@ -46,16 +46,26 @@ def test_pe64_unsigned_and_authenticode_signed_padding_with_trailing_zero_digest
     info = verify_onefile_trailer(unsigned)
     assert info.config.app_name == "demo"
 
-    digest_zero = bytearray(digest)
-    digest_zero[-1] = 0x00
-    zero_block = payload + TrailerCodec.encode(len(payload), bytes(digest_zero), cfg)
-    for pad_len in (0, 1, 3, 7):
-        signed = tmp_path / f"signed_{pad_len}.exe"
-        signed.write_bytes(_build_pe64_with_trailer(zero_block, pad_len=pad_len, cert_blob=b"PKCS7-FAKE-CERT"))
-        expected_end = signed.stat().st_size - len(b"PKCS7-FAKE-CERT") - pad_len
-        assert find_pe_trailer_end(signed) == expected_end
-
     corrupt = tmp_path / "corrupt.exe"
     corrupt.write_bytes(_build_pe64_with_trailer(real_block, bad_cert_size=99999))
     with pytest.raises(VacpackIntegrityError, match="exceeds file bounds"):
         find_pe_trailer_end(corrupt)
+
+    truncated = bytearray(_build_pe64_with_trailer(real_block))
+    struct.pack_into("<H", truncated, 64 + 20, 1)
+    malformed = tmp_path / "malformed.exe"
+    malformed.write_bytes(bytes(truncated))
+    assert is_pe64(malformed) is False
+
+
+@pytest.mark.parametrize("pad_len", [0, 1, 3, 7])
+def test_pe64_authenticode_padding_with_trailing_zero_digest(tmp_path: Path, pad_len: int) -> None:
+    payload = b"windows-onefile-payload"
+    digest = bytearray(hashlib.sha256(payload).digest())
+    digest[-1] = 0x00
+    cfg = LaunchConfig(app_name="demo", python_module="demo.cli", python_relpath="python/python.exe")
+    zero_block = payload + TrailerCodec.encode(len(payload), bytes(digest), cfg)
+    signed = tmp_path / f"signed_{pad_len}.exe"
+    signed.write_bytes(_build_pe64_with_trailer(zero_block, pad_len=pad_len, cert_blob=b"PKCS7-FAKE-CERT"))
+    expected_end = signed.stat().st_size - len(b"PKCS7-FAKE-CERT") - pad_len
+    assert find_pe_trailer_end(signed) == expected_end

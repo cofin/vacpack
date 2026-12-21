@@ -52,13 +52,17 @@ def test_hatch_builders_build_onefile_and_archive(tmp_path: Path, monkeypatch: p
             self.root = root
             self.target_config = target_config
 
+    class _FakeConfigModule(ModuleType):
+        BuilderConfig = _FakeBuilderConfig
+
+    class _FakeIfaceModule(ModuleType):
+        BuilderInterface = _FakeBuilderInterface
+
     fake_root = ModuleType("hatchling")
     fake_builders = ModuleType("hatchling.builders")
-    fake_config = ModuleType("hatchling.builders.config")
+    fake_config = _FakeConfigModule("hatchling.builders.config")
     fake_plugin = ModuleType("hatchling.builders.plugin")
-    fake_iface = ModuleType("hatchling.builders.plugin.interface")
-    fake_config.BuilderConfig = _FakeBuilderConfig  # type: ignore[attr-defined]
-    fake_iface.BuilderInterface = _FakeBuilderInterface  # type: ignore[attr-defined]
+    fake_iface = _FakeIfaceModule("hatchling.builders.plugin.interface")
 
     monkeypatch.setitem(sys.modules, "hatchling", fake_root)
     monkeypatch.setitem(sys.modules, "hatchling.builders", fake_builders)

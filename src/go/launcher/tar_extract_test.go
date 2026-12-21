@@ -15,6 +15,8 @@ func TestSafeJoinWithinRejectsWindowsHazardsAndTraversal(t *testing.T) {
 		"/etc/passwd",
 		"../escape.txt",
 		"pkg/CON.py",
+		"pkg/CON .py",
+		"pkg/NUL .txt",
 		"pkg/nul",
 		"pkg/COM1.txt",
 		"pkg/LPT9",
@@ -68,5 +70,52 @@ func TestExtractTarSafelyRejectsReservedDeviceNamesAndEscapingSymlinks(t *testin
 	}
 	if err := extractTarSafely(tar.NewReader(bytes.NewReader(symBuf.Bytes())), t.TempDir()); err == nil {
 		t.Fatal("expected extractTarSafely to reject escaping symlink")
+	}
+}
+
+func makeRawTar(t *testing.T, headers []*tar.Header) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	for _, hdr := range headers {
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatalf("write header %s: %v", hdr.Name, err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatalf("close tar: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func TestExtractTarSafelyRejectsChainedSymlinksLoopsHardlinksAndFifos(t *testing.T) {
+	chain := makeRawTar(t, []*tar.Header{
+		{Name: "sub/deep/link", Linkname: "../hop/..", Typeflag: tar.TypeSymlink},
+		{Name: "sub/hop", Linkname: "..", Typeflag: tar.TypeSymlink},
+	})
+	if err := extractTarSafely(tar.NewReader(bytes.NewReader(chain)), t.TempDir()); err == nil {
+		t.Fatal("expected rejection of reverse-order two-pass symlink escape")
+	}
+
+	loop := makeRawTar(t, []*tar.Header{
+		{Name: "a", Linkname: "b", Typeflag: tar.TypeSymlink},
+		{Name: "b", Linkname: "a", Typeflag: tar.TypeSymlink},
+	})
+	if err := extractTarSafely(tar.NewReader(bytes.NewReader(loop)), t.TempDir()); err == nil {
+		t.Fatal("expected rejection of symlink loop exceeding hop cap")
+	}
+
+	hardlink := makeRawTar(t, []*tar.Header{
+		{Name: "demo/hard", Linkname: "../../etc/passwd", Typeflag: tar.TypeLink},
+	})
+	if err := extractTarSafely(tar.NewReader(bytes.NewReader(hardlink)), t.TempDir()); err == nil {
+		t.Fatal("expected rejection of escaping hardlink")
+	}
+
+	fifo := makeRawTar(t, []*tar.Header{
+		{Name: "demo/pipe", Mode: 0o600, Typeflag: tar.TypeFifo},
+	})
+	if err := extractTarSafely(tar.NewReader(bytes.NewReader(fifo)), t.TempDir()); err == nil {
+		t.Fatal("expected rejection of FIFO tar entry")
 	}
 }

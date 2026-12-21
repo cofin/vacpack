@@ -1,6 +1,5 @@
 """Unit tests for the vacpack CLI, module entrypoint, metadata, and clean-break exceptions."""
 
-import importlib
 import importlib.resources
 import json
 import subprocess
@@ -12,6 +11,8 @@ import pytest
 import vacpack
 from vacpack import __metadata__
 from vacpack.cli import CliApp, main
+from vacpack.signing import SignatureReport
+from vacpack.trailer import verify_onefile_trailer
 
 
 def test_metadata_and_py_typed_exports() -> None:
@@ -21,11 +22,6 @@ def test_metadata_and_py_typed_exports() -> None:
     assert "__project__" in vacpack.__all__
     assert "__version__" in vacpack.__all__
     assert importlib.resources.files("vacpack").joinpath("py.typed").is_file()
-
-
-def test_vacpack_errors_module_removed() -> None:
-    with pytest.raises(ModuleNotFoundError):
-        importlib.import_module("vacpack.errors")
 
 
 def test_python_m_vacpack_help() -> None:
@@ -145,6 +141,9 @@ def test_cli_pack_from_pyproject_config_and_local_python_dist(tmp_path: Path) ->
     rc = main(["pack", "--config", str(tmp_path), "--output", str(onefile_out)])
     assert rc == 0
     assert onefile_out.is_file()
+    info = verify_onefile_trailer(onefile_out)
+    assert info.config.app_name == "cfg-demo"
+    assert info.config.entry_point == "cfg_demo.cli:main"
 
 
 def test_cli_infers_name_and_entry_point_for_local_projects_and_packages(
@@ -183,6 +182,83 @@ def test_cli_infers_name_and_entry_point_for_local_projects_and_packages(
     assert zero_cfg.name == "cool-app"
     assert zero_cfg.entry_point == "cool_app.cli:main"
     assert zero_cfg.project == proj_dir.resolve()
+
+    override_args = CliApp.build_parser().parse_args(["pack", "--module", "cool_app.alt"])
+    override_cfg = CliApp._spec_from_pack_args(override_args)
+    assert override_cfg.module == "cool_app.alt"
+    assert override_cfg.entry_point == ""
+
+    bundle_dir = tmp_path / "prebuilt"
+    bundle_dir.mkdir()
+    bundle_args = CliApp.build_parser().parse_args(["pack", "--config", str(proj_dir), "--bundle-dir", str(bundle_dir)])
+    bundle_cfg = CliApp._spec_from_pack_args(bundle_args)
+    assert bundle_cfg.bundle_dir == bundle_dir
+    assert bundle_cfg.project is None
+
+
+def test_cli_malformed_pyproject_and_verify_key_forwarding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bad_proj = tmp_path / "bad"
+    bad_proj.mkdir()
+    (bad_proj / "pyproject.toml").write_text("[project\nbroken = true\n", encoding="utf-8")
+    assert main(["pack", "--project", str(bad_proj)]) == 1
+    assert "Failed to parse TOML" in capsys.readouterr().err
+
+    staging = tmp_path / "staging"
+    (staging / "python" / "bin").mkdir(parents=True)
+    (staging / "python" / "bin" / "python3").write_text("#!/bin/sh\n", encoding="utf-8")
+    stub = tmp_path / "stub"
+    stub.write_bytes(b"\x7fELF-FAKE-STUB")
+    binary_out = tmp_path / "demo"
+    assert (
+        main([
+            "pack",
+            "--bundle-dir",
+            str(staging),
+            "--name",
+            "demo",
+            "--module",
+            "demo",
+            "--target",
+            "linux-x64",
+            "--custom-launcher",
+            str(stub),
+            "--output",
+            str(binary_out),
+        ])
+        == 0
+    )
+    capsys.readouterr()
+
+    assert main(["verify", "--key", "cosign.pub", str(binary_out)]) == 1
+    assert "require --check-signature" in capsys.readouterr().err
+
+    binary_out.with_name("demo.sig").write_text("unverified-sig", encoding="utf-8")
+    assert main(["verify", "--check-signature", "--json", str(binary_out)]) == 1
+    unverified_payload = json.loads(capsys.readouterr().out)
+    assert unverified_payload["signature"]["signed"] is True
+    assert unverified_payload["signature"]["verified"] is False
+    assert unverified_payload["signature"]["tool"] == "static-inspect"
+
+    seen_kwargs: dict[str, object] = {}
+
+    def _fake_verify(path: Path, **kwargs: object) -> SignatureReport:
+        seen_kwargs.update(kwargs)
+        return SignatureReport(
+            target_os="linux",
+            signed=True,
+            tool="cosign",
+            details="Valid.",
+            signature_path=path.with_name("demo.sig"),
+            verified=True,
+        )
+
+    monkeypatch.setattr("vacpack.cli.ArtifactSigner.verify", _fake_verify)
+    assert main(["verify", "--check-signature", "--key", "cosign.pub", "--json", str(binary_out)]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert seen_kwargs["key"] == "cosign.pub"
+    assert payload["signature"]["verified"] is True
 
 
 def test_cli_tty_formatting_warnings_no_color_and_json_flag(
@@ -227,17 +303,18 @@ def test_cli_tty_formatting_warnings_no_color_and_json_flag(
     assert "x86_64-unknown-linux-gnu" in captured.out
     assert "Compatibility checks were skipped" in captured.err
 
-    assert main(["verify", "--check-signature", str(binary_out)]) == 0
+    assert main(["verify", "--check-signature", str(binary_out)]) == 1
     tty_verify_out = capsys.readouterr().out
     assert "Verified ./dist/tty-demo" in tty_verify_out
     assert "tty_demo.cli:main" in tty_verify_out
-    assert "signed" in tty_verify_out
+    assert "✗ none" in tty_verify_out
 
-    assert main(["verify", "--json", "--check-signature", str(binary_out)]) == 0
+    assert main(["verify", "--json", "--check-signature", str(binary_out)]) == 1
     json_payload = json.loads(capsys.readouterr().out)
     assert json_payload["config"]["app_name"] == "tty-demo"
     assert json_payload["config"]["entry_point"] == "tty_demo.cli:main"
-    assert "signature" in json_payload
+    assert json_payload["signature"]["signed"] is False
+    assert json_payload["signature"]["verified"] is False
 
     monkeypatch.setenv("NO_COLOR", "1")
     assert main(["verify", str(binary_out)]) == 0

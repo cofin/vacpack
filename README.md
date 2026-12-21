@@ -13,17 +13,17 @@
   </p>
 </div>
 
-Ship Python apps without worrying what Python is installed in any environment. `vacpack` bundles a pinned Python runtime, locked dependencies, and static assets into a single signed executable or deterministic archive—with zero runtime dependencies.
+Ship Python apps without worrying about which Python is installed on target machines. `vacpack` bundles a pinned Python runtime, locked dependencies, and static assets into a single signed executable or reproducible archive with zero runtime dependencies.
 
 ## Pack
 
-Pack any local project or PyPI package straight from the CLI with `uvx`:
+Pack a local project or PyPI package from the CLI with `uvx`:
 
 ```bash
-# Pack any local Python app (no PyPI publishing required)
+# Pack a local Python app (no PyPI publishing required)
 uvx vacpack pack --project . --output dist/myapp
 
-# Or try it immediately with any package
+# Or try it with any package
 uvx vacpack pack --package pyfiglet --output ./pyfiglet
 ./pyfiglet -f ansi_shadow -c blue "vacpack"
 ```
@@ -36,9 +36,9 @@ Prefer declarative `[tool.vacpack]` config, Hatch, or Python directly? Use `hatc
 
 ## Built to ship
 
-- **Cross-platform out of the box** — 8 targets spanning Linux (`x86_64`/`aarch64`, glibc & musl), macOS (`x86_64`/`aarch64`), and Windows (`x86_64`/`aarch64`), with pure-Python compatibility checks.
-- **Signed native binaries** — Ad-hoc and Developer ID Mach-O signing for Apple Silicon, Authenticode-safe Windows executables, and detached Linux signatures.
-- **Drop-in project integration** — Build hooks for static assets, `VacpackPlugin` entry points, Hatch build targets, and Tauri sidecar naming.
-- **Fast, isolated runs** — Self-verifying SHA-256 extraction cached once per build in the OS cache directory with a scrubbed environment.
+- **Cross-platform targets**: 8 targets across Linux (`x86_64`/`aarch64`, glibc and musl), macOS (`x86_64`/`aarch64`), and Windows (`x86_64`/`aarch64`), with pure-Python compatibility checks.
+- **Signed native binaries**: Ad-hoc and Developer ID Mach-O signing for Apple Silicon, Authenticode-safe Windows executables, and detached Linux signatures.
+- **Project integration**: Build hooks for static assets, `VacpackPlugin` entry points, Hatch build targets, and Tauri sidecar naming.
+- **Fast, isolated runs**: SHA-256 verified extraction cached once per build in the OS cache directory with a scrubbed environment.
 
 [Documentation](https://cofin.github.io/vacpack/) · [Signing](https://cofin.github.io/vacpack/usage/signing/) · [Prior Art](https://cofin.github.io/vacpack/architecture/prior-art/) · [License](LICENSE)

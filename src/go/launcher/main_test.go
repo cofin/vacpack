@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -129,16 +130,50 @@ func TestEnsureExtractedAndCacheHit(t *testing.T) {
 }
 
 func TestBuildPythonEnvScrubsHostPythonVars(t *testing.T) {
-	cfg, err := (launchConfig{AppName: "demo", PythonModule: "demo", PythonMinor: "3.13"}).normalize()
+	cfg, err := (launchConfig{
+		AppName:      "demo",
+		PythonModule: "demo",
+		PythonMinor:  "3.13",
+		PathPrepend:  []string{"bin"},
+		Env: map[string]string{
+			"DEMO_RUNTIME_MODE": "hijack",
+			"DEMO_RUNTIME_HASH": "hijack",
+			"DEMO_RUNTIME_HOME": "/custom/home",
+			"PATH":              "/hijack",
+		},
+	}).normalize()
 	if err != nil {
 		t.Fatalf("normalize: %v", err)
 	}
-	env := buildPythonEnv(cfg, []string{"PATH=/usr/bin", "PYTHONPATH=/evil", "DEMO_RUNTIME_MODE=fake"}, t.TempDir(), "/base", "abc", "/bin/demo")
-	if slices.Contains(env, "PYTHONPATH=/evil") {
-		t.Fatal("PYTHONPATH was not scrubbed")
+	base := []string{
+		"PYTHONPATH=/evil",
+		"LD_AUDIT=/evil.so",
+		"DYLD_FRAMEWORK_PATH=/evil",
+		"DEMO_RUNTIME_MODE=fake",
+	}
+	env := buildPythonEnvForOS(cfg, base, t.TempDir(), "/base", "abc", "/bin/demo", runtime.GOOS == "windows")
+	for _, forbidden := range []string{"PYTHONPATH=/evil", "LD_AUDIT=/evil.so", "DYLD_FRAMEWORK_PATH=/evil", "DEMO_RUNTIME_MODE=hijack", "DEMO_RUNTIME_HASH=hijack", "PATH=/hijack"} {
+		if slices.Contains(env, forbidden) {
+			t.Fatalf("forbidden env entry present: %q", forbidden)
+		}
 	}
 	if !slices.Contains(env, "DEMO_RUNTIME_MODE=onefile") {
 		t.Fatal("expected DEMO_RUNTIME_MODE=onefile")
+	}
+	if !slices.Contains(env, "DEMO_RUNTIME_HASH=abc") {
+		t.Fatal("expected DEMO_RUNTIME_HASH=abc")
+	}
+	if !slices.Contains(env, "DEMO_RUNTIME_HOME=/custom/home") {
+		t.Fatal("expected DEMO_RUNTIME_HOME to be preserved")
+	}
+	pathCount := 0
+	for _, entry := range env {
+		if strings.HasPrefix(entry, "PATH=") {
+			pathCount++
+		}
+	}
+	if pathCount != 1 {
+		t.Fatalf("expected 1 synthesized PATH entry, got %d in %v", pathCount, env)
 	}
 }
 
@@ -148,18 +183,35 @@ func TestResolveRuntimeBaseUsesUserCacheDirAndOverrides(t *testing.T) {
 		t.Fatalf("normalize: %v", err)
 	}
 
+	root := t.TempDir()
+	userCache := filepath.Join(root, "user-cache")
+	userHome := filepath.Join(root, "user-home")
+
 	got, err := resolveRuntimeBase(
 		cfg,
 		func(string) string { return "" },
-		func() (string, error) { return "/tmp/user-cache", nil },
-		func() (string, error) { return "/tmp/user-home", nil },
+		func() (string, error) { return "  " + userCache + "  ", nil },
+		func() (string, error) { return userHome, nil },
 	)
 	if err != nil {
 		t.Fatalf("resolveRuntimeBase default: %v", err)
 	}
-	want := filepath.Join("/tmp/user-cache", "demo", "runtime")
+	want := filepath.Join(userCache, "demo", "runtime")
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
+	}
+
+	relFallback, err := resolveRuntimeBase(
+		cfg,
+		func(string) string { return "" },
+		func() (string, error) { return "relative/cache", nil },
+		func() (string, error) { return userHome, nil },
+	)
+	if err != nil {
+		t.Fatalf("resolveRuntimeBase relative fallback: %v", err)
+	}
+	if !strings.HasPrefix(relFallback, userHome) {
+		t.Fatalf("expected relative userCacheDir fallback under %q, got %q", userHome, relFallback)
 	}
 
 	override, err := resolveRuntimeBase(
@@ -171,12 +223,12 @@ func TestResolveRuntimeBaseUsesUserCacheDirAndOverrides(t *testing.T) {
 			return ""
 		},
 		func() (string, error) { return "", errors.New("unused") },
-		func() (string, error) { return "/tmp/user-home", nil },
+		func() (string, error) { return userHome, nil },
 	)
 	if err != nil {
 		t.Fatalf("resolveRuntimeBase override: %v", err)
 	}
-	if override != filepath.Join("/tmp/user-home", "custom-cache") {
+	if override != filepath.Join(userHome, "custom-cache") {
 		t.Fatalf("unexpected override %q", override)
 	}
 }
@@ -184,13 +236,6 @@ func TestResolveRuntimeBaseUsesUserCacheDirAndOverrides(t *testing.T) {
 func TestBuildPythonEnvWiresPathPrependBundleRootAndScrubsHostVars(t *testing.T) {
 	targetDir := t.TempDir()
 	bundleRoot := filepath.Join(targetDir, "demo")
-	certPath := filepath.Join(bundleRoot, "python", "Lib", "site-packages", "certifi", "cacert.pem")
-	if err := os.MkdirAll(filepath.Dir(certPath), 0o755); err != nil {
-		t.Fatalf("mkdir certifi: %v", err)
-	}
-	if err := os.WriteFile(certPath, []byte("cert"), 0o644); err != nil {
-		t.Fatalf("write cert: %v", err)
-	}
 
 	cfg, err := (launchConfig{
 		AppName:      "demo",
@@ -278,6 +323,15 @@ func TestLaunchConfigNormalizeRejectsInvalidPaths(t *testing.T) {
 		{AppName: "demo", PythonModule: "demo", PythonMinor: "3.13", PathPrepend: []string{"../escape"}},
 		{AppName: "demo", PythonModule: "demo", PythonMinor: "3.13", PathPrepend: []string{""}},
 		{AppName: "demo", PythonModule: "demo", PythonMinor: "3.13", WorkingDir: "/abs/path"},
+		{AppName: "demo", PythonModule: "demo", PythonMinor: "3.13", PythonRelpath: "../python"},
+		{AppName: "demo", PythonModule: "demo", PythonMinor: "3.13", PythonRelpath: "/usr/bin/python3"},
+		{AppName: "demo", PythonModule: "demo", PythonMinor: "3.13", ExtensionSubdir: "../ext"},
+		{AppName: "bad:name", PythonModule: "demo", PythonMinor: "3.13"},
+		{AppName: "bad\x00name", PythonModule: "demo", PythonMinor: "3.13"},
+		{AppName: "demo", PythonModule: "demo", PythonMinor: "../3.13"},
+		{AppName: "demo", PythonModule: "demo", PythonMinor: "3.13/bin"},
+		{AppName: "demo", PythonModule: "demo", PythonMinor: "3.13 1"},
+		{AppName: "demo", PythonModule: "demo", EntryPoint: "demo:main", PythonMinor: "3.13"},
 		{AppName: "demo", EntryPoint: "demo.cli", PythonMinor: "3.13"},
 		{AppName: "demo", EntryPoint: "demo.cli:main;import os", PythonMinor: "3.13"},
 		{AppName: "demo", EntryPoint: "1bad:main", PythonMinor: "3.13"},
@@ -287,5 +341,58 @@ func TestLaunchConfigNormalizeRejectsInvalidPaths(t *testing.T) {
 		if _, err := cfg.normalize(); err == nil {
 			t.Fatalf("expected normalize error for %+v", cfg)
 		}
+	}
+}
+
+func TestResolveDefaultSSLCertFileNormalizesPythonMinor(t *testing.T) {
+	for _, tc := range []struct {
+		minor string
+		dir   string
+	}{
+		{minor: "3.13.15", dir: "python3.13"},
+		{minor: "3.14t", dir: "python3.14t"},
+		{minor: "3.14.7t", dir: "python3.14t"},
+	} {
+		bundleRoot := t.TempDir()
+		certPath := filepath.Join(bundleRoot, "python", "lib", tc.dir, "site-packages", "certifi", "cacert.pem")
+		if err := os.MkdirAll(filepath.Dir(certPath), 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", tc.minor, err)
+		}
+		if err := os.WriteFile(certPath, []byte("cert"), 0o644); err != nil {
+			t.Fatalf("write %s: %v", tc.minor, err)
+		}
+		cfg := launchConfig{AppName: "demo", PythonModule: "demo", PythonMinor: tc.minor}
+		if got := resolveDefaultSSLCertFile(cfg, bundleRoot, nil); got != certPath {
+			t.Fatalf("minor=%s: got %q, want %q", tc.minor, got, certPath)
+		}
+	}
+}
+
+func TestEnsureExtractedRejectsHashMismatchAndMissingExecRelpath(t *testing.T) {
+	cfg := launchConfig{AppName: "demo", PythonModule: "demo", PythonMinor: "3.13", EnvPrefix: "DEMO"}
+	payload := makeTarGz(t, map[string]struct {
+		body string
+		mode int64
+	}{
+		"demo/python/bin/python3": {body: "#!/bin/sh\n", mode: 0o755},
+	})
+	raw := buildTestBundle(t, []byte("STUB"), payload, cfg)
+	raw[4] ^= 0xFF
+	tr, err := readTrailer(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatalf("readTrailer: %v", err)
+	}
+	if _, err := ensureExtracted(bytes.NewReader(raw), tr, t.TempDir()); err == nil || !strings.Contains(err.Error(), "SHA-256 mismatch") {
+		t.Fatalf("expected SHA-256 mismatch error, got %v", err)
+	}
+
+	execCfg := launchConfig{AppName: "demo", ExecRelpath: "bin/server", PythonMinor: "3.13", EnvPrefix: "DEMO"}
+	rawExec := buildTestBundle(t, []byte("STUB"), payload, execCfg)
+	trExec, err := readTrailer(bytes.NewReader(rawExec), int64(len(rawExec)))
+	if err != nil {
+		t.Fatalf("readTrailer exec: %v", err)
+	}
+	if _, err := ensureExtracted(bytes.NewReader(rawExec), trExec, t.TempDir()); err == nil || !strings.Contains(err.Error(), filepath.Join("demo", "bin", "server")) {
+		t.Fatalf("expected missing exec_relpath error referencing bin/server, got %v", err)
 	}
 }

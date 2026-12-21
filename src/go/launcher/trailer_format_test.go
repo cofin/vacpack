@@ -2,9 +2,8 @@ package main
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/binary"
-	"encoding/json"
+	"math"
 	"testing"
 )
 
@@ -118,28 +117,12 @@ func TestReadTrailerMachOSection(t *testing.T) {
 
 func TestReadTrailerPEAuthenticodePaddingAndTrailingZeroDigest(t *testing.T) {
 	cfg := launchConfig{AppName: "demo", PythonModule: "demo.cli", PythonMinor: "3.13", EnvPrefix: "DEMO"}
-	cfgBytes, err := json.Marshal(cfg)
-	if err != nil {
-		t.Fatalf("marshal config: %v", err)
-	}
 	payload := []byte("pe-payload-archive")
-	sum := sha256.Sum256(payload)
-	sum[31] = 0x00
-
-	var block bytes.Buffer
-	block.Write(payload)
-	block.Write(cfgBytes)
-	var lenBuf [configLenSize]byte
-	binary.LittleEndian.PutUint32(lenBuf[:], uint32(len(cfgBytes)))
-	block.Write(lenBuf[:])
-	var tr [trailerSize]byte
-	copy(tr[0:8], trailerMagic)
-	binary.LittleEndian.PutUint64(tr[8:16], uint64(len(payload)))
-	copy(tr[16:48], sum[:])
-	block.Write(tr[:])
+	block := buildTestBundle(t, nil, payload, cfg)
+	block[len(block)-1] = 0x00
 
 	for _, padLen := range []int{0, 1, 3, 7} {
-		peBytes := buildPE64WithTrailerAndCert(t, block.Bytes(), padLen, []byte("FAKE-PKCS7-CERT-BLOB"))
+		peBytes := buildPE64WithTrailerAndCert(t, block, padLen, []byte("FAKE-PKCS7-CERT-BLOB"))
 		got, err := readTrailer(bytes.NewReader(peBytes), int64(len(peBytes)))
 		if err != nil {
 			t.Fatalf("readTrailer PE (pad=%d) failed: %v", padLen, err)
@@ -150,5 +133,47 @@ func TestReadTrailerPEAuthenticodePaddingAndTrailingZeroDigest(t *testing.T) {
 		if got.SHA256[31] != 0x00 {
 			t.Fatalf("pad=%d: trailing zero byte of SHA256 was corrupted", padLen)
 		}
+	}
+}
+
+func TestReadTrailerRejectsOverflowAndOutOfBoundsContainers(t *testing.T) {
+	cfg := launchConfig{AppName: "demo", PythonModule: "demo.cli", PythonMinor: "3.13", EnvPrefix: "DEMO"}
+	payload := []byte("payload")
+
+	badPayloadSize := buildTestBundle(t, []byte("STUB"), payload, cfg)
+	binary.LittleEndian.PutUint64(badPayloadSize[len(badPayloadSize)-trailerSize+8:], math.MaxUint64)
+	if _, err := readTrailer(bytes.NewReader(badPayloadSize), int64(len(badPayloadSize))); err == nil {
+		t.Fatal("expected error for uint64 overflow payload size")
+	}
+
+	badConfigSize := buildTestBundle(t, []byte("STUB"), payload, cfg)
+	binary.LittleEndian.PutUint32(badConfigSize[len(badConfigSize)-trailerSize-configLenSize:], maxConfigSize+1)
+	if _, err := readTrailer(bytes.NewReader(badConfigSize), int64(len(badConfigSize))); err == nil {
+		t.Fatal("expected error for oversized config block")
+	}
+
+	machoBad := buildMachO64WithPayload(t, buildTestBundle(t, nil, payload, cfg))
+	secSizeOff := 32 + 72 + 16 + 16 + 8
+	binary.LittleEndian.PutUint64(machoBad[secSizeOff:], uint64(len(machoBad)*4))
+	if _, err := readTrailer(bytes.NewReader(machoBad), int64(len(machoBad))); err == nil {
+		t.Fatal("expected error for out-of-bounds Mach-O section")
+	}
+
+	block := buildTestBundle(t, nil, payload, cfg)
+	peBadCert := buildPE64WithTrailerAndCert(t, block, 0, []byte("CERT"))
+	secDirOff := 64 + 24 + 112 + 4*8
+	binary.LittleEndian.PutUint32(peBadCert[secDirOff+4:], uint32(len(peBadCert)*4))
+	if _, err := readTrailer(bytes.NewReader(peBadCert), int64(len(peBadCert))); err == nil {
+		t.Fatal("expected error for out-of-bounds PE certificate table")
+	}
+
+	peShortDir := buildPE64WithTrailerAndCert(t, block, 0, nil)
+	binary.LittleEndian.PutUint32(peShortDir[64+24+108:], 4)
+	if _, _, err := locateTrailerBounds(bytes.NewReader(peShortDir), int64(len(peShortDir))); err != nil {
+		t.Fatalf("unexpected error when PE has <=4 data directories: %v", err)
+	}
+	peShortWithGarbage := append(append([]byte{}, peShortDir...), []byte("GARBAGE-TRAILING-BYTES")...)
+	if _, err := readTrailer(bytes.NewReader(peShortWithGarbage), int64(len(peShortWithGarbage))); err == nil {
+		t.Fatal("expected trailer parse failure when PE omits security directory and has trailing garbage")
 	}
 }

@@ -9,6 +9,7 @@ import pytest
 
 from tools.scripts.sync_upstream_releases import (
     SyncResult,
+    _sync_js_runtimes,
     check_linux_releases,
     parse_bun_shasums,
     parse_node_shasums,
@@ -19,6 +20,7 @@ from tools.scripts.sync_upstream_releases import (
     rewrite_targets_file,
 )
 from vacpack.distro import PBS_SUPPORTED_VERSIONS
+from vacpack.runtimes import _BUN_PINS, _NODE_PINS, BUN_DEFAULT_VERSION, NODE_DEFAULT_VERSION
 from vacpack.targets import TARGET_SPECS
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -42,7 +44,7 @@ def _make_fake_pbs_sums(release_tag: str) -> str:
             counter += 1
             sha = f"{counter:064x}"
             if freethreaded:
-                lines.append(f"{sha}  cpython-{full}+freethreaded+{release_tag}-{triple}-install_only_stripped.tar.gz")
+                lines.append(f"{sha}  cpython-{full}+{release_tag}-{triple}-freethreaded-install_only_stripped.tar.gz")
             else:
                 lines.append(f"{sha}  cpython-{full}+{release_tag}-{triple}-install_only_stripped.tar.gz")
     lines.append(f"{'a' * 64}  cpython-3.16.0a1+{release_tag}-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz")
@@ -142,3 +144,46 @@ def test_check_linux_releases_and_render_report() -> None:
     report = render_pr_report(SyncResult(pbs_tag="20261201", pbs_versions={"3.13": "3.13.16"}, advisories=advisories))
     assert "python-build-standalone" in report
     assert "Linux & Compatibility Advisories" in report
+
+
+def test_sync_js_runtimes_noop_when_unchanged_and_rejects_bad_versions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src_runtimes = _REPO_ROOT / "src" / "py" / "vacpack" / "runtimes.py"
+    dst_runtimes = tmp_path / "src" / "py" / "vacpack" / "runtimes.py"
+    dst_runtimes.parent.mkdir(parents=True)
+    original = src_runtimes.read_text(encoding="utf-8")
+    dst_runtimes.write_text(original, encoding="utf-8")
+
+    bun_sums = "\n".join(f"{sha}  {fname}" for fname, sha in _BUN_PINS.values())
+    node_sums = "\n".join(f"{sha}  {fname}" for fname, sha in _NODE_PINS.values())
+    json_map: dict[str, object] = {
+        "https://api.github.com/repos/oven-sh/bun/releases/latest": {"tag_name": f"bun-v{BUN_DEFAULT_VERSION}"},
+        "https://nodejs.org/dist/index.json": [{"version": f"v{NODE_DEFAULT_VERSION}"}],
+    }
+    text_map = {
+        f"https://github.com/oven-sh/bun/releases/download/bun-v{BUN_DEFAULT_VERSION}/SHASUMS256.txt": bun_sums,
+        f"https://nodejs.org/dist/v{NODE_DEFAULT_VERSION}/SHASUMS256.txt": node_sums,
+    }
+    monkeypatch.setattr("tools.scripts.sync_upstream_releases._fetch_json", json_map.__getitem__)
+    monkeypatch.setattr("tools.scripts.sync_upstream_releases._fetch_text", text_map.__getitem__)
+
+    result = SyncResult()
+    _sync_js_runtimes(tmp_path, result, apply=True)
+    assert result.changed_files == []
+    assert result.bun_version is None
+    assert result.node_version is None
+    assert result.warnings == []
+    assert dst_runtimes.read_text(encoding="utf-8") == original
+
+    targets_src = (_REPO_ROOT / "src" / "py" / "vacpack" / "targets.py").read_text(encoding="utf-8")
+    with pytest.raises(ValueError, match="Invalid release_tag"):
+        rewrite_targets_file(
+            targets_src, release_tag="20261201;x", default_cpython_version="3.13.16", default_minor_hashes={}
+        )
+    with pytest.raises(ValueError, match="Invalid default_cpython_version"):
+        rewrite_targets_file(
+            targets_src, release_tag="20261201", default_cpython_version='3.13"', default_minor_hashes={}
+        )
+    with pytest.raises(ValueError, match="Invalid BUN_DEFAULT_VERSION"):
+        rewrite_runtimes_file(original, bun_version="1.0.0\\n", bun_pins=_BUN_PINS)
