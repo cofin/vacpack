@@ -72,7 +72,7 @@ def test_resolve_launcher_binary_explicit_and_missing(tmp_path: Path, monkeypatc
         resolve_launcher_binary(spec, explicit_launcher=tmp_path / "missing-launcher")
 
     monkeypatch.setattr("vacpack.bundler._LAUNCHER_DIR", tmp_path / "empty_launchers")
-    with pytest.raises(VacpackError, match="No prebuilt launcher found"):
+    with pytest.raises(VacpackError, match=r"No prebuilt launcher found.*--custom-launcher"):
         resolve_launcher_binary(spec)
 
 

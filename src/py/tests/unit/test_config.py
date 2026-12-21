@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from vacpack.config import (
+    AssetConfig,
     PackConfig,
     PythonConfig,
     TargetOverride,
@@ -98,6 +99,9 @@ def test_pack_spec_validation_and_tauri_reserved_names(tmp_path: Path) -> None:
     with pytest.raises(VacpackError, match="entry_point, module, script, or command"):
         PackConfig(name="demo").validated()
 
+    with pytest.raises(VacpackError, match="accepts only one"):
+        PackConfig(name="demo", module="demo.cli", entry_point="demo.cli:main").validated()
+
     with pytest.raises(VacpackError, match="Invalid entry_point"):
         PackConfig(name="demo", entry_point="demo.cli:main;import os").validated()
 
@@ -106,12 +110,16 @@ def test_pack_spec_validation_and_tauri_reserved_names(tmp_path: Path) -> None:
             name="demo", module="demo.cli", bundle_dir=tmp_path, python=PythonConfig(path=tmp_path / "py")
         ).validated()
 
+    with pytest.raises(VacpackError, match="bundle_dir cannot be combined"):
+        PackConfig(name="demo", module="demo.cli", bundle_dir=tmp_path, project=tmp_path).validated()
+
     with pytest.raises(VacpackError, match="require_hashes requires"):
         PackConfig(name="demo", module="demo.cli", require_hashes=True).validated()
 
-    for bad in ("CON", "nul", "COM1.app", "bad/name", "trailing."):
-        with pytest.raises(VacpackError):
-            format_tauri_sidecar_name(bad, TargetSpec.resolve("windows-x64"))
+    assets = AssetConfig.from_mapping({"mounts": ["C:\\app\\dist:static"]}, base_dir=tmp_path)
+    assert len(assets.mounts) == 1
+    assert assets.mounts[0][1] == "static"
+    assert str(assets.mounts[0][0]).endswith("C:\\app\\dist")
 
     direct = PackConfig(
         name="demo",
@@ -130,6 +138,33 @@ def test_pack_spec_validation_and_tauri_reserved_names(tmp_path: Path) -> None:
     assert pkg_cfg.wheels_dir == (tmp_path / "local-wheels",)
 
 
+@pytest.mark.parametrize("bad", ["CON", "nul", "COM1.app", "bad/name", "trailing."])
+def test_format_tauri_sidecar_name_rejects_invalid_basenames(bad: str) -> None:
+    with pytest.raises(VacpackError):
+        format_tauri_sidecar_name(bad, TargetSpec.resolve("windows-x64"))
+
+
+@pytest.mark.parametrize("bad_name", [".", "..", "bad:name", "bad\x00name"])
+def test_pack_config_rejects_invalid_names(bad_name: str) -> None:
+    with pytest.raises(VacpackError, match="Invalid name"):
+        PackConfig(name=bad_name, module="demo.cli").validated()
+
+
+@pytest.mark.parametrize(
+    "cfg",
+    [
+        PackConfig(name="demo", script="../escape.py"),
+        PackConfig(name="demo", command="/abs/bin"),
+        PackConfig(name="demo", module="demo", working_dir="../dir"),
+        PackConfig(name="demo", module="demo", path_prepend=("../bin",)),
+        PackConfig(name="demo", module="demo", python_path=("",)),
+    ],
+)
+def test_pack_config_rejects_unsafe_relative_paths(cfg: PackConfig) -> None:
+    with pytest.raises(VacpackError):
+        cfg.validated()
+
+
 def test_toml_reader_errors_and_unknown_keys(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / "pyproject.toml").write_text(
         '[project]\nname = "demo"\n[tool.vacpack]\nbogus_flag = true\n', encoding="utf-8"
@@ -143,10 +178,6 @@ def test_toml_reader_errors_and_unknown_keys(tmp_path: Path, monkeypatch: pytest
         parse_glibc_version([True, False])
     with pytest.raises(VacpackError, match="Invalid max_glibc"):
         parse_glibc_version([-1, 28])
-
-    for bad_name in (".", ".."):
-        with pytest.raises(VacpackError, match="Invalid name"):
-            PackConfig(name=bad_name, module="demo.cli").validated()
 
     with pytest.raises(VacpackError, match="Invalid mounts value"):
         PackConfig.from_mapping({"name": "demo", "module": "demo.cli", "assets": {"mounts": 123}}, base_dir=tmp_path)

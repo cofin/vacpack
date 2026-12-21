@@ -5,11 +5,12 @@ description: "Verified local setup, fast chapter checks, full release checks, an
 status: stable
 tags: [workflow, makefile, verification]
 generated:
-  by: "flow/setup"
+  by: "tool:bb-setup"
   at: "2026-12-20T18:45:00Z"
 verified:
-  - by: "agent:flow-executor"
-    at: "2026-12-20T21:30:00Z"
+  - by: "agent:bb-review"
+    at: "2026-12-20T23:55:00Z"
+    commit: "5e009ad"
 sources:
   - id: makefile
     resource: "repo:Makefile"
@@ -22,7 +23,7 @@ sources:
 # Development Workflow
 
 <!-- truth: start -->
-- Host probe: `uv`, `python3` (3.9–3.15), `git`, `make`, `ruff`, `zuban`, `slotscheck`, `codespell`, `prek`, `zizmor`, `zensical`, `pytest`, and `flow` are installed; `go` is not installed locally (Go checks run when `go` is present and in multi-OS CI).
+- Host probe: `uv`, `python3` (3.9–3.15), `go` (1.27+), `git`, `make`, `ruff`, `zuban`, `slotscheck`, `codespell`, `prek`, `zizmor`, `zensical`, and `pytest` are installed locally.
 - Specifications (`specs/<flow_id>/spec.md`), chapter specs (`chapters/<ch_id>/spec.md`), and task worksheets (`tasks/<id>-<slug>.md`) are the sole authority for Flow state and commits.
 - Group edits across the active chapter and validate once per group with the **Fast Chapter Check** (`< 60s`).
 - Reserve **Full Release Check** (`make check`, `make docs`, `make release-smoke`) for `/flow finish` or CI.
@@ -39,10 +40,10 @@ sources:
 
 ## Canonical Commands
 
-- **CI/CD**: `.github/workflows/ci.yml` runs path-gated Linux quality (`ruff`, `zuban`, `slotscheck`, `codespell`, `zizmor`), a fast Python 3.13 + Go launcher + 6-target cross-compile canary, a boundary Python matrix on PRs (full 3.9–3.15 on `main`), docs verification, and 6-launcher wheel smoke tests; opt-in `.github/workflows/ci-full.yml` (`workflow_dispatch` or `full-ci`/`macos`/`windows` PR labels) runs native `macos-15` (`codesign --verify`), `windows-latest`, and full Python 3.9–3.15/3.14t matrices; `.github/workflows/cache-cleanup.yml` prunes PR-scoped caches on PR close.[^ci]
+- **CI/CD**: `.github/workflows/ci.yml` runs path-gated Linux quality (`ruff`, `zuban`, `slotscheck`, `codespell`, `zizmor`), a Python 3.13 + Go launcher + 6-target canary, boundary PR matrices (full 3.9–3.15 on `main`), docs checks, and 6-launcher wheel smoke tests. Opt-in `.github/workflows/ci-full.yml` (`workflow_dispatch` or `full-ci`/`macos`/`windows` PR labels) runs native `macos-15` (`codesign --verify`), `windows-latest`, and full Python 3.9–3.15/3.14t matrices. `.github/workflows/cache-cleanup.yml` prunes PR-scoped caches on PR close.[^ci]
 
 ```bash
-make install         # setup-env + uv sync --all-groups
+make install         # optional setup-env + uv sync --all-groups
 make lint-py         # ruff check + ruff format --check + zuban (3.9 & 3.11) + slotscheck + codespell
 make lint-go         # go vet ./... (skips when go is absent)
 make lint            # lint-py + lint-go
@@ -60,6 +61,3 @@ make verify-wheels   # Verify wheel metadata, py.typed, and absence of leaks (CI
 make release-smoke   # Build and offline-install wheel in isolated temp venv
 make check           # lint + test
 ```
-
-[^makefile]: `Makefile`
-[^ci]: `.github/workflows/ci.yml`

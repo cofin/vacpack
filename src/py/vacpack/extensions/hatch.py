@@ -106,11 +106,7 @@ class HatchBuildRunner:
             result = pack(spec.with_overrides(archive=archive_dest, output=None))
             return str(result.archive_path or archive_dest)
 
-        filename = (
-            spec.sidecar_filename(target)
-            if spec.tauri_sidecar
-            else f"{spec.name}-{target.target_triple}{target.exe_suffix}"
-        )
+        filename = f"{spec.name}-{target.target_triple}{target.exe_suffix}"
         onefile_dest = spec.output or (out_dir / filename)
         result = pack(spec.with_overrides(output=onefile_dest))
         return str(result.output_path or onefile_dest)

@@ -1,6 +1,7 @@
 """Monitor upstream Python, companion runtime, and Linux LTS releases and sync pinned digests."""
 
 import argparse
+import ast
 import json
 import os
 import re
@@ -42,8 +43,11 @@ LINUX_DISTROS: Final[tuple[str, ...]] = ("ubuntu", "debian", "rhel", "alpine")
 _NODE_LTS_MAJOR: Final[int] = 22
 _HTTP_TIMEOUT_SECS: Final[int] = 30
 _SHA256_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{64}$")
+_RELEASE_TAG_RE: Final[re.Pattern[str]] = re.compile(r"^\d{8}$")
+_VERSION_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:(?:a|b|rc)\d+)?$")
+_FILENAME_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9._-]+$")
 _PBS_LINE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?P<sha>[0-9a-f]{64})\s+\*?cpython-(?P<full>\d+\.\d+\.\d+(?:(?:a|b|rc)\d+)?)(?P<flavor>\+freethreaded)?\+(?P<tag>\d{8})-(?P<triple>[a-z0-9_]+-[a-z0-9_]+-[a-z0-9_]+(?:-[a-z0-9_]+)?)-install_only_stripped\.tar\.gz$"
+    r"^(?P<sha>[0-9a-f]{64})\s+\*?cpython-(?P<full>\d+\.\d+\.\d+(?:(?:a|b|rc)\d+)?)\+(?P<tag>\d{8})-(?P<triple>[a-z0-9_]+-[a-z0-9_]+-[a-z0-9_]+(?:-[a-z0-9_]+)?)-install_only_stripped\.tar\.gz$"
 )
 _PBS_ALT_LINE_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?P<sha>[0-9a-f]{64})\s+\*?cpython-(?P<full>\d+\.\d+\.\d+(?:(?:a|b|rc)\d+)?)\+(?P<tag>\d{8})-(?P<triple>[a-z0-9_]+-[a-z0-9_]+-[a-z0-9_]+(?:-[a-z0-9_]+)?)-freethreaded-install_only_stripped\.tar\.gz$"
@@ -91,11 +95,9 @@ def _validate_https_url(url: str) -> None:
         raise ValueError(msg)
 
 
-def _fetch_text(url: str, *, headers: Optional[Mapping[str, str]] = None) -> str:
+def _fetch_text(url: str) -> str:
     _validate_https_url(url)
     req_headers = {"User-Agent": "vacpack-upstream-sync/1.0"}
-    if headers:
-        req_headers.update(headers)
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     if token and urllib.parse.urlparse(url).hostname == "api.github.com":
         req_headers["Authorization"] = f"Bearer {token}"
@@ -116,15 +118,13 @@ def _minor_key(full_version: str, *, freethreaded: bool) -> str:
 
 
 def _match_pbs_line(line: str, release_tag: str) -> Optional[tuple[str, str, str, bool]]:
-    match = _PBS_LINE_RE.match(line)
-    freethreaded = False
-    if match is not None:
-        freethreaded = bool(match.group("flavor"))
-    else:
-        match = _PBS_ALT_LINE_RE.match(line)
+    match = _PBS_ALT_LINE_RE.match(line)
+    freethreaded = True
+    if match is None:
+        match = _PBS_LINE_RE.match(line)
         if match is None:
             return None
-        freethreaded = True
+        freethreaded = False
     if match.group("tag") != release_tag:
         return None
     return match.group("full"), match.group("triple"), match.group("sha").lower(), freethreaded
@@ -181,19 +181,22 @@ def parse_pbs_sha256sums(
     return ordered_versions, ordered_hashes, advisories
 
 
+def _require_match(pattern: re.Pattern[str], value: str, label: str) -> None:
+    if not pattern.fullmatch(value):
+        msg = f"Invalid {label}: {value!r}"
+        raise ValueError(msg)
+
+
 def rewrite_targets_file(
     content: str, *, release_tag: str, default_cpython_version: str, default_minor_hashes: Mapping[str, str]
 ) -> str:
     """Rewrite ``PBS_CPYTHON_VERSION``, ``PBS_RELEASE_TAG``, and ``_pbs_pin`` digests in ``targets.py``."""
-    updated, ver_count = re.subn(
-        r'PBS_CPYTHON_VERSION: Final\[str\] = "[^"]+"',
-        f'PBS_CPYTHON_VERSION: Final[str] = "{default_cpython_version}"',
-        content,
-        count=1,
-    )
-    updated, tag_count = re.subn(
-        r'PBS_RELEASE_TAG: Final\[str\] = "[^"]+"', f'PBS_RELEASE_TAG: Final[str] = "{release_tag}"', updated, count=1
-    )
+    _require_match(_RELEASE_TAG_RE, release_tag, "release_tag")
+    _require_match(_VERSION_RE, default_cpython_version, "default_cpython_version")
+    ver_line = f'PBS_CPYTHON_VERSION: Final[str] = "{default_cpython_version}"'
+    tag_line = f'PBS_RELEASE_TAG: Final[str] = "{release_tag}"'
+    updated, ver_count = re.subn(r'PBS_CPYTHON_VERSION: Final\[str\] = "[^"]+"', lambda _m: ver_line, content, count=1)
+    updated, tag_count = re.subn(r'PBS_RELEASE_TAG: Final\[str\] = "[^"]+"', lambda _m: tag_line, updated, count=1)
     if ver_count != 1 or tag_count != 1:
         msg = "Failed to locate PBS_CPYTHON_VERSION or PBS_RELEASE_TAG in targets.py"
         raise ValueError(msg)
@@ -203,7 +206,9 @@ def rewrite_targets_file(
             msg = f"Invalid SHA-256 for {triple}: {sha!r}"
             raise ValueError(msg)
         pattern = re.compile(rf'(_pbs_pin\(\s*"{re.escape(triple)}",\s*")[0-9a-f]{{64}}("\s*\))', re.MULTILINE)
-        updated, count = pattern.subn(rf"\g<1>{sha}\g<2>", updated, count=1)
+        updated, count = pattern.subn(
+            lambda match, digest=sha: f"{match.group(1)}{digest}{match.group(2)}", updated, count=1
+        )
         if count != 1:
             msg = f"Failed to locate _pbs_pin entry for {triple} in targets.py"
             raise ValueError(msg)
@@ -216,6 +221,10 @@ def rewrite_distro_file(
     """Rewrite ``_PBS_FULL_VERSIONS`` and ``_PBS_SHA256`` tables in ``distro.py``."""
     ver_lines = ["_PBS_FULL_VERSIONS: Final[dict[str, tuple[str, str]]] = {"]
     for minor, (full, suffix) in full_versions.items():
+        _require_match(_VERSION_RE, full, f"CPython version for {minor}")
+        if suffix not in {"", "-freethreaded"}:
+            msg = f"Invalid CPython flavor suffix for {minor}: {suffix!r}"
+            raise ValueError(msg)
         ver_lines.append(f'    "{minor}": ("{full}", "{suffix}"),')
     ver_lines.append("}")
     ver_block = "\n".join(ver_lines)
@@ -231,14 +240,14 @@ def rewrite_distro_file(
 
     updated, ver_count = re.subn(
         r"_PBS_FULL_VERSIONS: Final\[dict\[str, tuple\[str, str\]\]\] = \{.*?\n\}",
-        ver_block,
+        lambda _m: ver_block,
         content,
         count=1,
         flags=re.DOTALL,
     )
     updated, sha_count = re.subn(
         r"_PBS_SHA256: Final\[dict\[tuple\[str, str\], str\]\] = \{.*?\n\}",
-        sha_block,
+        lambda _m: sha_block,
         updated,
         count=1,
         flags=re.DOTALL,
@@ -293,6 +302,22 @@ def parse_node_shasums(text: str, version: str) -> dict[str, tuple[str, str]]:
     return pins
 
 
+def _read_runtime_pins(
+    content: str, ver_const: str, pins_const: str
+) -> tuple[Optional[str], Optional[dict[str, tuple[str, str]]]]:
+    ver_match = re.search(rf'{re.escape(ver_const)}: Final\[str\] = "([^"]+)"', content)
+    pins_match = re.search(
+        rf"{re.escape(pins_const)}: Final\[dict\[str, tuple\[str, str\]\]\] = (\{{.*?\n\}})", content, flags=re.DOTALL
+    )
+    current_ver = ver_match.group(1) if ver_match is not None else None
+    current_pins: Optional[dict[str, tuple[str, str]]] = None
+    if pins_match is not None:
+        parsed = ast.literal_eval(pins_match.group(1))
+        if isinstance(parsed, dict):
+            current_pins = {str(k): (str(v[0]), str(v[1])) for k, v in parsed.items()}
+    return current_ver, current_pins
+
+
 def rewrite_runtimes_file(
     content: str,
     *,
@@ -303,54 +328,37 @@ def rewrite_runtimes_file(
 ) -> str:
     """Rewrite ``bun`` and/or ``node`` default versions and pin tables in ``runtimes.py``."""
     updated = content
-    if bun_version is not None and bun_pins is not None:
+    sections = (
+        ("BUN_DEFAULT_VERSION", "_BUN_PINS", bun_version, bun_pins),
+        ("NODE_DEFAULT_VERSION", "_NODE_PINS", node_version, node_pins),
+    )
+    for ver_const, pins_const, version, pins in sections:
+        if version is None or pins is None:
+            continue
+        _require_match(_VERSION_RE, version, ver_const)
+        ver_line = f'{ver_const}: Final[str] = "{version}"'
         updated, count = re.subn(
-            r'BUN_DEFAULT_VERSION: Final\[str\] = "[^"]+"',
-            f'BUN_DEFAULT_VERSION: Final[str] = "{bun_version}"',
-            updated,
-            count=1,
+            rf'{re.escape(ver_const)}: Final\[str\] = "[^"]+"', lambda _m, line=ver_line: line, updated, count=1
         )
         if count != 1:
-            msg = "Failed to locate BUN_DEFAULT_VERSION in runtimes.py"
+            msg = f"Failed to locate {ver_const} in runtimes.py"
             raise ValueError(msg)
-        lines = ["_BUN_PINS: Final[dict[str, tuple[str, str]]] = {"]
-        for triple, (filename, sha) in bun_pins.items():
+        lines = [f"{pins_const}: Final[dict[str, tuple[str, str]]] = {{"]
+        for triple, (filename, sha) in pins.items():
+            _require_match(_FILENAME_RE, filename, f"{pins_const} filename for {triple}")
+            _require_match(_SHA256_RE, sha, f"{pins_const} SHA-256 for {triple}")
             lines.append(f'    "{triple}": ("{filename}", "{sha}"),')
         lines.append("}")
+        pins_block = "\n".join(lines)
         updated, pcount = re.subn(
-            r"_BUN_PINS: Final\[dict\[str, tuple\[str, str\]\]\] = \{.*?\n\}",
-            "\n".join(lines),
+            rf"{re.escape(pins_const)}: Final\[dict\[str, tuple\[str, str\]\]\] = \{{.*?\n\}}",
+            lambda _m, block=pins_block: block,
             updated,
             count=1,
             flags=re.DOTALL,
         )
         if pcount != 1:
-            msg = "Failed to locate _BUN_PINS in runtimes.py"
-            raise ValueError(msg)
-
-    if node_version is not None and node_pins is not None:
-        updated, count = re.subn(
-            r'NODE_DEFAULT_VERSION: Final\[str\] = "[^"]+"',
-            f'NODE_DEFAULT_VERSION: Final[str] = "{node_version}"',
-            updated,
-            count=1,
-        )
-        if count != 1:
-            msg = "Failed to locate NODE_DEFAULT_VERSION in runtimes.py"
-            raise ValueError(msg)
-        lines = ["_NODE_PINS: Final[dict[str, tuple[str, str]]] = {"]
-        for triple, (filename, sha) in node_pins.items():
-            lines.append(f'    "{triple}": ("{filename}", "{sha}"),')
-        lines.append("}")
-        updated, pcount = re.subn(
-            r"_NODE_PINS: Final\[dict\[str, tuple\[str, str\]\]\] = \{.*?\n\}",
-            "\n".join(lines),
-            updated,
-            count=1,
-            flags=re.DOTALL,
-        )
-        if pcount != 1:
-            msg = "Failed to locate _NODE_PINS in runtimes.py"
+            msg = f"Failed to locate {pins_const} in runtimes.py"
             raise ValueError(msg)
     return updated
 
@@ -409,23 +417,17 @@ def check_linux_releases(
     return updated_state, advisories, warnings
 
 
-def _sync_pbs(
-    repo_root: Path,
-    result: SyncResult,
-    *,
-    apply: bool,
-    fetch_json: Callable[[str], object] = _fetch_json,
-    fetch_text: Callable[[str], str] = _fetch_text,
-) -> None:
-    rel = fetch_json("https://api.github.com/repos/astral-sh/python-build-standalone/releases/latest")
+def _sync_pbs(repo_root: Path, result: SyncResult, *, apply: bool) -> None:
+    rel = _fetch_json("https://api.github.com/repos/astral-sh/python-build-standalone/releases/latest")
     if not isinstance(rel, Mapping) or "tag_name" not in rel:
         msg = "Unexpected GitHub release payload for python-build-standalone"
         raise ValueError(msg)
     tag = str(rel["tag_name"]).strip()
+    _require_match(_RELEASE_TAG_RE, tag, "python-build-standalone release tag")
     if tag == PBS_RELEASE_TAG:
         return
     sums_url = f"https://github.com/astral-sh/python-build-standalone/releases/download/{tag}/SHA256SUMS"
-    full_versions, hashes, advisories = parse_pbs_sha256sums(fetch_text(sums_url), tag)
+    full_versions, hashes, advisories = parse_pbs_sha256sums(_fetch_text(sums_url), tag)
     result.pbs_tag = tag
     result.pbs_versions = {minor: full for minor, (full, _suffix) in full_versions.items()}
     result.advisories.extend(advisories)
@@ -453,37 +455,35 @@ def _sync_pbs(
             distro_path.write_text(new_distro, encoding="utf-8")
 
 
-def _sync_js_runtimes(
-    repo_root: Path,
-    result: SyncResult,
-    *,
-    apply: bool,
-    fetch_json: Callable[[str], object] = _fetch_json,
-    fetch_text: Callable[[str], str] = _fetch_text,
-) -> None:
+def _sync_js_runtimes(repo_root: Path, result: SyncResult, *, apply: bool) -> None:
     runtimes_path = repo_root / "src" / "py" / "vacpack" / "runtimes.py"
     original = runtimes_path.read_text(encoding="utf-8")
+    current_bun_ver, current_bun_pins = _read_runtime_pins(original, "BUN_DEFAULT_VERSION", "_BUN_PINS")
+    current_node_ver, current_node_pins = _read_runtime_pins(original, "NODE_DEFAULT_VERSION", "_NODE_PINS")
     bun_version: Optional[str] = None
     bun_pins: Optional[dict[str, tuple[str, str]]] = None
     node_version: Optional[str] = None
     node_pins: Optional[dict[str, tuple[str, str]]] = None
 
     try:
-        bun_rel = fetch_json("https://api.github.com/repos/oven-sh/bun/releases/latest")
+        bun_rel = _fetch_json("https://api.github.com/repos/oven-sh/bun/releases/latest")
         if isinstance(bun_rel, Mapping) and "tag_name" in bun_rel:
             raw_tag = str(bun_rel["tag_name"]).strip()
             candidate_bun = raw_tag.removeprefix("bun-v").removeprefix("v")
+            _require_match(_VERSION_RE, candidate_bun, "bun version")
             bun_url = f"https://github.com/oven-sh/bun/releases/download/{raw_tag}/SHASUMS256.txt"
-            bun_pins = parse_bun_shasums(fetch_text(bun_url))
-            bun_version = candidate_bun
-            result.bun_version = candidate_bun
+            fetched_bun_pins = parse_bun_shasums(_fetch_text(bun_url))
+            if candidate_bun != current_bun_ver or fetched_bun_pins != current_bun_pins:
+                bun_version = candidate_bun
+                bun_pins = fetched_bun_pins
+                result.bun_version = candidate_bun
         else:
             result.warnings.append("Skipped bun pin check: unexpected GitHub release payload")
     except (OSError, KeyError, ValueError, urllib.error.URLError) as exc:
         result.warnings.append(f"Skipped bun pin check: {exc}")
 
     try:
-        node_index = fetch_json("https://nodejs.org/dist/index.json")
+        node_index = _fetch_json("https://nodejs.org/dist/index.json")
         prefix = f"v{_NODE_LTS_MAJOR}."
         candidate_node = (
             next(
@@ -498,13 +498,18 @@ def _sync_js_runtimes(
             else None
         )
         if candidate_node:
+            _require_match(_VERSION_RE, candidate_node, "Node.js version")
             node_url = f"https://nodejs.org/dist/v{candidate_node}/SHASUMS256.txt"
-            node_pins = parse_node_shasums(fetch_text(node_url), candidate_node)
-            node_version = candidate_node
-            result.node_version = candidate_node
+            fetched_node_pins = parse_node_shasums(_fetch_text(node_url), candidate_node)
+            if candidate_node != current_node_ver or fetched_node_pins != current_node_pins:
+                node_version = candidate_node
+                node_pins = fetched_node_pins
+                result.node_version = candidate_node
     except (OSError, KeyError, ValueError, urllib.error.URLError) as exc:
         result.warnings.append(f"Skipped Node.js pin check: {exc}")
 
+    if bun_version is None and node_version is None:
+        return
     updated = rewrite_runtimes_file(
         original, bun_version=bun_version, bun_pins=bun_pins, node_version=node_version, node_pins=node_pins
     )

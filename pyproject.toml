@@ -18,6 +18,8 @@ keywords = [
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.9",
@@ -99,6 +101,7 @@ source-exclude = [
     "/tools/**",
     "/site/**",
     "/.cache/**",
+    "/uv.toml",
     "**/.DS_Store",
     "**/__pycache__",
 ]

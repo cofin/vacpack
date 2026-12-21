@@ -150,7 +150,7 @@ class RuntimeStager:
     @staticmethod
     def _unwrap_single_root(extract_dir: Path) -> Path:
         children = sorted(extract_dir.iterdir())
-        if len(children) == 1 and children[0].is_dir():
+        if len(children) == 1 and children[0].is_dir() and not children[0].is_symlink():
             return children[0]
         return extract_dir
 
@@ -237,7 +237,11 @@ class RuntimeStager:
         else:
             pin = cls.resolve_pin(runtime.name, target, version=runtime.version, sha256=runtime.sha256)
         archive = ArchiveExtractor.download_verified(
-            pin.url, resolved_cache / pin.filename, pin.sha256, offline=offline
+            pin.url,
+            resolved_cache / pin.filename,
+            pin.sha256,
+            offline=offline,
+            offline_hint="Pre-populate the download cache or pass --runtime-path / runtimes[].path.",
         )
         with tempfile.TemporaryDirectory(prefix=f"vacpack-rt-{runtime.name}-") as tmp:
             tmp_path = Path(tmp)

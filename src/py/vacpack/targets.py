@@ -128,9 +128,6 @@ class TargetSpec:
             msg = f"Unsupported host platform: {system_name} ({machine_name})"
             raise VacpackError(msg)
 
-        if candidate not in TARGET_SPECS:
-            msg = f"Unsupported target: {candidate}"
-            raise VacpackError(msg)
         return candidate
 
     @classmethod

@@ -6,31 +6,40 @@ from vacpack.exceptions import VacpackError
 from vacpack.targets import TARGET_ALIASES, TARGET_SPECS, guess_target, resolve_target
 
 
-def test_target_specs_cover_all_eight_targets() -> None:
+@pytest.mark.parametrize(("triple", "spec"), list(TARGET_SPECS.items()), ids=list(TARGET_SPECS.keys()))
+def test_target_specs_cover_all_eight_targets(triple: str, spec: object) -> None:
     assert len(TARGET_SPECS) == 8
-    for triple, spec in TARGET_SPECS.items():
-        assert spec.target_triple == triple
-        assert len(spec.pbs_pin.sha256) == 64
-        if spec.os_name == "windows":
-            assert spec.exe_suffix == ".exe"
-            assert spec.launcher_filename.endswith(".exe")
-            assert spec.python_relpath == "python/python.exe"
-            assert spec.site_packages_relpath_for("3.14t") == "python/Lib/site-packages"
-        else:
-            assert spec.exe_suffix == ""
-            assert spec.python_relpath == "python/bin/python3"
-            assert spec.site_packages_relpath_for("3.14t") == "python/lib/python3.14t/site-packages"
-            assert spec.site_packages_relpath_for("3.13.15") == "python/lib/python3.13/site-packages"
+    resolved = resolve_target(triple)
+    assert resolved is spec
+    assert resolved.target_triple == triple
+    assert len(resolved.pbs_pin.sha256) == 64
+    if resolved.os_name == "windows":
+        assert resolved.exe_suffix == ".exe"
+        assert resolved.launcher_filename.endswith(".exe")
+        assert resolved.python_relpath == "python/python.exe"
+        assert resolved.site_packages_relpath_for("3.14t") == "python/Lib/site-packages"
+    else:
+        assert resolved.exe_suffix == ""
+        assert resolved.python_relpath == "python/bin/python3"
+        assert resolved.site_packages_relpath_for("3.14t") == "python/lib/python3.14t/site-packages"
+        assert resolved.site_packages_relpath_for("3.13.15") == "python/lib/python3.13/site-packages"
 
 
-def test_target_aliases_and_unknown_rejection() -> None:
-    for alias, expected in TARGET_ALIASES.items():
-        assert resolve_target(alias).target_triple == expected
-    assert resolve_target("darwin-aarch64").target_triple == "aarch64-apple-darwin"
-    assert resolve_target("macos-aarch64").target_triple == "aarch64-apple-darwin"
-    assert resolve_target("linux-aarch64-musl").target_triple == "aarch64-unknown-linux-musl"
-    assert resolve_target("windows-arm64").target_triple == "aarch64-pc-windows-msvc"
+@pytest.mark.parametrize(
+    ("alias", "expected"),
+    [
+        *TARGET_ALIASES.items(),
+        ("darwin-aarch64", "aarch64-apple-darwin"),
+        ("macos-aarch64", "aarch64-apple-darwin"),
+        ("linux-aarch64-musl", "aarch64-unknown-linux-musl"),
+        ("windows-arm64", "aarch64-pc-windows-msvc"),
+    ],
+)
+def test_target_aliases(alias: str, expected: str) -> None:
+    assert resolve_target(alias).target_triple == expected
 
+
+def test_target_unknown_rejection() -> None:
     with pytest.raises(VacpackError, match="Unsupported target"):
         resolve_target("freebsd-riscv64")
 

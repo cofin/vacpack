@@ -5,11 +5,12 @@ description: "Canonical test file map, dependency boundaries, and real-artifact 
 status: stable
 tags: [testing, pytest, go-test]
 generated:
-  by: "flow/setup"
+  by: "tool:bb-setup"
   at: "2026-12-20T18:45:00Z"
 verified:
-  - by: "agent:flow-executor"
-    at: "2026-12-20T21:30:00Z"
+  - by: "agent:bb-review"
+    at: "2026-12-20T23:55:00Z"
+    commit: "5e009ad"
 sources:
   - id: test_trailer
     resource: "repo:src/py/tests/unit/test_trailer.py"
@@ -47,7 +48,7 @@ sources:
 
 <!-- truth: start -->
 - All tests exercise real files and archives in `tmp_path` or `t.TempDir()` without mocking filesystem I/O.
-- Python unit tests live under `src/py/tests/unit/` (18 test modules mirroring `src/py/vacpack/`, including `extensions/test_hatch.py`); integration tests live in `src/py/tests/integration/test_onefile_roundtrip.py`; Go tests live alongside package sources in `src/go/launcher/{main,lock,tar_extract,trailer_format}_test.go`.
+- Python unit tests live under `src/py/tests/unit/` (20 test modules mirroring `src/py/vacpack/`, including `extensions/test_hatch.py`); integration tests live in `src/py/tests/integration/test_onefile_roundtrip.py`; Go tests live alongside package sources in `src/go/launcher/{main,lock,tar_extract,trailer_format}_test.go`.
 - Use `monkeypatch.setenv` for environment-variable isolation in Python cache and target tests.
 <!-- truth: end -->
 
@@ -69,14 +70,3 @@ uv run --no-sync pytest src/py/tests/unit -q --tb=short
 uv run --no-sync pytest src/py/tests/integration -q --tb=short
 (cd src/go/launcher && go test -race -v ./...)
 ```
-
-[^test_trailer]: `src/py/tests/unit/test_trailer.py`
-[^test_targets]: `src/py/tests/unit/test_targets.py`
-[^test_cache]: `src/py/tests/unit/test_runtime_cache.py`
-[^test_config]: `src/py/tests/unit/test_config.py`
-[^test_distro]: `src/py/tests/unit/test_distro.py`
-[^test_compat]: `src/py/tests/unit/test_compat.py`
-[^test_macho]: `src/py/tests/unit/test_macho.py`
-[^test_pe]: `src/py/tests/unit/test_pe.py`
-[^test_integration]: `src/py/tests/integration/test_onefile_roundtrip.py`
-[^go_test]: `src/go/launcher/trailer_format_test.go`

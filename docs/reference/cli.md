@@ -1,6 +1,6 @@
 # CLI Reference
 
-Generated from `vacpack.cli._build_parser()`. Regenerate with:
+Generated from `CliApp.build_parser()`. Regenerate with:
 
 ```bash
 uv run --no-sync python tools/docs/generate_cli_docs.py
@@ -113,7 +113,10 @@ Advanced / Custom Provenance:
 ## `vacpack verify`
 
 ```text
-usage: vacpack verify [-h] [--extract-archive EXTRACT_ARCHIVE] [--check-signature] [--json] binary
+usage: vacpack verify [-h] [--extract-archive EXTRACT_ARCHIVE] [--check-signature] [--key KEY]
+                      [--certificate-identity CERTIFICATE_IDENTITY]
+                      [--certificate-oidc-issuer CERTIFICATE_OIDC_ISSUER] [--json]
+                      binary
 
 positional arguments:
   binary                Path to the standalone executable.
@@ -123,6 +126,14 @@ options:
   --extract-archive EXTRACT_ARCHIVE
                         Write the embedded .tar.gz archive to this path.
   --check-signature     Also verify the native or detached signature.
+  --key KEY             Public key path or URI for detached cosign .sig verification (requires
+                        --check-signature).
+  --certificate-identity CERTIFICATE_IDENTITY
+                        Expected certificate identity for keyless cosign checks (requires --check-
+                        signature).
+  --certificate-oidc-issuer CERTIFICATE_OIDC_ISSUER
+                        Expected OIDC issuer for keyless cosign verification (requires --check-
+                        signature).
   --json                Emit machine-readable JSON output.
 ```
 

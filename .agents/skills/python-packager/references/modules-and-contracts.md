@@ -7,9 +7,9 @@
 - `src/py/vacpack/config.py`: `TomlReader` (`tomllib` on 3.11+ or optional `vacpack[toml]` on 3.9–3.10), `TargetOverride`, `PythonConfig`, `AssetConfig`, `RuntimeConfig`, `SignConfig`, `PackConfig`, `PackResult`, `load_pack_config`, `load_toml_file`, `parse_glibc_version`, `format_tauri_sidecar_name`.
 - `src/py/vacpack/plugins.py` & `src/py/vacpack/packer.py`: `PackContext`, `VacpackPlugin`, `BaseVacpackPlugin`, `PluginRegistry`, `discover_plugins`, `Packer`, `pack`.
 - `src/py/vacpack/extensions/hatch.py`: `HatchBuildRunner`, `hatch_register_builder` (decorated with Hatch's `pluggy` `hatch_impl` marker; lazy-imports `hatchling` so `dependencies = []` stays zero-dep).
-- `src/py/vacpack/distro.py`: `ArchiveExtractor` (confined `.tar.gz`/`.zip`/`.tar.zst` on Python 3.9–3.15), `DistributionStager` (56 verified PBS `20260807` SHA-256 digests across `3.11`–`3.15t`, local `--python-dist`, `uv` installer with offline wheelhouse flags and bytecode compilation).
+- `src/py/vacpack/distro.py`: `ArchiveExtractor` (confined `.tar.gz`/`.zip`/`.tar.zst` on Python 3.9–3.15), `DistributionStager` (56 verified PBS `20260807` SHA-256 digests across `3.11`–`3.15t`, local `--python-build`, `uv` installer with `--wheels-dir` / offline flags and bytecode compilation).
 - `src/py/vacpack/assets.py`: `AssetStager`, `run_asset_stage` (`shell=False` build commands + confined filtered mounts).
-- `src/py/vacpack/runtimes.py`: `RuntimeStager`, `SUPPORTED_JS_RUNTIMES = ("bun", "node")` (verified Bun `v1.5.0` & Node `v22.14.0` pins; Deno excluded, custom archives via `local_path`).
+- `src/py/vacpack/runtimes.py`: `RuntimeStager`, `SUPPORTED_JS_RUNTIMES = ("bun", "node")` (verified Bun `v1.5.0` & Node `v22.14.0` pins; Deno excluded, custom archives via `RuntimeConfig.path` (`path` or `url` + `sha256`)).
 - `src/py/vacpack/elf.py` & `src/py/vacpack/compat.py`: `ElfInspector` (`extract_machine`, `extract_interp`, `extract_runpaths`, `extract_glibc_versions`, `verify_glibc_ceiling`) and `CompatibilityChecker` (ELF64, Mach-O 64-bit/fat per-slice, PE machine, host-path leak checks).
 - `src/py/vacpack/macho.py`, `src/py/vacpack/pe.py`, `src/py/vacpack/signing.py`: `MachOBinary` (`__VACPACK`/`__payload` injection before `__LINKEDIT` + pure-Python big-endian ad-hoc `LC_CODE_SIGNATURE`), `PEBinary` (`DataDirectory[4]` `pad in 0..7` + `VACPCK01` probe), `SignatureReport`, `ArtifactSigner` (`codesign`/notarytool, `signtool`/`osslsigncode`, `cosign`/`gpg`).
 - `src/py/vacpack/trailer.py` & `src/py/vacpack/bundler.py`: `LaunchConfig` (v1 + optional `path_prepend`, `extra_env`, `python_script`, `exec_relpath`, `working_dir`, `python_path`), `TrailerInfo`, `TrailerCodec` (format-aware ELF/Mach-O/PE), `OnefileBundler` (deterministic `sorted()` archiving, POSIX `0o755` exec bits, Windows symlink rejection, Mach-O/EOF assembly).
@@ -19,5 +19,5 @@
 
 - Do not add runtime dependencies to `pyproject.toml` (`dependencies = []`; only optional extras `hatch` and `toml`).
 - Use Python 3.9 stdlib `Optional[T]` and `Union[A, B]` alongside PEP 585 generic builtins (`list[str]`, `tuple[int, int]`), reserving quoted string annotations for forward references. Do not use PEP 604 `X | Y` or `"X | Y"`, `dataclass(slots=True)`, parenthesized `with`, PEP 695 `type` aliases, `from __future__ import annotations`, or inline `#` comments in `src/py/vacpack/*.py`.
-- Do not mention Go or `"stub"` in Python CLI help, Python API names, or user docs.
+- Avoid `"stub"` and Go-in-Python-land phrasing in Python CLI help, Python API names, and user guides; Go references are permitted in architecture and source-build docs covering `src/go/launcher/`.
 - Do not mock filesystem I/O in `src/py/tests/`; use real files in `tmp_path` and `monkeypatch.setenv`.

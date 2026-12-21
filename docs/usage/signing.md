@@ -24,10 +24,31 @@ Verify both the embedded `VACPCK01` trailer digest and the platform signature:
 vacpack verify --check-signature dist/myapp
 ```
 
+For detached Linux `cosign` signatures (`.sig`), pass either `--key` or both `--certificate-identity` and `--certificate-oidc-issuer`:
+
+```bash
+vacpack verify --check-signature --key cosign.pub dist/myapp
+vacpack verify --check-signature \
+  --certificate-identity https://github.com/example/app/.github/workflows/release.yml@refs/tags/v1.0.0 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  dist/myapp
+```
+
+## `SignatureReport` Contract
+
+`SignatureReport` separates signature presence from cryptographic verification:
+
+- `signed`: records whether a signature or certificate table is present.
+- `verified`: records whether a native verifier (`codesign`, `signtool`, `gpg`, or `cosign verify-blob`) cryptographically verified it.
+
+Without `--key` or certificate flags, a detached Linux `.sig` reports `signed: true, verified: false` (`static-inspect`). Off-host macOS and Windows inspection without `codesign` or `signtool` also sets `verified: false`.
+
+`vacpack verify --check-signature` exits `1` whenever `signed` or `verified` is `false`.
+
 ## Platform Details
 
-- **macOS (Mach-O)**: Assembling a macOS onefile executable automatically injects the payload into `LC_SEGMENT_64(__VACPACK)` / `section_64(__payload)` before `__LINKEDIT` and embeds a valid Apple-format ad-hoc `LC_CODE_SIGNATURE` so Apple Silicon binaries execute without `SIGKILL (137)`. Re-signing with `codesign` preserves the embedded payload.
-- **Windows (PE32+)**: Payloads and trailers sit before the Authenticode Certificate Table (`DataDirectory[4]`). Signing with `signtool` or `osslsigncode` appends the signature without invalidating trailer lookup.
-- **Linux (ELF)**: Signing produces detached `.sig` / `.asc` signatures via `cosign` or `gpg` because modifying ELF sections after assembly would invalidate the EOF trailer.
+- **macOS (Mach-O)**: Assembly places the payload in `LC_SEGMENT_64(__VACPACK)` / `section_64(__payload)` before `__LINKEDIT` and adds an Apple-format ad-hoc `LC_CODE_SIGNATURE`. Apple Silicon executes the binary without `SIGKILL (137)`. Re-signing with `codesign` preserves the payload.
+- **Windows (PE32+)**: Payloads and trailers sit before the Authenticode Certificate Table (`DataDirectory[4]`). Signing with `signtool` or `osslsigncode` appends the signature without breaking trailer lookup.
+- **Linux (ELF)**: Signing creates detached `.sig` or `.asc` signatures with `cosign` or `gpg`. Modifying ELF sections after assembly would invalidate the EOF trailer.
 
-When `Packer` runs signing during `pack()`, it recomputes `PackResult.onefile_sha256` and writes `<binary>.sha256` **after** in-place signing completes so checksum sidecars always match the final distributed binary.
+When `Packer` signs during `pack()`, it recomputes `PackResult.output_sha256` and writes `<binary>.sha256` after signing finishes. Checksum sidecars always match the final binary.

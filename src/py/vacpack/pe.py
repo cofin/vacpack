@@ -64,21 +64,14 @@ class PEBinary:
                 return candidate_end
         return cert_offset
 
-    @staticmethod
-    def is_pe64(path: Path) -> bool:
+    @classmethod
+    def is_pe64(cls, path: Path) -> bool:
         """Return ``True`` if ``path`` is a valid Windows PE32+ (64-bit) executable."""
         if not path.is_file():
             return False
+        file_size = path.stat().st_size
         with path.open("rb") as stream:
-            dos = stream.read(_PE_DOS_SIZE)
-            if len(dos) < _PE_DOS_SIZE or dos[:2] != b"MZ":
-                return False
-            pe_off = struct.unpack_from("<I", dos, 60)[0]
-            stream.seek(pe_off)
-            header = stream.read(_PE_COFF_SIZE + 2)
-        if len(header) < _PE_COFF_SIZE + 2 or header[:4] != b"PE\x00\x00":
-            return False
-        return int(struct.unpack_from("<H", header, _PE_COFF_SIZE)[0]) == _PE32_PLUS_MAGIC
+            return cls._read_security_dir(stream, file_size) is not None
 
     @classmethod
     def find_trailer_end(cls, path: Path) -> Optional[int]:

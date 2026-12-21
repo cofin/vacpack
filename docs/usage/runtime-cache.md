@@ -1,6 +1,6 @@
 # Runtime Cache Management
 
-When a single-file executable runs, the launcher extracts the embedded payload into a content-addressed directory `<cache_base>/<sha256>` and writes a `.complete` marker once extraction finishes.
+When a single-file executable runs, the launcher extracts the payload into `<cache_base>/<sha256>`. It writes a `.complete` marker when extraction finishes.
 
 ## Default Cache Locations
 
@@ -16,10 +16,10 @@ Set `<PREFIX>_RUNTIME_HOME` to override the cache directory on any platform. At 
 
 ## Inspecting and Pruning Caches
 
-Use `RuntimeCache` (`inspect_runtime_environment` / `prune_runtime_cache`) or the CLI to inspect cached versions and reclaim disk space while keeping the active `<PREFIX>_RUNTIME_HASH` intact:
+Use `RuntimeCache` (`inspect_runtime_environment` or `prune_runtime_cache`) or the CLI to inspect cached versions and reclaim disk space. Pruning keeps the active `<PREFIX>_RUNTIME_HASH` intact:
 
 ```bash
-vacpack runtime status --app-name myapp
-vacpack runtime prune --app-name myapp --dry-run
-vacpack runtime prune --app-name myapp
+vacpack runtime status --name myapp
+vacpack runtime prune --name myapp --dry-run
+vacpack runtime prune --name myapp
 ```

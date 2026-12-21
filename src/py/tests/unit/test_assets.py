@@ -1,5 +1,6 @@
 """Unit tests for build-time asset commands and filtered static bundle mounting."""
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -55,3 +56,18 @@ def test_run_asset_stage_rejects_traversal_and_failing_commands(tmp_path: Path) 
             staging_dir,
             project_root=project_root,
         )
+
+
+def test_run_asset_stage_timeout_converts_to_vacpack_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[object] = []
+
+    def _timeout_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        seen.append(kwargs.get("timeout"))
+        raise subprocess.TimeoutExpired(cmd, timeout=float(kwargs.get("timeout") or 0))
+
+    monkeypatch.setattr("vacpack.assets.subprocess.run", _timeout_run)
+    with pytest.raises(VacpackError, match="timed out"):
+        run_asset_stage(
+            AssetConfig(build_commands=(("npm", "run", "build"),)), tmp_path / "staging", project_root=tmp_path
+        )
+    assert seen == [600.0]

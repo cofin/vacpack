@@ -5,11 +5,12 @@ description: "Cross-platform binary framing (ELF, Mach-O, PE), deep module bound
 status: stable
 tags: [architecture, launcher, trailer, security, signing]
 generated:
-  by: "flow/setup"
+  by: "tool:bb-setup"
   at: "2026-12-20T18:45:00Z"
 verified:
-  - by: "agent:flow-executor"
-    at: "2026-12-20T21:30:00Z"
+  - by: "agent:bb-review"
+    at: "2026-12-20T23:55:00Z"
+    commit: "5e009ad"
 sources:
   - id: go_main
     resource: "repo:src/go/launcher/main.go::readTrailer"
@@ -63,20 +64,11 @@ flowchart LR
 
 | Module | Public Interface | Hidden Implementation | Dependency Category |
 | --- | --- | --- | --- |
-| High-Level Orchestrator | `Packer`, `pack`, `PackConfig`, `TomlReader`, `PluginRegistry`[^py_packer] | `[tool.vacpack]` loading, plugin hooks, staging pipeline, atomic `dir_output` | Local filesystem + `uv` |
+| High-Level Orchestrator | `Packer`, `pack`, `PackConfig`, `TomlReader`, `PluginRegistry`[^py_packer] | `[tool.vacpack]` loading, plugin hooks, staging pipeline, atomic `PackConfig.directory` | Local filesystem + `uv` |
 | Trailer & Containers | `TrailerCodec`, `MachOBinary`, `PEBinary`; Go `readTrailer`, `locateTrailerBounds`[^py_trailer][^py_macho][^py_pe][^go_main][^go_format] | `<8sQ32s` + `<I` framing, Mach-O `__VACPACK` + ad-hoc SuperBlob, PE `DataDirectory[4]` 0–7 pad probe | In-process |
 | Confined Tar & Locking | Go `extractTarSafely`, `withExclusiveLock`, `execProcess`[^go_extract][^go_lock] | `os.OpenRoot`, Windows reserved-name/drive/UNC checks, `flock` vs Win32 `LockFileEx` + Job Object | Local OS adapter (`*_unix.go`, `*_windows.go`) |
 
 ## Runtime Invariants
 
-- Scrubs host Python env vars, `VIRTUAL_ENV`, `LD_*`, `DYLD_*`, and `<PREFIX>_RUNTIME_*` (case-insensitively on Windows), defaults `PYTHONDONTWRITEBYTECODE=1`, prepends `path_prepend` onto `PATH`/`Path`, expands `${BUNDLE_ROOT}` in `env`, and exports `<PREFIX>_RUNTIME_DIR`.[^go_main]
-- Rejects absolute/UNC paths, `..`, drive colons, Windows reserved device names, trailing dots/spaces, escaping symlinks/hardlinks, and unsupported tar entry types during extraction.[^go_extract]
-
-[^go_main]: `src/go/launcher/main.go::readTrailer`
-[^go_format]: `src/go/launcher/trailer_format.go::locateTrailerBounds`
-[^go_extract]: `src/go/launcher/tar_extract.go::extractTarSafely`
-[^go_lock]: `src/go/launcher/lock_unix.go::withExclusiveLock`
-[^py_trailer]: `src/py/vacpack/trailer.py::TrailerCodec`
-[^py_macho]: `src/py/vacpack/macho.py::MachOBinary`
-[^py_pe]: `src/py/vacpack/pe.py::PEBinary`
-[^py_packer]: `src/py/vacpack/packer.py::Packer`
+- Scrubs host Python env vars, `VIRTUAL_ENV`, `LD_*`/`DYLD_*` prefixes, and `<PREFIX>_RUNTIME_*` (case-insensitively on Windows), defaults `PYTHONDONTWRITEBYTECODE=1`, prepends `path_prepend` onto `PATH`/`Path`, expands `${BUNDLE_ROOT}` in `env`, and exports `<PREFIX>_RUNTIME_DIR`.[^go_main]
+- Validates `python_relpath` and `extension_subdir` as safe relative paths, and rejects absolute/UNC paths, `..`, drive colons, Windows reserved device names, trailing dots/spaces, escaping symlinks/hardlinks, and unsupported tar entry types during extraction.[^go_extract]

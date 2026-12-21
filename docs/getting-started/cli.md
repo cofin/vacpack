@@ -1,6 +1,6 @@
 # CLI Overview
 
-Invoke the CLI via the installed `vacpack` console script or as a module:
+Run the CLI with the `vacpack` console script or as a Python module:
 
 ```bash
 vacpack --help
@@ -9,9 +9,9 @@ python -m vacpack --help
 
 ## Core Commands
 
-- `vacpack pack`: Bundle a local Python project (`--project .` or zero-arg inside a repo with `pyproject.toml`), PyPI package (`--package`), or wheel alongside a pinned or custom (`--python-build`) Python runtime, static assets, and optional companion runtimes into a standalone executable, `.tar.gz` archive, or unpacked directory.
-- `vacpack verify`: Verify a standalone executable's `VACPCK01` trailer and SHA-256 digest, check its native or detached signature (`--check-signature`), emit JSON (`--json`), or extract its embedded `.tar.gz` archive.
-- `vacpack sign`: Sign a standalone executable or archive using macOS `codesign` (with optional notarization), Windows `signtool`/`osslsigncode`, or Linux `cosign`/`gpg`.
-- `vacpack runtime status` / `vacpack runtime prune`: Inspect or clean extracted content-addressed runtime caches.
+- `vacpack pack`: Bundle a local project (`--project .` or zero-arg inside a repo with `pyproject.toml`), PyPI package (`--package`), or wheel with a pinned or custom (`--python-build`) Python runtime. Optionally include static assets and companion runtimes. Output can be a standalone executable, a `.tar.gz` archive, or an unpacked directory.
+- `vacpack verify`: Verify a standalone executable's `VACPCK01` trailer and SHA-256 digest, emit JSON (`--json`), or extract its embedded `.tar.gz` archive. Pass `--check-signature` to check native or detached signatures and exit non-zero when unsigned or unverified.
+- `vacpack sign`: Sign a standalone executable or archive using macOS `codesign` (with optional notarization), Windows `signtool` or `osslsigncode`, or Linux `cosign` or `gpg`.
+- `vacpack runtime status` and `vacpack runtime prune`: Inspect or clean extracted content-addressed runtime caches.
 
 See the generated [CLI Reference](../reference/cli.md) for every flag and option.

@@ -44,7 +44,7 @@ func locatePEBounds(r io.ReaderAt, fileSize int64) (int64, int64, error) {
 	defer f.Close()
 
 	oh64, ok := f.OptionalHeader.(*pe.OptionalHeader64)
-	if !ok || len(oh64.DataDirectory) <= pe.IMAGE_DIRECTORY_ENTRY_SECURITY {
+	if !ok || oh64.NumberOfRvaAndSizes <= pe.IMAGE_DIRECTORY_ENTRY_SECURITY {
 		return 0, fileSize, nil
 	}
 	secDir := oh64.DataDirectory[pe.IMAGE_DIRECTORY_ENTRY_SECURITY]

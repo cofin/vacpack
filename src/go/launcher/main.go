@@ -39,10 +39,6 @@ var baseScrubbedEnvKeys = []string{
 	"PYTHONOPTIMIZE",
 	"PYTHONBREAKPOINT",
 	"VIRTUAL_ENV",
-	"LD_LIBRARY_PATH",
-	"LD_PRELOAD",
-	"DYLD_LIBRARY_PATH",
-	"DYLD_INSERT_LIBRARIES",
 }
 
 var systemCABundles = []string{
@@ -137,11 +133,20 @@ func validateRelBundlePath(raw, fieldName string, allowEmpty bool) (string, erro
 }
 
 func (c launchConfig) normalize() (launchConfig, error) {
-	if c.AppName == "" || c.AppName == "." || c.AppName == ".." || strings.ContainsAny(c.AppName, "/\\ \t\r\n") {
+	if c.AppName == "" || c.AppName == "." || c.AppName == ".." || strings.ContainsAny(c.AppName, "/\\: \t\r\n\x00") {
 		return c, fmt.Errorf("invalid app_name %q", c.AppName)
 	}
-	if c.PythonModule == "" && c.EntryPoint == "" && c.PythonScript == "" && c.ExecRelpath == "" {
+	modeCount := 0
+	for _, m := range []string{c.PythonModule, c.EntryPoint, c.PythonScript, c.ExecRelpath} {
+		if m != "" {
+			modeCount++
+		}
+	}
+	if modeCount == 0 {
 		return c, errors.New("launch config requires at least one of python_module, entry_point, python_script, or exec_relpath")
+	}
+	if modeCount > 1 {
+		return c, errors.New("launch config accepts only one of python_module, entry_point, python_script, or exec_relpath")
 	}
 	if c.PythonModule != "" && strings.ContainsAny(c.PythonModule, " \t\r\n") {
 		return c, fmt.Errorf("invalid python_module %q", c.PythonModule)
@@ -149,8 +154,8 @@ func (c launchConfig) normalize() (launchConfig, error) {
 	if err := validateEntryPoint(c.EntryPoint); err != nil {
 		return c, err
 	}
-	if c.PythonMinor == "" {
-		return c, errors.New("missing python_minor in launch config")
+	if c.PythonMinor == "" || c.PythonMinor == "." || strings.Contains(c.PythonMinor, "..") || strings.ContainsAny(c.PythonMinor, "/\\ \t\r\n\x00") {
+		return c, fmt.Errorf("invalid python_minor %q in launch config", c.PythonMinor)
 	}
 	if c.EnvPrefix == "" {
 		c.EnvPrefix = strings.ToUpper(strings.ReplaceAll(c.AppName, "-", "_"))
@@ -163,6 +168,12 @@ func (c launchConfig) normalize() (launchConfig, error) {
 	}
 
 	var err error
+	if c.PythonRelpath, err = validateRelBundlePath(c.PythonRelpath, "python_relpath", false); err != nil {
+		return c, err
+	}
+	if c.ExtensionSubdir, err = validateRelBundlePath(c.ExtensionSubdir, "extension_subdir", false); err != nil {
+		return c, err
+	}
 	if c.PythonScript, err = validateRelBundlePath(c.PythonScript, "python_script", true); err != nil {
 		return c, err
 	}
@@ -287,8 +298,11 @@ func resolveRuntimeBase(
 		return abs, nil
 	}
 
-	if cacheDir, err := userCacheDir(); err == nil && strings.TrimSpace(cacheDir) != "" {
-		return filepath.Clean(filepath.Join(cacheDir, cfg.AppName, "runtime")), nil
+	if cacheDir, err := userCacheDir(); err == nil {
+		trimmed := strings.TrimSpace(cacheDir)
+		if trimmed != "" && filepath.IsAbs(trimmed) {
+			return filepath.Clean(filepath.Join(trimmed, cfg.AppName, "runtime")), nil
+		}
 	}
 	homeDir, err := userHomeDir()
 	if err != nil {
@@ -307,16 +321,19 @@ func pythonBinaryPath(cfg launchConfig, targetDir string) string {
 	return filepath.Join(targetDir, cfg.AppName, filepath.FromSlash(cfg.PythonRelpath))
 }
 
+func targetBinaryPath(cfg launchConfig, targetDir string) string {
+	if cfg.ExecRelpath != "" {
+		return filepath.Join(targetDir, cfg.AppName, filepath.FromSlash(cfg.ExecRelpath))
+	}
+	return pythonBinaryPath(cfg, targetDir)
+}
+
 func isCacheReady(cfg launchConfig, targetDir string) bool {
 	markerInfo, err := os.Stat(filepath.Join(targetDir, completeMarker))
 	if err != nil || !markerInfo.Mode().IsRegular() {
 		return false
 	}
-	targetBin := pythonBinaryPath(cfg, targetDir)
-	if cfg.ExecRelpath != "" {
-		targetBin = filepath.Join(targetDir, cfg.AppName, filepath.FromSlash(cfg.ExecRelpath))
-	}
-	pyInfo, err := os.Stat(targetBin)
+	pyInfo, err := os.Stat(targetBinaryPath(cfg, targetDir))
 	if err != nil {
 		return false
 	}
@@ -415,7 +432,7 @@ func ensureExtracted(exeFile io.ReaderAt, t trailer, baseDir string) (string, er
 		}
 
 		if !isCacheReady(t.Config, stagingDir) {
-			return fmt.Errorf("extracted runtime missing executable at %s", pythonBinaryPath(t.Config, targetDir))
+			return fmt.Errorf("extracted runtime missing executable at %s", targetBinaryPath(t.Config, targetDir))
 		}
 
 		if err := renameDirWithRetry(stagingDir, targetDir); err != nil {
@@ -430,14 +447,30 @@ func ensureExtracted(exeFile io.ReaderAt, t trailer, baseDir string) (string, er
 	return targetDir, nil
 }
 
+func normalizePythonMinorDir(pythonMinor string) string {
+	cleaned := strings.TrimSpace(pythonMinor)
+	freethreaded := strings.HasSuffix(cleaned, "t")
+	base := strings.TrimSuffix(cleaned, "t")
+	parts := strings.Split(base, ".")
+	minor := base
+	if len(parts) >= 2 {
+		minor = parts[0] + "." + parts[1]
+	}
+	if freethreaded {
+		return minor + "t"
+	}
+	return minor
+}
+
 func resolveDefaultSSLCertFile(cfg launchConfig, bundleRoot string, candidates []string) string {
 	for _, candidate := range candidates {
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
 			return candidate
 		}
 	}
+	pyMinor := normalizePythonMinorDir(cfg.PythonMinor)
 	bundledCandidates := []string{
-		filepath.Join(bundleRoot, "python", "lib", "python"+cfg.PythonMinor, "site-packages", "certifi", "cacert.pem"),
+		filepath.Join(bundleRoot, "python", "lib", "python"+pyMinor, "site-packages", "certifi", "cacert.pem"),
 		filepath.Join(bundleRoot, "python", "Lib", "site-packages", "certifi", "cacert.pem"),
 	}
 	for _, bundled := range bundledCandidates {
@@ -463,10 +496,6 @@ func normalizeEnvKey(key string, caseInsensitive bool) string {
 	return key
 }
 
-func buildPythonEnv(cfg launchConfig, baseEnv []string, targetDir, baseDir, hexHash, exePath string) []string {
-	return buildPythonEnvForOS(cfg, baseEnv, targetDir, baseDir, hexHash, exePath, runtime.GOOS == "windows")
-}
-
 func buildPythonEnvForOS(
 	cfg launchConfig,
 	baseEnv []string,
@@ -483,8 +512,11 @@ func buildPythonEnvForOS(
 	dirKey := cfg.envKey("RUNTIME_DIR")
 	binaryKey := cfg.envKey("RUNTIME_BINARY")
 	extKey := cfg.envKey("EXTENSION_PATH")
+	launcherOwned := make(map[string]struct{}, 5)
 	for _, k := range []string{modeKey, hashKey, baseKey, dirKey, binaryKey} {
-		scrubbed[normalizeEnvKey(k, caseInsensitive)] = struct{}{}
+		nk := normalizeEnvKey(k, caseInsensitive)
+		scrubbed[nk] = struct{}{}
+		launcherOwned[nk] = struct{}{}
 	}
 
 	bundleRoot := filepath.Join(targetDir, cfg.AppName)
@@ -507,7 +539,7 @@ func buildPythonEnvForOS(
 			continue
 		}
 		normKey := normalizeEnvKey(key, caseInsensitive)
-		if _, drop := scrubbed[normKey]; drop {
+		if _, drop := scrubbed[normKey]; drop || strings.HasPrefix(normKey, "LD_") || strings.HasPrefix(normKey, "DYLD_") {
 			continue
 		}
 		if normKey == normalizeEnvKey("PATH", caseInsensitive) && len(prependPaths) > 0 {
@@ -532,6 +564,7 @@ func buildPythonEnvForOS(
 
 	if len(prependPaths) > 0 && !pathUpdated {
 		result = append(result, "PATH="+strings.Join(prependPaths, pathListSep))
+		seen[normalizeEnvKey("PATH", caseInsensitive)] = true
 	}
 
 	if len(cfg.PythonPath) > 0 {
@@ -551,6 +584,9 @@ func buildPythonEnvForOS(
 		sort.Strings(envKeys)
 		for _, k := range envKeys {
 			normKey := normalizeEnvKey(k, caseInsensitive)
+			if _, owned := launcherOwned[normKey]; owned {
+				continue
+			}
 			if !seen[normKey] {
 				expanded := strings.ReplaceAll(cfg.Env[k], "${BUNDLE_ROOT}", bundleRoot)
 				result = append(result, k+"="+expanded)
@@ -678,7 +714,7 @@ func run() error {
 		userArgs = os.Args[1:]
 	}
 	execBin, argv := buildExecCommand(t.Config, bundleRoot, pythonBin, exePath, userArgs)
-	env := buildPythonEnv(t.Config, os.Environ(), targetDir, baseDir, hexHash, exePath)
+	env := buildPythonEnvForOS(t.Config, os.Environ(), targetDir, baseDir, hexHash, exePath, runtime.GOOS == "windows")
 	return execProcess(execBin, argv, env)
 }
 

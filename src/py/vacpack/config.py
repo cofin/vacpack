@@ -10,6 +10,7 @@ from typing import Any, ClassVar, Final, Literal, Optional, Union, cast
 
 from vacpack.exceptions import VacpackError
 from vacpack.targets import TargetSpec
+from vacpack.trailer import ENTRY_POINT_RE, validate_rel_posix
 
 __all__ = (
     "AssetConfig",
@@ -32,9 +33,6 @@ SignMode = Literal["auto", "adhoc", "sign", "none"]
 BytecodeMode = Literal["none", "checked-hash", "unchecked-hash"]
 
 _SAFE_BASENAME_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-_ENTRY_POINT_RE: Final[re.Pattern[str]] = re.compile(
-    r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$"
-)
 _WINDOWS_RESERVED_NAMES: Final[frozenset[str]] = frozenset({
     "CON",
     "PRN",
@@ -208,7 +206,7 @@ class AssetConfig:
         elif isinstance(raw_mounts, (list, tuple)):
             for item in raw_mounts:
                 if isinstance(item, str) and ":" in item:
-                    src_str, dst_str = item.split(":", 1)
+                    src_str, dst_str = item.rsplit(":", 1)
                     src_path = Path(src_str)
                     mounts.append((src_path if src_path.is_absolute() else (base_dir / src_path), dst_str))
                 else:
@@ -441,14 +439,15 @@ class PackConfig:
         return tuple(p if p.is_absolute() else (base_dir / p) for p in (Path(str(x)) for x in entries))
 
     @staticmethod
-    def _infer_project_entry_point(project_table: Mapping[str, Any], name: str) -> str:
+    def infer_project_entry_point(project_table: Mapping[str, Any], name: str) -> str:
+        """Infer a ``module:callable`` entry point from ``[project.scripts]``."""
         scripts = project_table.get("scripts")
         if isinstance(scripts, Mapping):
             target_script = scripts.get(name)
-            if isinstance(target_script, str) and _ENTRY_POINT_RE.fullmatch(target_script.strip()):
+            if isinstance(target_script, str) and ENTRY_POINT_RE.fullmatch(target_script.strip()):
                 return target_script.strip()
             for value in scripts.values():
-                if isinstance(value, str) and _ENTRY_POINT_RE.fullmatch(value.strip()):
+                if isinstance(value, str) and ENTRY_POINT_RE.fullmatch(value.strip()):
                     return value.strip()
         return ""
 
@@ -465,7 +464,7 @@ class PackConfig:
         command = str(data.get("command") or "")
         entry_point = str(data.get("entry_point") or "")
         if not entry_point and not module and not script and not command:
-            entry_point = cls._infer_project_entry_point(project_table, name)
+            entry_point = cls.infer_project_entry_point(project_table, name)
 
         bytecode = str(data.get("compile_bytecode", "none"))
         if bytecode not in {"none", "checked-hash", "unchecked-hash"}:
@@ -545,7 +544,7 @@ class PackConfig:
             extra_index_urls=tuple(str(u) for u in data.get("extra_index_urls", ())),
             wheel_platform=str(data["wheel_platform"]) if data.get("wheel_platform") else None,
             max_glibc=max_glibc,
-            target_overrides=tuple(target_overrides),
+            target_overrides=target_overrides,
         ).validated()
 
     @classmethod
@@ -581,27 +580,35 @@ class PackConfig:
 
     def validated(self) -> "PackConfig":
         """Validate required fields and mutually exclusive input modes."""
-        if not self.name or self.name in {".", ".."} or any(ch in self.name for ch in "/\\ \t\r\n"):
+        if not self.name or self.name in {".", ".."} or any(ch in self.name for ch in "/\\: \t\r\n\x00"):
             msg = f"Invalid name: {self.name!r}"
             raise VacpackError(msg)
-        if not self.entry_point and not self.module and not self.script and not self.command:
+        mode_count = sum(bool(val) for val in (self.entry_point, self.module, self.script, self.command))
+        if mode_count == 0:
             msg = "PackConfig requires at least one of entry_point, module, script, or command"
             raise VacpackError(msg)
-        if self.entry_point and not _ENTRY_POINT_RE.fullmatch(self.entry_point):
+        if mode_count > 1:
+            msg = "PackConfig accepts only one of entry_point, module, script, or command"
+            raise VacpackError(msg)
+        if self.entry_point and not ENTRY_POINT_RE.fullmatch(self.entry_point):
             msg = f"Invalid entry_point: {self.entry_point!r} (expected 'module.path:callable')"
             raise VacpackError(msg)
         if self.bundle_dir is not None and (
-            self.python.path is not None
+            self.project is not None
+            or self.python.path is not None
             or self.python.url is not None
             or self.requirements is not None
             or self.wheel is not None
             or bool(self.packages)
         ):
-            msg = "bundle_dir cannot be combined with python.path, python.url, wheel, requirements, or packages"
+            msg = (
+                "bundle_dir cannot be combined with project, python.path, python.url, wheel, requirements, or packages"
+            )
             raise VacpackError(msg)
         if self.require_hashes and self.requirements is None:
             msg = "require_hashes requires a hash-pinned requirements file"
             raise VacpackError(msg)
+        self._validate_relative_paths()
         if self.tauri_sidecar:
             _validate_tauri_basename(self.name)
         return self
@@ -623,6 +630,15 @@ class PackConfig:
     def sidecar_filename(self, target: TargetSpec) -> str:
         """Return the Tauri ``externalBin`` sidecar filename for ``self.name`` and ``target``."""
         return format_tauri_sidecar_name(self.name, target)
+
+    def _validate_relative_paths(self) -> None:
+        validate_rel_posix(self.script, "script")
+        validate_rel_posix(self.command, "command")
+        validate_rel_posix(self.working_dir, "working_dir")
+        for item in self.path_prepend:
+            validate_rel_posix(item, "path_prepend", allow_empty=False)
+        for item in self.python_path:
+            validate_rel_posix(item, "python_path", allow_empty=False)
 
 
 @dataclass(frozen=True)

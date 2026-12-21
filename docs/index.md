@@ -15,20 +15,20 @@ title: vacpack
   </p>
 </div>
 
-`vacpack` stages a pinned or local Python distribution, locked `uv` dependencies, static frontend assets, and optional companion runtimes (`bun` or `node`) into a deterministic `.tar.gz` archive and single-file executable.
+`vacpack` stages a pinned or local Python distribution, locked `uv` dependencies, static frontend assets, and optional companion runtimes (`bun` or `node`) into a reproducible `.tar.gz` archive and single-file executable.
 
 ## Key Capabilities
 
-- **Cross-platform targets**: Supports Linux (`x86_64`/`aarch64` gnu and musl), macOS (`x86_64`/`aarch64`), and Windows (`x86_64`/`aarch64`) with zero runtime dependencies (`Python 3.9–3.15`).
-- **Layered Python API & Hatch extension**: Configure via `[tool.vacpack]`, extend via `VacpackPlugin` (`vacpack.plugins` entry points), or build with `hatch build -t onefile`.
-- **Native containers & signing**: Embeds macOS payloads in Mach-O `__VACPACK`/`__payload` with ad-hoc or Developer ID signing, preserves Windows Authenticode signatures, and supports Linux `cosign`/`gpg` signing.
-- **Pure-Python compatibility checks**: Verifies ELF arch/glibc/musl, Mach-O arch/min-macOS/dylib relocatability, and Windows PE machine types before bundling.
-- **OS-standard runtime cache**: Extracts once per digest into `$XDG_CACHE_HOME`/`~/.cache`, `~/Library/Caches`, or `%LOCALAPPDATA%` with `<PREFIX>_RUNTIME_HOME` override.
+- **Cross-platform targets**: Linux (`x86_64`/`aarch64` gnu and musl), macOS (`x86_64`/`aarch64`), and Windows (`x86_64`/`aarch64`) with zero runtime dependencies on Python 3.9 to 3.15.
+- **Python API and Hatch extension**: Configure in `[tool.vacpack]`, extend with `VacpackPlugin` (`vacpack.plugins` entry points), or build with `hatch build -t onefile`.
+- **Native containers and signing**: Embeds macOS payloads in Mach-O `__VACPACK`/`__payload` with ad-hoc or Developer ID signing, preserves Windows Authenticode signatures, and supports Linux `cosign` or `gpg` signing.
+- **Pure-Python compatibility checks**: Checks ELF architecture, glibc, and musl rules, Mach-O architecture, minimum macOS, and host-path dylib leaks, and Windows PE machine types before bundling.
+- **OS-standard runtime cache**: Extracts once per digest into `$XDG_CACHE_HOME`, `~/.cache`, `~/Library/Caches`, or `%LOCALAPPDATA%` with `<PREFIX>_RUNTIME_HOME` override.
 
 ## Next Steps
 
-- [Getting Started](getting-started/index.md) — Install `vacpack` and pack your first bundle.
-- [Custom Python & Build Provenance](usage/custom-python-and-provenance.md) — Build your own CPython runtime and launcher from source for full build provenance.
-- [Binary Layout](architecture/binary-layout.md) — Understand the `VACPCK01` trailer and native container layout.
-- [Prior Art & Inspiration](architecture/prior-art.md) — See how `vacpack` builds on PyApp, Nuitka, PyInstaller, and `uv`.
-- [API & CLI Reference](reference/index.md) — Explore every public Python API and CLI subcommand.
+- [Getting Started](getting-started/index.md): Install `vacpack` and build your first bundle.
+- [Custom Python & Build Provenance](usage/custom-python-and-provenance.md): Build your own CPython runtime and launcher from source for full provenance.
+- [Binary Layout](architecture/binary-layout.md): Review the `VACPCK01` trailer and native container layout.
+- [Prior Art & Inspiration](architecture/prior-art.md): See how `vacpack` builds on PyApp, Nuitka, PyInstaller, and `uv`.
+- [API & CLI Reference](reference/index.md): Browse public Python APIs and CLI subcommands.

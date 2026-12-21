@@ -18,13 +18,25 @@ inputs:
 runs:
   using: "composite"
   steps:
+    - name: Validate Go version input (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      env:
+        GO_VERSION: ${{ inputs.go-version }}
+      run: |
+        set -euo pipefail
+        if [[ ! "${GO_VERSION}" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+          echo "Invalid go-version input: ${GO_VERSION}" >&2
+          exit 1
+        fi
+
     - name: Cache Go toolchain (Linux)
       if: runner.os == 'Linux'
       id: cache-go
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: ~/.local/go-${{ inputs.go-version }}
-        key: go-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ inputs.go-version }}
+        key: go-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ inputs.go-version }}-${{ inputs.sha256-amd64 }}-${{ inputs.sha256-arm64 }}
 
     - name: Install SHA-256-pinned Go toolchain (Linux)
       if: runner.os == 'Linux' && steps.cache-go.outputs.cache-hit != 'true'

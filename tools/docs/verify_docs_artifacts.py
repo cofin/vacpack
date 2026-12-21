@@ -3,7 +3,7 @@
 import argparse
 import sys
 import tomllib
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Optional
@@ -32,7 +32,8 @@ def _site_base_path(config_path: Path) -> str:
     if not config_path.is_file():
         return "/"
     data = tomllib.loads(config_path.read_text(encoding="utf-8"))
-    site_url = str(data.get("project", {}).get("site_url", ""))
+    project = data.get("project")
+    site_url = str(project.get("site_url", "")) if isinstance(project, Mapping) else ""
     path = urlsplit(site_url).path.strip("/")
     return f"/{path}/" if path else "/"
 

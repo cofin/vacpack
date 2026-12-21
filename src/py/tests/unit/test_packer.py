@@ -5,8 +5,10 @@ from pathlib import Path
 import pytest
 
 from tests.conftest import build_synthetic_elf64_verneed
+from tests.unit.test_macho import _build_minimal_macho64_launcher
 from vacpack.config import PackConfig, PackResult, SignConfig, TargetOverride
 from vacpack.exceptions import VacpackError
+from vacpack.macho import MachOBinary
 from vacpack.packer import pack
 from vacpack.plugins import BaseVacpackPlugin, PackContext
 from vacpack.trailer import verify_onefile_trailer
@@ -61,6 +63,8 @@ def test_packer_runs_plugin_lifecycle_and_emits_dir_archive_onefile(tmp_path: Pa
     assert events == ["configure", "before_stage", "after_stage", "after_pack:demo"]
     assert result.directory_path is not None
     assert (result.directory_path / "extra.txt").is_file()
+    assert not (staging / "marker.txt").exists()
+    assert not (staging / "extra.txt").exists()
     assert result.archive_path is not None
     assert result.archive_path.is_file()
     assert result.output_path is not None
@@ -107,7 +111,7 @@ def test_packer_honors_max_glibc_overrides_and_rejects_symlink_dir_output(tmp_pa
     symlink_dest = tmp_path / "link-out"
     symlink_dest.symlink_to(real_target)
     symlink_spec = top_level_override.with_overrides(directory=symlink_dest)
-    with pytest.raises(VacpackError, match="symlink dir_output"):
+    with pytest.raises(VacpackError, match="symlink directory"):
         pack(symlink_spec)
 
 
@@ -173,3 +177,39 @@ def test_packer_guardrails_and_warnings(tmp_path: Path) -> None:
         )
     )
     assert any("does not end with '.exe'" in w for w in win_res.warnings)
+
+    mac_launcher = tmp_path / "mac-launcher"
+    mac_launcher.write_bytes(_build_minimal_macho64_launcher())
+    mac_res = pack(
+        PackConfig(
+            name="demo",
+            module="demo.cli",
+            target="darwin-arm64",
+            bundle_dir=staging,
+            custom_launcher=mac_launcher,
+            output=tmp_path / "demo-mac",
+            verify_compat=False,
+            sign=SignConfig(mode="none"),
+            discover_plugins=False,
+        )
+    )
+    assert mac_res.output_path is not None
+    assert mac_res.signed is False
+    assert MachOBinary.has_code_signature(mac_res.output_path) is False
+
+    missing_spec = PackConfig(
+        name="demo",
+        module="demo.cli",
+        target="linux-x64",
+        bundle_dir=tmp_path / "does-not-exist",
+        custom_launcher=launcher,
+        output=tmp_path / "demo-missing",
+        discover_plugins=False,
+    )
+    with pytest.raises(VacpackError, match="Staging directory not found"):
+        pack(missing_spec, plugins=[_RecordingPlugin([])])
+
+    file_bundle = tmp_path / "not-a-dir"
+    file_bundle.write_text("file", encoding="utf-8")
+    with pytest.raises(VacpackError, match="Staging directory not found"):
+        pack(missing_spec.with_overrides(bundle_dir=file_bundle), plugins=[_RecordingPlugin([])])

@@ -1,4 +1,4 @@
-"""Generate or verify ``docs/reference/cli.md`` from ``vacpack.cli._build_parser()``."""
+"""Generate or verify ``docs/reference/cli.md`` from ``CliApp.build_parser()``."""
 
 import argparse
 import os
@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Final, Optional
 
-from vacpack.cli import _build_parser
+from vacpack.cli import CliApp
 
 __all__ = ("main", "render_cli_markdown")
 
@@ -32,17 +32,17 @@ def _format_help(parser: argparse.ArgumentParser) -> str:
 
 
 def render_cli_markdown() -> str:
-    """Render deterministic Markdown reference documentation for the vacpack CLI."""
+    """Render reproducible Markdown reference documentation for the vacpack CLI."""
     prev_columns = os.environ.get("COLUMNS")
     prev_no_color = os.environ.get("NO_COLOR")
     os.environ["COLUMNS"] = "100"
     os.environ["NO_COLOR"] = "1"
     try:
-        parser = _build_parser()
+        parser = CliApp.build_parser()
         lines = [
             "# CLI Reference",
             "",
-            "Generated from `vacpack.cli._build_parser()`. Regenerate with:",
+            "Generated from `CliApp.build_parser()`. Regenerate with:",
             "",
             "```bash",
             "uv run --no-sync python tools/docs/generate_cli_docs.py",

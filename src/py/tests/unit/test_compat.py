@@ -34,13 +34,20 @@ def _build_synthetic_pe(machine: int) -> bytes:
     return bytes(dos) + coff
 
 
-def _build_synthetic_elf_header(e_machine: int) -> bytes:
-    header = bytearray(64)
-    header[0:4] = b"\x7fELF"
-    header[4] = 2
-    header[5] = 1
-    struct.pack_into("<H", header, 18, e_machine)
-    return bytes(header)
+def _build_synthetic_elf_interp(interp: str, *, e_machine: int = 0x3E) -> bytes:
+    interp_bytes = interp.encode("ascii") + b"\x00"
+    phoff = 64
+    phentsize = 56
+    interp_off = phoff + phentsize
+    ehdr = bytearray(64)
+    ehdr[0:4] = b"\x7fELF"
+    ehdr[4] = 2
+    ehdr[5] = 1
+    struct.pack_into("<H", ehdr, 18, e_machine)
+    struct.pack_into("<Q", ehdr, 32, phoff)
+    struct.pack_into("<HH", ehdr, 54, phentsize, 1)
+    phdr = struct.pack("<IIQQQQQQ", 3, 4, interp_off, interp_off, interp_off, len(interp_bytes), len(interp_bytes), 1)
+    return bytes(ehdr + phdr + interp_bytes)
 
 
 def test_compat_checks_linux_elf_arch_and_glibc(tmp_path: Path) -> None:
@@ -52,7 +59,7 @@ def test_compat_checks_linux_elf_arch_and_glibc(tmp_path: Path) -> None:
 
     bad_arch = tmp_path / "bad_arch"
     bad_arch.mkdir()
-    (bad_arch / "arm.so").write_bytes(_build_synthetic_elf_header(0xB7))
+    (bad_arch / "arm.so").write_bytes(build_synthetic_elf64_verneed([], e_machine=0xB7))
     with pytest.raises(VacpackError, match="ELF arch aarch64 does not match target x86_64"):
         verify_staged_compat(bad_arch, linux_x64)
 
@@ -62,6 +69,19 @@ def test_compat_checks_linux_elf_arch_and_glibc(tmp_path: Path) -> None:
     with pytest.raises(VacpackError, match=r"GLIBC 2\.34"):
         verify_staged_compat(bad_glibc, linux_x64)
     assert verify_staged_compat(bad_glibc, linux_x64, max_glibc=(2, 34)) == []
+
+    musl_x64 = TargetSpec.resolve("linux-x64-musl")
+    musl_with_glibc = tmp_path / "musl_with_glibc"
+    musl_with_glibc.mkdir()
+    (musl_with_glibc / "ext.so").write_bytes(build_synthetic_elf64_verneed(["GLIBC_2.17"]))
+    with pytest.raises(VacpackError, match="musl"):
+        verify_staged_compat(musl_with_glibc, musl_x64)
+
+    gnu_with_musl = tmp_path / "gnu_with_musl"
+    gnu_with_musl.mkdir()
+    (gnu_with_musl / "app").write_bytes(_build_synthetic_elf_interp("/lib/ld-musl-x86_64.so.1"))
+    with pytest.raises(VacpackError, match="musl"):
+        verify_staged_compat(gnu_with_musl, linux_x64)
 
 
 def test_compat_checks_darwin_macho_and_host_dylib_leaks(tmp_path: Path) -> None:
@@ -83,7 +103,7 @@ def test_compat_checks_darwin_macho_and_host_dylib_leaks(tmp_path: Path) -> None
 
     wrong_os = tmp_path / "wrong_os_darwin"
     wrong_os.mkdir()
-    (wrong_os / "linux.so").write_bytes(_build_synthetic_elf_header(0xB7))
+    (wrong_os / "linux.so").write_bytes(build_synthetic_elf64_verneed([], e_machine=0xB7))
     with pytest.raises(VacpackError, match="non-Mach-O native binary"):
         verify_staged_compat(wrong_os, darwin_arm64)
 

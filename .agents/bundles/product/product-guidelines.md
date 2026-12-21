@@ -5,12 +5,12 @@ description: "Design principles, deep module boundaries, public-interface TDD, A
 status: stable
 tags: [guidelines, architecture, style]
 generated:
-  by: "flow/setup"
+  by: "tool:bb-setup"
   at: "2026-12-20T18:45:00Z"
 verified:
-  - by: "agent:flow-setup"
-    at: "2026-12-20T18:45:00Z"
-    commit: "9305321"
+  - by: "agent:bb-review"
+    at: "2026-12-20T23:55:00Z"
+    commit: "5e009ad"
 sources:
   - id: pyproject
     resource: "repo:pyproject.toml"
@@ -46,7 +46,3 @@ sources:
 - **ADR filter**: Record a decision under `knowledge/decisions/` only when it is hard to reverse, surprising without context, and involves a genuine trade-off.
 - **First-time reader prose**: Write present-tense, standalone documentation with Google-style docstrings, Python 3.9-safe PEP 585 + `Optional`/`Union` types (zero `from __future__ import annotations`), no inline `#` comments in `src/py/vacpack/*.py`, `[k/N files documented]` coverage in specs, and `4-6` node conceptual diagrams in `docs/`.
 - **Conventional commits**: Use `<type>(<scope>): <summary>` on feature/fix branches; never commit directly to `main`.
-
-[^pyproject]: `pyproject.toml`
-[^trailer]: `src/py/vacpack/trailer.py`
-[^pkg_init]: `src/py/vacpack/__init__.py`

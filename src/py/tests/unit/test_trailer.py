@@ -68,9 +68,23 @@ def test_verify_rejects_missing_magic(tmp_path: Path) -> None:
         verify_onefile_trailer(bad)
 
 
-def test_launch_config_rejects_invalid_app_name() -> None:
-    with pytest.raises(VacpackIntegrityError, match="Invalid app_name"):
-        LaunchConfig(app_name="bad/name", python_module="app").normalized()
+@pytest.mark.parametrize(
+    ("cfg", "match"),
+    [
+        (LaunchConfig(app_name="bad/name", python_module="app"), "Invalid app_name"),
+        (LaunchConfig(app_name="bad:name", python_module="app"), "Invalid app_name"),
+        (LaunchConfig(app_name="bad\x00name", python_module="app"), "Invalid app_name"),
+        (LaunchConfig(app_name="app", python_module="app", entry_point="app:main"), "accepts only one"),
+        (LaunchConfig(app_name="app", python_module="app", python_minor="../3.13"), "Invalid python_minor"),
+        (LaunchConfig(app_name="app", python_module="app", python_minor="3.13/bin"), "Invalid python_minor"),
+        (LaunchConfig(app_name="app", python_module="app", python_minor="3.13 1"), "Invalid python_minor"),
+        (LaunchConfig(app_name="app", python_module="app", python_relpath="../python"), "python_relpath"),
+        (LaunchConfig(app_name="app", python_module="app", extension_subdir="/abs/ext"), "extension_subdir"),
+    ],
+)
+def test_launch_config_rejects_invalid_fields(cfg: LaunchConfig, match: str) -> None:
+    with pytest.raises(VacpackIntegrityError, match=match):
+        cfg.normalized()
 
 
 def test_launch_config_v1_ext_fields_and_legacy_compat() -> None:

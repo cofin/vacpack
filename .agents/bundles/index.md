@@ -14,6 +14,7 @@ description: "OKF v0.3 bundle covering vacpack product definition, launcher arch
   - [Tech Stack](product/tech-stack.md)
 - [Knowledge](knowledge/index.md) — Verified workflow, architecture, domain, pattern, testing, gotcha, and decision references
   - [Development Workflow](knowledge/workflow.md)
+  - [Branding & Minimal README Conventions](knowledge/branding-and-readme-conventions.md)
   - [Launcher & Trailer Architecture](knowledge/architecture/launcher-and-trailer.md)
   - [Packaging & Runtime Domain](knowledge/domains/packaging-and-runtime.md)
   - [Python & Go Implementation Conventions](knowledge/patterns/python-and-go-conventions.md)

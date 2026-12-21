@@ -5,12 +5,12 @@ description: "Embed launch metadata in a self-describing trailer appended to a r
 status: stable
 tags: [decision, adr, trailer, launcher]
 generated:
-  by: "flow/setup"
+  by: "tool:bb-setup"
   at: "2026-12-20T18:45:00Z"
 verified:
-  - by: "agent:flow-setup"
-    at: "2026-12-20T18:45:00Z"
-    commit: "9305321"
+  - by: "agent:bb-review"
+    at: "2026-12-20T23:55:00Z"
+    commit: "5e009ad"
 sources:
   - id: readme
     resource: "repo:README.md"
@@ -54,8 +54,3 @@ Packaging standalone Python executables typically requires compiling a native la
 - **Per-app Go/Rust compilation at package time**: Rejected because it forces every downstream CI and developer machine to install and pin a native compiler toolchain.
 - **Compile-time `-ldflags -X` constants**: Rejected because baking `app_name` or `python_module` into the stub prevents reusing one prebuilt stub across applications.
 - **Custom ELF sections for payload embedding**: Rejected because ELF section rewriting complicates pure-Python assembly and breaks direct byte-identical `.tar.gz` appending.
-
-[^readme]: `README.md`
-[^py_trailer]: `src/py/vacpack/trailer.py::encode_trailer`
-[^go_trailer]: `src/go/launcher/main.go::readTrailer`
-[^gomod]: `src/go/launcher/go.mod`

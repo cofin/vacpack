@@ -4,11 +4,14 @@ import fnmatch
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Final
 
 from vacpack.config import AssetConfig
 from vacpack.exceptions import VacpackError, VacpackIntegrityError
 
 __all__ = ("AssetStager", "run_asset_stage")
+
+_DEFAULT_BUILD_TIMEOUT_SECS: Final[float] = 600.0
 
 
 class AssetStager:
@@ -99,7 +102,18 @@ class AssetStager:
         for cmd in assets.build_commands:
             if not cmd:
                 continue
-            proc = subprocess.run(list(cmd), cwd=str(cwd), capture_output=True, text=True, check=False)
+            try:
+                proc = subprocess.run(
+                    list(cmd),
+                    cwd=str(cwd),
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=_DEFAULT_BUILD_TIMEOUT_SECS,
+                )
+            except subprocess.TimeoutExpired as exc:
+                msg = f"Asset build command timed out after {_DEFAULT_BUILD_TIMEOUT_SECS:.0f}s ({' '.join(cmd)})"
+                raise VacpackError(msg) from exc
             if proc.returncode != 0:
                 snippet = (proc.stderr or proc.stdout or "").strip()
                 msg = f"Asset build command failed ({' '.join(cmd)}): {snippet}"

@@ -5,11 +5,12 @@ description: "Shared entity glossary, 8-target pins, OS-standard runtime CAS lay
 status: stable
 tags: [domain, glossary, invariants, runtime-cache, targets]
 generated:
-  by: "flow/setup"
+  by: "tool:bb-setup"
   at: "2026-12-20T18:45:00Z"
 verified:
-  - by: "agent:flow-executor"
-    at: "2026-12-20T21:30:00Z"
+  - by: "agent:bb-review"
+    at: "2026-12-20T23:55:00Z"
+    commit: "5e009ad"
 sources:
   - id: py_launch
     resource: "repo:src/py/vacpack/trailer.py::LaunchConfig"
@@ -52,11 +53,3 @@ sources:
 | Runtime CAS Layout | Base dir resolved from `<PREFIX>_RUNTIME_HOME` (expands `~`, `~/`, `~\`) or OS user cache dir (`RuntimeCache.default_base` / `os.UserCacheDir`). Contains `<64-hex-sha256>/`, `<64-hex-sha256>.lock`, `.complete`, and `.extract-<sha256>-*`. | [^py_cache][^go_base] |
 | `RuntimeMode` & Env Keys | Modes: `onefile`, `relocatable-archive`, `venv-or-system`. Launcher injects `<PREFIX>_RUNTIME_{MODE,HASH,BASE,DIR,BINARY}`, `PYTHONDONTWRITEBYTECODE=1`, default `SSL_CERT_FILE` (POSIX & Windows `certifi`), and `<PREFIX>_EXTENSION_PATH`. | [^py_cache][^go_base] |
 | Error Hierarchy | `VacpackError(RuntimeError)` for packaging/staging/signing/target failures; `VacpackIntegrityError(VacpackError)` for digest, magic, path-escape, or config validation failures. | [^py_errors][^py_cli] |
-
-[^py_launch]: `src/py/vacpack/trailer.py::LaunchConfig`
-[^go_launch]: `src/go/launcher/main.go::launchConfig`
-[^py_targets]: `src/py/vacpack/targets.py::TargetSpec`
-[^py_cache]: `src/py/vacpack/runtime_cache.py::RuntimeCache`
-[^go_base]: `src/go/launcher/main.go::resolveRuntimeBase`
-[^py_errors]: `src/py/vacpack/exceptions.py::VacpackIntegrityError`
-[^py_cli]: `src/py/vacpack/cli.py::CliApp`

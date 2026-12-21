@@ -2,6 +2,7 @@
 
 import re
 import struct
+from io import BufferedReader
 from pathlib import Path
 from typing import Final, Optional
 
@@ -55,38 +56,46 @@ class ElfInspector:
         return None
 
     @staticmethod
-    def _parse_sections(data: bytes, endian: str) -> list[tuple[int, int, int, int, int]]:
-        e_shoff: int = struct.unpack_from(f"{endian}Q", data, 40)[0]
-        e_shentsize, e_shnum = struct.unpack_from(f"{endian}HH", data, 58)
-        if e_shoff == 0 or e_shentsize < _ELF64_SHDR_MIN_SIZE or e_shnum == 0:
+    def _read_slice(stream: BufferedReader, offset: int, size: int, file_size: int) -> bytes:
+        if offset < 0 or size <= 0 or offset >= file_size:
+            return b""
+        stream.seek(offset)
+        return stream.read(min(size, file_size - offset))
+
+    @classmethod
+    def _read_sections(
+        cls, stream: BufferedReader, header: bytes, endian: str, file_size: int
+    ) -> list[tuple[int, int, int, int, int]]:
+        e_shoff: int = struct.unpack_from(f"{endian}Q", header, 40)[0]
+        e_shentsize, e_shnum = struct.unpack_from(f"{endian}HH", header, 58)
+        if e_shoff == 0 or e_shentsize < _ELF64_SHDR_MIN_SIZE or e_shnum == 0 or e_shoff >= file_size:
             return []
+        table = cls._read_slice(stream, e_shoff, e_shentsize * e_shnum, file_size)
         sections: list[tuple[int, int, int, int, int]] = []
         for idx in range(e_shnum):
-            off = e_shoff + idx * e_shentsize
-            if off + _ELF64_SHDR_MIN_SIZE > len(data):
+            off = idx * e_shentsize
+            if off + _ELF64_SHDR_MIN_SIZE > len(table):
                 break
-            sh_type = struct.unpack_from(f"{endian}I", data, off + 4)[0]
-            sh_offset, sh_size = struct.unpack_from(f"{endian}QQ", data, off + 24)
-            sh_link, sh_info = struct.unpack_from(f"{endian}II", data, off + 40)
+            sh_type = struct.unpack_from(f"{endian}I", table, off + 4)[0]
+            sh_offset, sh_size = struct.unpack_from(f"{endian}QQ", table, off + 24)
+            sh_link, sh_info = struct.unpack_from(f"{endian}II", table, off + 40)
             sections.append((sh_type, sh_offset, sh_size, sh_link, sh_info))
         return sections
 
     @classmethod
-    def _parse_verneed(
-        cls, data: bytes, endian: str, sh_offset: int, sh_size: int, sh_info: int, strtab: bytes
-    ) -> set[tuple[int, int]]:
+    def _parse_verneed(cls, verneed_data: bytes, endian: str, sh_info: int, strtab: bytes) -> set[tuple[int, int]]:
         versions: set[tuple[int, int]] = set()
-        vn_pos = sh_offset
-        vn_end = min(sh_offset + sh_size, len(data))
+        vn_pos = 0
+        vn_end = len(verneed_data)
         for _ in range(sh_info):
             if vn_pos + 16 > vn_end:
                 break
-            _, vn_cnt, _, vn_aux, vn_next = struct.unpack_from(f"{endian}HHIII", data, vn_pos)
+            _, vn_cnt, _, vn_aux, vn_next = struct.unpack_from(f"{endian}HHIII", verneed_data, vn_pos)
             vna_pos = vn_pos + vn_aux
             for _ in range(vn_cnt):
                 if vna_pos + 16 > vn_end:
                     break
-                _, _, _, vna_name, vna_next = struct.unpack_from(f"{endian}IHHII", data, vna_pos)
+                _, _, _, vna_name, vna_next = struct.unpack_from(f"{endian}IHHII", verneed_data, vna_pos)
                 match = _GLIBC_VERSION_RE.match(cls._read_c_string(strtab, vna_name))
                 if match:
                     versions.add((int(match.group(1)), int(match.group(2))))
@@ -111,70 +120,82 @@ class ElfInspector:
     @classmethod
     def extract_interp(cls, path: Path) -> Optional[str]:
         """Return the ELF64 ``PT_INTERP`` loader path (for example musl vs glibc) or ``None``."""
-        data = path.read_bytes()
-        endian = cls._detect_endian(data)
-        if endian is None:
+        if not path.is_file():
             return None
-        e_phoff: int = struct.unpack_from(f"{endian}Q", data, 32)[0]
-        e_phentsize, e_phnum = struct.unpack_from(f"{endian}HH", data, 54)
-        if e_phoff == 0 or e_phentsize < _ELF64_PHDR_MIN_SIZE or e_phnum == 0:
-            return None
-        for idx in range(e_phnum):
-            off = e_phoff + idx * e_phentsize
-            if off + _ELF64_PHDR_MIN_SIZE > len(data):
-                break
-            p_type: int = struct.unpack_from(f"{endian}I", data, off)[0]
-            if p_type != _PT_INTERP:
-                continue
-            p_offset: int = struct.unpack_from(f"{endian}Q", data, off + 8)[0]
-            p_filesz: int = struct.unpack_from(f"{endian}Q", data, off + 32)[0]
-            raw = data[p_offset : p_offset + p_filesz]
-            return raw.split(b"\x00", 1)[0].decode("ascii", errors="ignore")
+        file_size = path.stat().st_size
+        with path.open("rb") as stream:
+            header = stream.read(_ELF64_HEADER_SIZE)
+            endian = cls._detect_endian(header)
+            if endian is None:
+                return None
+            e_phoff: int = struct.unpack_from(f"{endian}Q", header, 32)[0]
+            e_phentsize, e_phnum = struct.unpack_from(f"{endian}HH", header, 54)
+            if e_phoff == 0 or e_phentsize < _ELF64_PHDR_MIN_SIZE or e_phnum == 0:
+                return None
+            ph_table = cls._read_slice(stream, e_phoff, e_phentsize * e_phnum, file_size)
+            for idx in range(e_phnum):
+                off = idx * e_phentsize
+                if off + _ELF64_PHDR_MIN_SIZE > len(ph_table):
+                    break
+                if struct.unpack_from(f"{endian}I", ph_table, off)[0] != _PT_INTERP:
+                    continue
+                p_offset: int = struct.unpack_from(f"{endian}Q", ph_table, off + 8)[0]
+                p_filesz: int = struct.unpack_from(f"{endian}Q", ph_table, off + 32)[0]
+                raw = cls._read_slice(stream, p_offset, p_filesz, file_size)
+                return raw.split(b"\x00", 1)[0].decode("ascii", errors="ignore")
         return None
 
     @classmethod
     def extract_runpaths(cls, path: Path) -> list[str]:
         """Return ``DT_RUNPATH`` and ``DT_RPATH`` entries from an ELF64 binary."""
-        data = path.read_bytes()
-        endian = cls._detect_endian(data)
-        if endian is None:
+        if not path.is_file():
             return []
-        sections = cls._parse_sections(data, endian)
-        runpaths: list[str] = []
-        for sh_type, sh_offset, sh_size, sh_link, _ in sections:
-            if sh_type != _SHT_DYNAMIC or sh_link >= len(sections):
-                continue
-            _, str_off, str_size, _, _ = sections[sh_link]
-            strtab = data[str_off : str_off + str_size]
-            pos = sh_offset
-            end = min(sh_offset + sh_size, len(data))
-            while pos + 16 <= end:
-                d_tag, d_val = struct.unpack_from(f"{endian}qQ", data, pos)
-                pos += 16
-                if d_tag == 0:
-                    break
-                if d_tag in {_DT_RPATH, _DT_RUNPATH}:
-                    value = cls._read_c_string(strtab, d_val)
-                    if value:
-                        runpaths.extend(part for part in value.split(":") if part)
+        file_size = path.stat().st_size
+        with path.open("rb") as stream:
+            header = stream.read(_ELF64_HEADER_SIZE)
+            endian = cls._detect_endian(header)
+            if endian is None:
+                return []
+            sections = cls._read_sections(stream, header, endian, file_size)
+            runpaths: list[str] = []
+            for sh_type, sh_offset, sh_size, sh_link, _ in sections:
+                if sh_type != _SHT_DYNAMIC or sh_link >= len(sections):
+                    continue
+                _, str_off, str_size, _, _ = sections[sh_link]
+                strtab = cls._read_slice(stream, str_off, str_size, file_size)
+                dyn_data = cls._read_slice(stream, sh_offset, sh_size, file_size)
+                pos = 0
+                while pos + 16 <= len(dyn_data):
+                    d_tag, d_val = struct.unpack_from(f"{endian}qQ", dyn_data, pos)
+                    pos += 16
+                    if d_tag == 0:
+                        break
+                    if d_tag in {_DT_RPATH, _DT_RUNPATH}:
+                        value = cls._read_c_string(strtab, d_val)
+                        if value:
+                            runpaths.extend(part for part in value.split(":") if part)
         return runpaths
 
     @classmethod
     def extract_glibc_versions(cls, path: Path) -> set[tuple[int, int]]:
         """Return all ``GLIBC_(major, minor)`` symbol versions referenced by an ELF64 binary."""
-        data = path.read_bytes()
-        endian = cls._detect_endian(data)
-        if endian is None:
+        if not path.is_file():
             return set()
-
-        sections = cls._parse_sections(data, endian)
-        versions: set[tuple[int, int]] = set()
-        for sh_type, sh_offset, sh_size, sh_link, sh_info in sections:
-            if sh_type != _SHT_GNU_VERNEED or sh_link >= len(sections):
-                continue
-            _, str_off, str_size, _, _ = sections[sh_link]
-            strtab = data[str_off : str_off + str_size]
-            versions.update(cls._parse_verneed(data, endian, sh_offset, sh_size, sh_info, strtab))
+        file_size = path.stat().st_size
+        with path.open("rb") as stream:
+            header = stream.read(_ELF64_HEADER_SIZE)
+            endian = cls._detect_endian(header)
+            if endian is None:
+                return set()
+            sections = cls._read_sections(stream, header, endian, file_size)
+            versions: set[tuple[int, int]] = set()
+            for sh_type, sh_offset, sh_size, sh_link, sh_info in sections:
+                if sh_type != _SHT_GNU_VERNEED or sh_link >= len(sections):
+                    continue
+                _, str_off, str_size, _, _ = sections[sh_link]
+                strtab = cls._read_slice(stream, str_off, str_size, file_size)
+                verneed_data = cls._read_slice(stream, sh_offset, sh_size, file_size)
+                versions.update(cls._parse_verneed(verneed_data, endian, sh_info, strtab))
         return versions
 
     @classmethod

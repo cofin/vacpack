@@ -21,12 +21,12 @@ const (
 )
 
 var (
-	modKernel32              = syscall.NewLazyDLL("kernel32.dll")
-	procLockFileEx           = modKernel32.NewProc("LockFileEx")
-	procUnlockFileEx         = modKernel32.NewProc("UnlockFileEx")
-	procCreateJobObjectW     = modKernel32.NewProc("CreateJobObjectW")
-	procSetInfoJobObject     = modKernel32.NewProc("SetInformationJobObject")
-	procAssignProcessToJob   = modKernel32.NewProc("AssignProcessToJobObject")
+	modKernel32            = syscall.NewLazyDLL("kernel32.dll")
+	procLockFileEx         = modKernel32.NewProc("LockFileEx")
+	procUnlockFileEx       = modKernel32.NewProc("UnlockFileEx")
+	procCreateJobObjectW   = modKernel32.NewProc("CreateJobObjectW")
+	procSetInfoJobObject   = modKernel32.NewProc("SetInformationJobObject")
+	procAssignProcessToJob = modKernel32.NewProc("AssignProcessToJobObject")
 )
 
 type jobObjectBasicLimitInfo struct {
@@ -159,10 +159,7 @@ func execProcess(binary string, argv []string, env []string) error {
 			select {
 			case <-done:
 				return
-			case sig := <-sigCh:
-				if cmd.Process != nil {
-					_ = cmd.Process.Signal(sig)
-				}
+			case <-sigCh:
 			}
 		}
 	}()

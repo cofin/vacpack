@@ -9,7 +9,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Final, Optional, cast
+from typing import Any, Final, Optional, TextIO, cast
 
 from vacpack.config import (
     AssetConfig,
@@ -202,6 +202,21 @@ class CliApp:
             "--check-signature", action="store_true", help="Also verify the native or detached signature."
         )
         verify_cmd.add_argument(
+            "--key",
+            default=None,
+            help="Public key path or URI for detached cosign .sig verification (requires --check-signature).",
+        )
+        verify_cmd.add_argument(
+            "--certificate-identity",
+            default=None,
+            help="Expected certificate identity for keyless cosign checks (requires --check-signature).",
+        )
+        verify_cmd.add_argument(
+            "--certificate-oidc-issuer",
+            default=None,
+            help="Expected OIDC issuer for keyless cosign verification (requires --check-signature).",
+        )
+        verify_cmd.add_argument(
             "--json", dest="as_json", action="store_true", help="Emit machine-readable JSON output."
         )
 
@@ -248,10 +263,7 @@ class CliApp:
         pyproject = project_dir / "pyproject.toml"
         if not pyproject.is_file():
             return {}, False
-        try:
-            raw = TomlReader.load(pyproject)
-        except VacpackError:
-            return {}, False
+        raw = TomlReader.load(pyproject)
         project_table = raw.get("project")
         tool_table = raw.get("tool")
         has_vacpack = isinstance(tool_table, Mapping) and isinstance(tool_table.get("vacpack"), Mapping)
@@ -287,115 +299,101 @@ class CliApp:
             return None, Path.cwd()
         return None, None
 
+    @staticmethod
+    def _resolve_entrypoints(
+        args: argparse.Namespace,
+        base_spec: Optional[PackConfig],
+        project_table: Mapping[str, Any],
+        packages: Sequence[str],
+        name: str,
+    ) -> tuple[str, str, str, str]:
+        if any(val is not None for val in (args.entry_point, args.module, args.script, args.exec_command)):
+            entry_point = args.entry_point or ""
+            module = args.module or ""
+            script = args.script or ""
+            command = args.exec_command or ""
+        else:
+            entry_point = base_spec.entry_point if base_spec else ""
+            module = base_spec.module if base_spec else ""
+            script = base_spec.script if base_spec else ""
+            command = base_spec.command if base_spec else ""
+
+        if not entry_point and not module and not script and not command:
+            if project_table and name:
+                entry_point = PackConfig.infer_project_entry_point(project_table, name)
+            if not entry_point and packages and name:
+                module = name.replace("-", "_")
+        return entry_point, module, script, command
+
     @classmethod
     def _spec_from_pack_args(cls, args: argparse.Namespace) -> PackConfig:
         base_spec, auto_project = cls._resolve_base_and_project(args)
         packages = tuple(args.package) if args.package else (base_spec.packages if base_spec else ())
         project_dir = auto_project if auto_project is not None else (base_spec.project if base_spec else None)
+        if args.bundle_dir is not None and args.project is None:
+            project_dir = None
         project_table, _ = cls._read_project_toml(project_dir)
 
         name = args.name or (base_spec.name if base_spec else "") or cls._infer_name(packages, project_table)
-        entry_point = args.entry_point if args.entry_point is not None else (base_spec.entry_point if base_spec else "")
-        module = args.module if args.module is not None else (base_spec.module if base_spec else "")
-        script = args.script if args.script is not None else (base_spec.script if base_spec else "")
-        command = args.exec_command if args.exec_command is not None else (base_spec.command if base_spec else "")
-
-        if not entry_point and not module and not script and not command:
-            if project_table and name:
-                entry_point = PackConfig._infer_project_entry_point(project_table, name)  # noqa: SLF001
-            if not entry_point and packages and name:
-                module = name.replace("-", "_")
-
-        base_py = base_spec.python if base_spec else PythonConfig()
-        py_spec = PythonConfig(
-            version=args.python_version or base_py.version,
-            path=args.python_build if args.python_build is not None else base_py.path,
-            url=args.python_url if args.python_url is not None else base_py.url,
-            sha256=args.python_sha256 if args.python_sha256 is not None else base_py.sha256,
-            cache_dir=base_py.cache_dir,
-            refresh=base_py.refresh,
-        )
-        cli_runtimes = cls._parse_runtimes(args.runtime, args.runtime_path)
-        merged_runtimes = cli_runtimes or (base_spec.runtimes if base_spec else ())
-        merged_assets = cls._parse_assets(args.assets_cmd, args.assets_mount, base_spec.assets if base_spec else None)
-        max_glibc = (
-            parse_glibc_version(args.max_glibc) if args.max_glibc else (base_spec.max_glibc if base_spec else None)
-        )
-        bytecode = cast(
-            "BytecodeMode",
-            args.compile_bytecode
-            if args.compile_bytecode is not None
-            else (base_spec.compile_bytecode if base_spec else "none"),
-        )
-        if base_spec is not None:
-            return base_spec.with_overrides(
-                name=name,
-                entry_point=entry_point,
-                module=module,
-                script=script,
-                command=command,
-                target=args.target if args.target is not None else base_spec.target,
-                bundle_dir=args.bundle_dir if args.bundle_dir is not None else base_spec.bundle_dir,
-                project=project_dir,
-                wheel=args.wheel if args.wheel is not None else base_spec.wheel,
-                requirements=args.requirements if args.requirements is not None else base_spec.requirements,
-                packages=packages,
-                python=py_spec,
-                assets=merged_assets,
-                runtimes=merged_runtimes,
-                directory=args.directory if args.directory is not None else base_spec.directory,
-                archive=args.archive if args.archive is not None else base_spec.archive,
-                output=args.output if args.output is not None else base_spec.output,
-                custom_launcher=args.custom_launcher if args.custom_launcher is not None else base_spec.custom_launcher,
-                env_prefix=args.env_prefix if args.env_prefix is not None else base_spec.env_prefix,
-                verify_compat=not args.skip_compat_check if args.skip_compat_check else base_spec.verify_compat,
-                tauri_sidecar=args.tauri_sidecar or base_spec.tauri_sidecar,
-                wheels_dir=tuple(args.wheels_dir) if args.wheels_dir else base_spec.wheels_dir,
-                offline=args.offline or base_spec.offline,
-                no_pypi=args.no_pypi or base_spec.no_pypi,
-                require_hashes=args.require_hashes or base_spec.require_hashes,
-                compile_bytecode=bytecode,
-                wheel_platform=args.wheel_platform if args.wheel_platform is not None else base_spec.wheel_platform,
-                max_glibc=max_glibc,
-            )
-
-        if not name:
+        if base_spec is None and not name:
             msg = "Missing --name (or provide --project / --package / --config pyproject.toml)"
             raise VacpackError(msg)
-        return PackConfig(
+        base = base_spec if base_spec is not None else PackConfig(name=name)
+        entry_point, module, script, command = cls._resolve_entrypoints(args, base_spec, project_table, packages, name)
+
+        py_spec = PythonConfig(
+            version=args.python_version or base.python.version,
+            path=args.python_build if args.python_build is not None else base.python.path,
+            url=args.python_url if args.python_url is not None else base.python.url,
+            sha256=args.python_sha256 if args.python_sha256 is not None else base.python.sha256,
+            cache_dir=base.python.cache_dir,
+            refresh=base.python.refresh,
+        )
+        merged_runtimes = cls._parse_runtimes(args.runtime, args.runtime_path) or base.runtimes
+        merged_assets = cls._parse_assets(args.assets_cmd, args.assets_mount, base.assets)
+        max_glibc = parse_glibc_version(args.max_glibc) if args.max_glibc else base.max_glibc
+        bytecode = cast(
+            "BytecodeMode", args.compile_bytecode if args.compile_bytecode is not None else base.compile_bytecode
+        )
+        return base.with_overrides(
             name=name,
             entry_point=entry_point,
             module=module,
             script=script,
             command=command,
-            target=args.target,
-            bundle_dir=args.bundle_dir,
+            target=args.target if args.target is not None else base.target,
+            bundle_dir=args.bundle_dir if args.bundle_dir is not None else base.bundle_dir,
             project=project_dir,
-            wheel=args.wheel,
-            requirements=args.requirements,
+            wheel=args.wheel if args.wheel is not None else base.wheel,
+            requirements=args.requirements if args.requirements is not None else base.requirements,
             packages=packages,
             python=py_spec,
             assets=merged_assets,
             runtimes=merged_runtimes,
-            directory=args.directory,
-            archive=args.archive,
-            output=args.output,
-            custom_launcher=args.custom_launcher,
-            env_prefix=args.env_prefix or "",
-            verify_compat=not args.skip_compat_check,
-            tauri_sidecar=args.tauri_sidecar,
-            wheels_dir=tuple(args.wheels_dir),
-            offline=args.offline,
-            no_pypi=args.no_pypi,
-            require_hashes=args.require_hashes,
+            directory=args.directory if args.directory is not None else base.directory,
+            archive=args.archive if args.archive is not None else base.archive,
+            output=args.output if args.output is not None else base.output,
+            custom_launcher=args.custom_launcher if args.custom_launcher is not None else base.custom_launcher,
+            env_prefix=args.env_prefix if args.env_prefix is not None else base.env_prefix,
+            verify_compat=not args.skip_compat_check if args.skip_compat_check else base.verify_compat,
+            tauri_sidecar=args.tauri_sidecar or base.tauri_sidecar,
+            wheels_dir=tuple(args.wheels_dir) if args.wheels_dir else base.wheels_dir,
+            offline=args.offline or base.offline,
+            no_pypi=args.no_pypi or base.no_pypi,
+            require_hashes=args.require_hashes or base.require_hashes,
             compile_bytecode=bytecode,
-            wheel_platform=args.wheel_platform,
+            wheel_platform=args.wheel_platform if args.wheel_platform is not None else base.wheel_platform,
             max_glibc=max_glibc,
-        ).validated()
+        )
 
     @staticmethod
-    def _use_color() -> bool:
-        return bool(sys.stdout.isatty()) and "NO_COLOR" not in os.environ and os.environ.get("TERM") != "dumb"
+    def _use_color(stream: Optional[TextIO] = None) -> bool:
+        target = sys.stdout if stream is None else stream
+        return bool(target.isatty()) and "NO_COLOR" not in os.environ and os.environ.get("TERM") != "dumb"
+
+    @staticmethod
+    def _emit_json(payload: object) -> None:
+        print(json.dumps(payload, indent=2, default=str))
 
     @staticmethod
     def _display_path(path: Optional[Path]) -> str:
@@ -416,17 +414,11 @@ class CliApp:
             value /= _BYTES_PER_UNIT
         return f"{value:.1f} GB"
 
-    @staticmethod
-    def _file_size(path: Optional[Path]) -> Optional[int]:
-        if path is None or not path.is_file():
-            return None
-        return path.stat().st_size
-
     @classmethod
     def _emit_warnings(cls, warnings: Sequence[str]) -> None:
         if not warnings:
             return
-        use_color = cls._use_color()
+        use_color = cls._use_color(sys.stderr)
         for msg in warnings:
             if use_color:
                 print(f"  {_ANSI_AMBER}{_ANSI_BOLD}⚠{_ANSI_RESET} {_ANSI_AMBER}{msg}{_ANSI_RESET}", file=sys.stderr)
@@ -437,7 +429,6 @@ class CliApp:
     def _emit_pack_result(cls, result: PackResult) -> None:
         out_target = result.output_path or result.archive_path or result.directory_path
         out_display = cls._display_path(out_target)
-        size_bytes = cls._file_size(out_target)
         sig_label = "signed" if result.signed else "unsigned"
         if not cls._use_color():
             print(f"Packed {result.name} -> {out_display} ({result.target.target_triple}, {sig_label})")
@@ -451,8 +442,8 @@ class CliApp:
             f"{_ANSI_BOLD}{out_display}{_ANSI_RESET}"
         )
         print(f"    {_ANSI_DIM}target  {_ANSI_RESET} {result.target.target_triple}")
-        if size_bytes is not None:
-            print(f"    {_ANSI_DIM}size    {_ANSI_RESET} {cls._format_size(size_bytes)}")
+        if out_target is not None and out_target.is_file():
+            print(f"    {_ANSI_DIM}size    {_ANSI_RESET} {cls._format_size(out_target.stat().st_size)}")
         digest = result.output_sha256 or result.archive_sha256
         if digest:
             print(f"    {_ANSI_DIM}sha256  {_ANSI_RESET} {digest[:_SHA_PREVIEW_LEN]}…")
@@ -468,7 +459,7 @@ class CliApp:
             payload = asdict(info)
             if sig_report is not None:
                 payload["signature"] = asdict(sig_report)
-            print(json.dumps(payload, indent=2, default=str))
+            cls._emit_json(payload)
             return
 
         cfg = info.config
@@ -492,13 +483,40 @@ class CliApp:
             f"{cls._format_size(info.payload_size)} {_ANSI_DIM}· sha256 {info.sha256[:_SHA_PREVIEW_LEN]}…{_ANSI_RESET}"
         )
         if sig_report is not None:
-            sig_color = _ANSI_EMERALD if sig_report.signed else _ANSI_AMBER
-            sig_mark = "✓" if sig_report.signed else "✗"
+            if sig_report.verified:
+                sig_color, sig_mark = _ANSI_EMERALD, "✓"
+            elif sig_report.signed:
+                sig_color, sig_mark = _ANSI_AMBER, "⚠"
+            else:
+                sig_color, sig_mark = _ANSI_AMBER, "✗"
             print(
                 f"    {_ANSI_DIM}signed  {_ANSI_RESET} "
                 f"{sig_color}{sig_mark} {sig_report.tool}{_ANSI_RESET} "
                 f"{_ANSI_DIM}({sig_report.details}){_ANSI_RESET}"
             )
+
+    @classmethod
+    def _run_verify(cls, args: argparse.Namespace) -> int:
+        if not args.check_signature and (args.key or args.certificate_identity or args.certificate_oidc_issuer):
+            msg = "--key, --certificate-identity, and --certificate-oidc-issuer require --check-signature."
+            raise VacpackError(msg)
+        info = (
+            TrailerCodec.extract_archive(args.binary, args.extract_archive)
+            if args.extract_archive is not None
+            else TrailerCodec.verify(args.binary)
+        )
+        sig_report = (
+            ArtifactSigner.verify(
+                args.binary,
+                key=args.key,
+                certificate_identity=args.certificate_identity,
+                certificate_oidc_issuer=args.certificate_oidc_issuer,
+            )
+            if args.check_signature
+            else None
+        )
+        cls._emit_verify_result(args.binary, info, sig_report, as_json=args.as_json)
+        return 1 if sig_report is not None and (not sig_report.signed or not sig_report.verified) else 0
 
     @classmethod
     def run(cls, argv: Optional[Sequence[str]] = None) -> int:
@@ -510,14 +528,7 @@ class CliApp:
                 cls._emit_pack_result(result)
                 return 0
             if args.command == "verify":
-                info = (
-                    TrailerCodec.extract_archive(args.binary, args.extract_archive)
-                    if args.extract_archive is not None
-                    else TrailerCodec.verify(args.binary)
-                )
-                sig_report = ArtifactSigner.verify(args.binary) if args.check_signature else None
-                cls._emit_verify_result(args.binary, info, sig_report, as_json=args.as_json)
-                return 0
+                return cls._run_verify(args)
             if args.command == "sign":
                 target = TargetSpec.resolve(args.target)
                 sign_cfg = SignConfig(
@@ -530,21 +541,17 @@ class CliApp:
                     timestamp_url=args.timestamp_url,
                 )
                 sig_report = ArtifactSigner.sign(args.artifact, target, sign_cfg)
-                print(json.dumps(asdict(sig_report), indent=2, default=str))
+                cls._emit_json(asdict(sig_report))
                 return 0
             if args.command == "runtime":
                 cache = RuntimeCache(args.name, env_prefix=args.env_prefix)
                 report = cache.inspect() if args.action == "status" else cache.prune(dry_run=args.dry_run)
-                print(json.dumps(asdict(report), indent=2))
+                cls._emit_json(asdict(report))
                 return 0
         except VacpackError as exc:
             print(f"vacpack error: {exc}", file=sys.stderr)
             return 1
         return 0
-
-
-def _build_parser() -> argparse.ArgumentParser:
-    return CliApp.build_parser()
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

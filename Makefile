@@ -9,12 +9,6 @@ ifndef VERBOSE
 .SILENT:
 endif
 
-ifneq ($(shell grep -s -q "rodete" /etc/os-release && echo "yes"),)
-export PIP_INDEX_URL := https://pypi.org/simple
-export UV_INDEX_URL := https://pypi.org/simple
-export UV_DEFAULT_INDEX := https://pypi.org/simple
-endif
-
 GO ?= go
 UV ?= uv
 LAUNCHER_OUT_DIR ?= src/py/vacpack/_launchers
@@ -25,11 +19,9 @@ BUMP ?= patch
 BLUE := $(shell printf "\033[1;34m")
 GREEN := $(shell printf "\033[1;32m")
 RED := $(shell printf "\033[1;31m")
-YELLOW := $(shell printf "\033[1;33m")
 NC := $(shell printf "\033[0m")
 INFO := $(shell printf "$(BLUE)ℹ$(NC)")
 OK := $(shell printf "$(GREEN)✓$(NC)")
-WARN := $(shell printf "$(YELLOW)⚠$(NC)")
 ERROR := $(shell printf "$(RED)✖$(NC)")
 
 .PHONY: help
@@ -39,7 +31,7 @@ help: ## Show available Makefile targets
 ##@ Setup & Environment
 
 .PHONY: setup-env
-setup-env: ## Configure environment (detects Rodete vs standard Linux/macOS)
+setup-env: ## Configure optional local uv.toml package index override
 	@bash tools/scripts/setup-env.sh
 
 .PHONY: install
