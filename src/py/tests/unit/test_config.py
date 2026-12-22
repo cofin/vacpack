@@ -2,6 +2,7 @@
 
 import sys
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
@@ -189,3 +190,67 @@ def test_toml_reader_errors_and_unknown_keys(tmp_path: Path, monkeypatch: pytest
     monkeypatch.setitem(sys.modules, "tomli", None)
     with pytest.raises(VacpackError, match=r"vacpack\[toml\]"):
         TomlReader.loads('a = "b"')
+
+
+@pytest.mark.parametrize("prune", ["none", "standard", "minimal"])
+def test_python_config_accepts_valid_prune_modes(tmp_path: Path, prune: str) -> None:
+    cfg = PackConfig.from_mapping({"name": "demo", "module": "demo", "python": {"prune": prune}}, base_dir=tmp_path)
+    assert cfg.python.prune == prune
+
+
+def test_python_config_defaults_and_rejects_invalid_prune(tmp_path: Path) -> None:
+    assert PythonConfig().prune == "standard"
+    with pytest.raises(VacpackError, match=r"Invalid python\.prune"):
+        PackConfig.from_mapping({"name": "demo", "module": "demo", "python": {"prune": "all"}}, base_dir=tmp_path)
+    with pytest.raises(VacpackError, match=r"Invalid python\.prune"):
+        PackConfig(name="demo", module="demo", python=PythonConfig(prune=cast("Any", "bogus"))).validated()
+
+
+@pytest.mark.parametrize(
+    ("compression", "level", "expected"),
+    [("gzip", None, 9), ("gzip", 1, 1), ("gzip", 9, 9), ("zstd", None, 19), ("zstd", 1, 1), ("zstd", 19, 19)],
+)
+def test_pack_config_accepts_valid_compression_levels(compression: str, level: object, expected: int) -> None:
+    assert PackConfig.resolve_compression(compression, level) == (compression, expected)
+
+
+@pytest.mark.parametrize(
+    ("compression", "level"),
+    [
+        ("bzip2", None),
+        ("gzip", 0),
+        ("gzip", 10),
+        ("gzip", True),
+        ("gzip", False),
+        ("gzip", "5"),
+        ("zstd", 0),
+        ("zstd", 20),
+        ("zstd", True),
+    ],
+)
+def test_pack_config_rejects_invalid_compression(tmp_path: Path, compression: object, level: object) -> None:
+    with pytest.raises(VacpackError, match="Invalid compression"):
+        PackConfig.from_mapping(
+            {"name": "demo", "module": "demo", "compression": compression, "compression_level": level},
+            base_dir=tmp_path,
+        )
+
+
+@pytest.mark.parametrize(
+    ("archive_name", "expected"),
+    [("demo.tar.zst", "zstd"), ("demo.tzst", "zstd"), ("demo.tar.gz", "gzip"), ("demo.tgz", "gzip")],
+)
+def test_pack_config_infers_compression_from_archive_suffix(tmp_path: Path, archive_name: str, expected: str) -> None:
+    cfg = PackConfig.from_mapping({"name": "demo", "module": "demo", "archive": archive_name}, base_dir=tmp_path)
+    assert cfg.compression == expected
+
+
+@pytest.mark.parametrize(
+    ("archive_name", "compression"),
+    [("demo.tar.gz", "zstd"), ("demo.tgz", "zstd"), ("demo.tar.zst", "gzip"), ("demo.tzst", "gzip")],
+)
+def test_pack_config_rejects_archive_suffix_mismatch(tmp_path: Path, archive_name: str, compression: str) -> None:
+    with pytest.raises(VacpackError, match="conflicts with compression"):
+        PackConfig.from_mapping(
+            {"name": "demo", "module": "demo", "archive": archive_name, "compression": compression}, base_dir=tmp_path
+        )

@@ -2,21 +2,37 @@
 
 import contextlib
 import gzip
-import hashlib
+import importlib
 import os
+import re
 import shutil
+import struct
+import subprocess
 import tarfile
 import tempfile
+import zlib
+from collections.abc import Sequence
+from dataclasses import dataclass
+from io import BufferedReader
 from pathlib import Path
-from typing import Final, Optional, Union
+from types import ModuleType
+from typing import Final, Literal, Optional, Union
 
+from vacpack.__metadata__ import __version__
+from vacpack._download import download_verified, replace_verified
+from vacpack._download import sha256_bytes as _sha256_bytes
+from vacpack._download import verify_sha256 as _verify_sha256
+from vacpack.config import CompressionMode, PackConfig
 from vacpack.elf import ElfInspector
 from vacpack.exceptions import VacpackError, VacpackIntegrityError
 from vacpack.macho import MachOBinary
-from vacpack.targets import TargetSpec
+from vacpack.runtime_cache import RuntimeCache
+from vacpack.targets import TARGET_SPECS, TargetSpec
 from vacpack.trailer import LaunchConfig, TrailerCodec
 
 __all__ = (
+    "LauncherState",
+    "LauncherStatus",
     "OnefileBundler",
     "archive_distribution",
     "assemble_onefile",
@@ -25,23 +41,58 @@ __all__ = (
     "verify_file_sha256",
 )
 
+LauncherState = Literal["bundled", "cached", "missing"]
+
 _LAUNCHER_DIR: Final[Path] = Path(__file__).with_name("_launchers")
-_HASH_CHUNK_SIZE: Final[int] = 1024 * 1024
+_MANIFEST_NAME: Final[str] = "SHA256SUMS"
+_DEFAULT_LAUNCHER_RELEASE_BASE: Final[str] = "https://github.com/cofin/vacpack/releases/download"
+_SHA256_HEX_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{64}$")
+_MANIFEST_PARTS: Final[int] = 2
 _BIN_PARTS: Final[int] = 2
 _PYTHON_BIN_PARTS: Final[int] = 3
 _RUNTIME_BIN_PARTS: Final[int] = 4
+_ZSTD_MAGIC: Final[bytes] = b"\x28\xb5\x2f\xfd"
+_ZSTD_SKIPPABLE_MIN: Final[int] = 0x50
+_ZSTD_SKIPPABLE_MAX: Final[int] = 0x5F
+_ZSTD_SKIPPABLE_TAIL: Final[bytes] = b"\x2a\x4d\x18"
+_ZSTD_MAGIC_LEN: Final[int] = 4
+_ZSTD_SINGLE_SEGMENT_FLAG: Final[int] = 0x20
+_ZSTD_FCS_TWO_BYTE_LEN: Final[int] = 2
+_ZSTD_FCS_TWO_BYTE_OFFSET: Final[int] = 256
+_ZSTD_MAX_WINDOW_BYTES: Final[int] = 8 * 1024 * 1024
+_ZSTD_TIMEOUT_SECS: Final[float] = 600.0
+
+
+@dataclass(frozen=True)
+class LauncherStatus:
+    """Availability status for one native launcher binary across its supported target triples."""
+
+    __slots__ = ("filename", "path", "sha256", "status", "targets")
+
+    filename: str
+    targets: tuple[str, ...]
+    status: LauncherState
+    path: Optional[str]
+    sha256: Optional[str]
 
 
 class OnefileBundler:
     """Archive staged distributions, resolve native launchers, and assemble onefile binaries."""
 
-    __slots__ = ("_launcher_path", "_target")
+    __slots__ = ("_launcher_cache_dir", "_launcher_path", "_offline", "_target")
 
     def __init__(
-        self, target: Optional[Union[str, TargetSpec]] = None, *, launcher_path: Optional[Path] = None
+        self,
+        target: Optional[Union[str, TargetSpec]] = None,
+        *,
+        launcher_path: Optional[Path] = None,
+        offline: bool = False,
+        launcher_cache_dir: Optional[Path] = None,
     ) -> None:
         self._target = target if isinstance(target, TargetSpec) else TargetSpec.resolve(target)
         self._launcher_path = launcher_path
+        self._offline = offline
+        self._launcher_cache_dir = launcher_cache_dir
 
     @property
     def target(self) -> TargetSpec:
@@ -51,45 +102,72 @@ class OnefileBundler:
     @staticmethod
     def sha256_bytes(path: Path) -> bytes:
         """Return the raw 32-byte SHA-256 digest of ``path``."""
-        hasher = hashlib.sha256()
-        with path.open("rb") as stream:
-            while chunk := stream.read(_HASH_CHUNK_SIZE):
-                hasher.update(chunk)
-        return hasher.digest()
+        return _sha256_bytes(path)
+
+    @staticmethod
+    def verify_sha256(path: Path, expected_sha256: str) -> str:
+        """Compute and verify ``path`` against ``expected_sha256``."""
+        return _verify_sha256(path, expected_sha256)
+
+    @staticmethod
+    def default_launcher_cache_dir() -> Path:
+        """Return the default version-scoped cache directory for downloaded launchers."""
+        return RuntimeCache.default_base("vacpack").parent / "downloads" / "launchers" / __version__
+
+    @staticmethod
+    def load_launcher_manifest() -> dict[str, str]:
+        """Load pinned launcher SHA-256 digests from the bundled ``SHA256SUMS`` manifest."""
+        manifest_path = _LAUNCHER_DIR / _MANIFEST_NAME
+        if not manifest_path.is_file():
+            return {}
+        entries: dict[str, str] = {}
+        for line_no, raw_line in enumerate(manifest_path.read_text(encoding="utf-8").splitlines(), start=1):
+            stripped = raw_line.strip()
+            if not stripped:
+                continue
+            parts = stripped.split(None, 1)
+            if len(parts) != _MANIFEST_PARTS:
+                msg = f"Malformed launcher manifest line {line_no} in {manifest_path}"
+                raise VacpackIntegrityError(msg)
+            digest = parts[0].lower()
+            name = parts[1].lstrip("*").strip()
+            if not _SHA256_HEX_RE.fullmatch(digest) or not name or "/" in name or "\\" in name:
+                msg = f"Malformed launcher manifest entry on line {line_no} in {manifest_path}"
+                raise VacpackIntegrityError(msg)
+            if name in entries:
+                msg = f"Duplicate launcher manifest entry {name!r} on line {line_no} in {manifest_path}"
+                raise VacpackIntegrityError(msg)
+            entries[name] = digest
+        return entries
 
     @classmethod
-    def verify_sha256(cls, path: Path, expected_sha256: str) -> str:
-        """Compute and verify ``path`` against ``expected_sha256``."""
-        if not path.is_file():
-            msg = f"Artifact not found: {path}"
-            raise VacpackIntegrityError(msg)
-        digest = cls.sha256_bytes(path).hex()
-        expected = expected_sha256.strip().lower()
-        if digest != expected:
-            msg = f"SHA-256 mismatch for {path}: expected {expected}, got {digest}"
-            raise VacpackIntegrityError(msg)
-        return digest
+    def launcher_status(cls, *, cache_dir: Optional[Path] = None) -> list[LauncherStatus]:
+        """Return availability status for each of the six unique native launcher binaries."""
+        manifest = cls.load_launcher_manifest()
+        resolved_cache = (cache_dir if cache_dir is not None else cls.default_launcher_cache_dir()).resolve()
+        grouped: dict[str, list[str]] = {}
+        for spec in TARGET_SPECS.values():
+            grouped.setdefault(spec.launcher_filename, []).append(spec.target_triple)
 
-    @staticmethod
-    def _normalize_tarinfo(info: tarfile.TarInfo) -> tarfile.TarInfo:
-        raw_epoch = os.environ.get("SOURCE_DATE_EPOCH", "").strip()
-        info.uid = 0
-        info.gid = 0
-        info.uname = ""
-        info.gname = ""
-        info.mtime = int(raw_epoch) if raw_epoch.isdigit() else 0
-        return info
-
-    @staticmethod
-    def _is_posix_exec_relpath(rel_posix: str) -> bool:
-        parts = rel_posix.split("/")
-        if len(parts) == _BIN_PARTS and parts[0] == "bin":
-            return True
-        if len(parts) == _PYTHON_BIN_PARTS and parts[0] == "python" and parts[1] == "bin":
-            return True
-        if len(parts) == _PYTHON_BIN_PARTS and parts[0] == "runtimes" and parts[2] == parts[1]:
-            return True
-        return len(parts) == _RUNTIME_BIN_PARTS and parts[0] == "runtimes" and parts[2] == "bin"
+        statuses: list[LauncherStatus] = []
+        for filename in sorted(grouped):
+            targets = tuple(sorted(grouped[filename]))
+            pinned = manifest.get(filename)
+            bundled = _LAUNCHER_DIR / filename
+            if bundled.is_file():
+                statuses.append(LauncherStatus(filename, targets, "bundled", str(bundled), pinned))
+                continue
+            cached = resolved_cache / filename
+            if pinned is not None and cached.is_file():
+                try:
+                    _verify_sha256(cached, pinned)
+                except VacpackIntegrityError:
+                    statuses.append(LauncherStatus(filename, targets, "missing", None, pinned))
+                else:
+                    statuses.append(LauncherStatus(filename, targets, "cached", str(cached), pinned))
+                continue
+            statuses.append(LauncherStatus(filename, targets, "missing", None, pinned))
+        return statuses
 
     @classmethod
     def archive(
@@ -99,11 +177,14 @@ class OnefileBundler:
         *,
         root_name: Optional[str] = None,
         target: Optional[TargetSpec] = None,
+        compression: CompressionMode = "gzip",
+        compression_level: Optional[int] = None,
     ) -> tuple[Path, str]:
-        """Pack ``staging_dir`` into a reproducible gzip-compressed tarball and return its SHA-256."""
+        """Pack ``staging_dir`` into a reproducible compressed tarball and return its SHA-256."""
         if not staging_dir.is_dir():
             msg = f"Staging directory not found: {staging_dir}"
             raise VacpackError(msg)
+        mode, level = PackConfig.resolve_compression(compression, compression_level)
         resolved_staging = staging_dir.resolve()
         out = archive_path.resolve()
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -119,41 +200,68 @@ class OnefileBundler:
                     msg = f"Symlinks are not supported when targeting Windows: {rel}"
                     raise VacpackError(msg)
 
-        with contextlib.ExitStack() as stack:
-            raw_out = stack.enter_context(out.open("wb"))
-            gz_out = stack.enter_context(gzip.GzipFile(filename="", mode="wb", fileobj=raw_out, mtime=0))
-            tar = stack.enter_context(tarfile.open(fileobj=gz_out, mode="w"))
-            root_info = tar.gettarinfo(str(resolved_staging), arcname=arc_root)
-            tar.addfile(cls._normalize_tarinfo(root_info))
-            for item in entries:
-                rel_posix = item.relative_to(resolved_staging).as_posix()
-                arcname = f"{arc_root}/{rel_posix}"
-                info = cls._normalize_tarinfo(tar.gettarinfo(str(item), arcname=arcname))
-                if is_posix_target and info.isfile() and cls._is_posix_exec_relpath(rel_posix):
-                    info.mode = 0o755
-                if info.isfile():
-                    with item.open("rb") as src_file:
-                        tar.addfile(info, src_file)
-                else:
-                    tar.addfile(info)
+        if mode == "gzip":
+            with contextlib.ExitStack() as stack:
+                raw_out = stack.enter_context(out.open("wb"))
+                gz_out = stack.enter_context(
+                    gzip.GzipFile(filename="", mode="wb", compresslevel=level, fileobj=raw_out, mtime=0)
+                )
+                tar = stack.enter_context(tarfile.open(fileobj=gz_out, mode="w"))
+                cls._write_tar_entries(tar, resolved_staging, entries, arc_root, is_posix_target=is_posix_target)
+        else:
+            cls._write_zstd_archive(out, resolved_staging, entries, (arc_root, level), is_posix_target=is_posix_target)
         return out, cls.sha256_bytes(out).hex()
 
-    def resolve_launcher(self, explicit_launcher: Optional[Path] = None) -> Path:
-        """Locate the prebuilt native launcher binary for ``self.target``."""
+    def resolve_launcher(
+        self,
+        explicit_launcher: Optional[Path] = None,
+        *,
+        offline: Optional[bool] = None,
+        cache_dir: Optional[Path] = None,
+    ) -> Path:
+        """Locate, verify, or download the prebuilt native launcher binary for ``self.target``."""
         candidate = explicit_launcher if explicit_launcher is not None else self._launcher_path
         if candidate is not None:
             if not candidate.is_file():
                 msg = f"Launcher binary not found: {candidate}"
                 raise VacpackError(msg)
             return candidate
-        bundled = _LAUNCHER_DIR / self._target.launcher_filename
+
+        filename = self._target.launcher_filename
+        bundled = _LAUNCHER_DIR / filename
         if bundled.is_file():
             return bundled
-        msg = (
-            f"No prebuilt launcher found for {self._target.target_triple} at {bundled}. "
-            "Pass --custom-launcher explicitly or build launchers from source."
-        )
-        raise VacpackError(msg)
+
+        manifest = self.load_launcher_manifest()
+        expected_raw = manifest.get(filename)
+        if expected_raw is None:
+            msg = (
+                f"No prebuilt launcher found for {self._target.target_triple} at {bundled}, "
+                f"and no pinned digest exists in {_LAUNCHER_DIR / _MANIFEST_NAME}. "
+                "Pass --custom-launcher explicitly or run 'make build-launchers' from source."
+            )
+            raise VacpackError(msg)
+
+        base_cache = cache_dir if cache_dir is not None else self._launcher_cache_dir
+        resolved_cache = (base_cache if base_cache is not None else self.default_launcher_cache_dir()).resolve()
+        cached = resolved_cache / filename
+        if cached.is_file():
+            try:
+                _verify_sha256(cached, expected_raw)
+            except VacpackIntegrityError:
+                pass
+            else:
+                return cached
+
+        is_offline = self._offline if offline is None else offline
+        if is_offline:
+            msg = (
+                f"Offline mode is enabled, but launcher {filename} is not cached at {cached}. "
+                f"Run 'vacpack launcher fetch --target {self._target.target_triple}' or pass --custom-launcher."
+            )
+            raise VacpackError(msg)
+
+        return self._fetch_launcher(filename, expected_raw, manifest.get(f"{filename}.gz"), cached)
 
     def check_glibc(self, staging_dir: Path, *, max_glibc: Optional[tuple[int, int]] = None) -> None:
         """Verify staged ELF64 binaries do not exceed ``max_glibc`` or ``self.target.max_glibc``."""
@@ -175,6 +283,7 @@ class OnefileBundler:
         if not archive_path.is_file():
             msg = f"Payload archive not found: {archive_path}"
             raise VacpackError(msg)
+        self._validate_zstd_payload(archive_path)
         launcher = self.resolve_launcher(explicit_launcher=launcher_path)
         normalized = launch_config.normalized()
         payload_size = archive_path.stat().st_size
@@ -215,6 +324,187 @@ class OnefileBundler:
             out.with_name(f"{out.name}.sha256").write_text(f"{exe_digest}  {out.name}\n", encoding="utf-8")
         return out, exe_digest
 
+    @staticmethod
+    def _fetch_launcher(filename: str, expected_raw: str, expected_gz: Optional[str], cached: Path) -> Path:
+        override = os.environ.get("VACPACK_LAUNCHER_BASE_URL", "").strip().rstrip("/")
+        base_url = override or f"{_DEFAULT_LAUNCHER_RELEASE_BASE}/v{__version__}"
+        cached.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=str(cached.parent), prefix=f".{filename}.fetch-") as tmp_str:
+            tmp_dir = Path(tmp_str)
+            tmp_raw = tmp_dir / filename
+            if expected_gz is not None:
+                gz_name = f"{filename}.gz"
+                tmp_gz = tmp_dir / gz_name
+                download_verified(f"{base_url}/{gz_name}", tmp_gz, expected_gz, refresh=True)
+                try:
+                    with gzip.open(tmp_gz, "rb") as gz_in, tmp_raw.open("wb") as raw_out:
+                        shutil.copyfileobj(gz_in, raw_out)
+                except (OSError, EOFError, zlib.error) as exc:
+                    msg = f"Failed to decompress downloaded launcher {gz_name}: {exc}"
+                    raise VacpackIntegrityError(msg) from exc
+                _verify_sha256(tmp_raw, expected_raw)
+            else:
+                download_verified(f"{base_url}/{filename}", tmp_raw, expected_raw, refresh=True)
+            tmp_raw.chmod(0o755)
+            replace_verified(tmp_raw, cached, expected_raw)
+        return cached
+
+    @staticmethod
+    def _load_zstd_module() -> Optional[ModuleType]:
+        with contextlib.suppress(ModuleNotFoundError):
+            return importlib.import_module("compression.zstd")
+        with contextlib.suppress(ModuleNotFoundError):
+            return importlib.import_module("backports.zstd")
+        return None
+
+    @classmethod
+    def _write_zstd_archive(
+        cls, out: Path, resolved_staging: Path, entries: Sequence[Path], opts: tuple[str, int], *, is_posix_target: bool
+    ) -> None:
+        arc_root, level = opts
+        zstd_mod = cls._load_zstd_module()
+        if zstd_mod is not None:
+            options = {
+                zstd_mod.CompressionParameter.compression_level: level,
+                zstd_mod.CompressionParameter.checksum_flag: 1,
+            }
+            with zstd_mod.open(out, "wb", options=options) as zst_out, tarfile.open(fileobj=zst_out, mode="w|") as tar:
+                cls._write_tar_entries(tar, resolved_staging, entries, arc_root, is_posix_target=is_posix_target)
+            return
+
+        zstd_bin = shutil.which("zstd")
+        if zstd_bin is None:
+            msg = (
+                "Creating .tar.zst archives requires Python 3.14+, the optional 'vacpack[zstd]' extra "
+                "(Python 3.10-3.13), or the 'zstd' CLI on PATH."
+            )
+            raise VacpackError(msg)
+        with tempfile.TemporaryDirectory(prefix="vacpack-zst-out-") as tmp_str:
+            raw_tar = Path(tmp_str) / "archive.tar"
+            with tarfile.open(raw_tar, mode="w") as tar:
+                cls._write_tar_entries(tar, resolved_staging, entries, arc_root, is_posix_target=is_posix_target)
+            cmd = [zstd_bin, f"-{level}", "-T1", "--check", "-q", "-f", "-o", str(out), str(raw_tar)]
+            try:
+                proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=_ZSTD_TIMEOUT_SECS)
+            except subprocess.TimeoutExpired as exc:
+                msg = f"zstd compression timed out after {_ZSTD_TIMEOUT_SECS:.0f}s for {out}"
+                raise VacpackError(msg) from exc
+            if proc.returncode != 0:
+                msg = f"zstd compression failed for {out}: {proc.stderr.strip()}"
+                raise VacpackError(msg)
+
+    @classmethod
+    def _write_tar_entries(
+        cls,
+        tar: tarfile.TarFile,
+        resolved_staging: Path,
+        entries: Sequence[Path],
+        arc_root: str,
+        *,
+        is_posix_target: bool,
+    ) -> None:
+        root_info = tar.gettarinfo(str(resolved_staging), arcname=arc_root)
+        tar.addfile(cls._normalize_tarinfo(root_info))
+        for item in entries:
+            rel_posix = item.relative_to(resolved_staging).as_posix()
+            arcname = f"{arc_root}/{rel_posix}"
+            info = cls._normalize_tarinfo(tar.gettarinfo(str(item), arcname=arcname))
+            if is_posix_target and info.isfile() and cls._is_posix_exec_relpath(rel_posix):
+                info.mode = 0o755
+            if info.isfile():
+                with item.open("rb") as src_file:
+                    tar.addfile(info, src_file)
+            else:
+                tar.addfile(info)
+
+    @staticmethod
+    def _read_first_zstd_magic(stream: BufferedReader, archive_path: Path, file_size: int) -> bytes:
+        saw_skippable = False
+        while True:
+            magic = stream.read(_ZSTD_MAGIC_LEN)
+            if len(magic) < _ZSTD_MAGIC_LEN:
+                if saw_skippable:
+                    msg = f"Missing zstd frame after skippable frame in {archive_path}"
+                    raise VacpackError(msg)
+                return b""
+            if not (_ZSTD_SKIPPABLE_MIN <= magic[0] <= _ZSTD_SKIPPABLE_MAX and magic[1:] == _ZSTD_SKIPPABLE_TAIL):
+                if saw_skippable and magic != _ZSTD_MAGIC:
+                    msg = f"Invalid zstd frame magic after skippable frame in {archive_path}"
+                    raise VacpackError(msg)
+                return magic
+            saw_skippable = True
+            size_bytes = stream.read(_ZSTD_MAGIC_LEN)
+            if len(size_bytes) < _ZSTD_MAGIC_LEN:
+                msg = f"Truncated zstd skippable frame header in {archive_path}"
+                raise VacpackError(msg)
+            skip_size: int = struct.unpack("<I", size_bytes)[0]
+            next_pos = stream.tell() + skip_size
+            if next_pos > file_size:
+                msg = f"Truncated zstd skippable frame in {archive_path}"
+                raise VacpackError(msg)
+            stream.seek(next_pos)
+
+    @staticmethod
+    def _read_zstd_window_size(stream: BufferedReader, fhd: int, archive_path: Path) -> int:
+        if fhd & _ZSTD_SINGLE_SEGMENT_FLAG:
+            did_flag = fhd & 0x03
+            dict_id_size = 0 if did_flag == 0 else 1 << (did_flag - 1)
+            fcs_size = 1 << (fhd >> 6)
+            raw = stream.read(dict_id_size + fcs_size)
+            if len(raw) < dict_id_size + fcs_size:
+                msg = f"Truncated zstd frame content size in {archive_path}"
+                raise VacpackError(msg)
+            fcs = int.from_bytes(raw[dict_id_size:], "little")
+            return fcs + _ZSTD_FCS_TWO_BYTE_OFFSET if fcs_size == _ZSTD_FCS_TWO_BYTE_LEN else fcs
+        wd_bytes = stream.read(1)
+        if not wd_bytes:
+            msg = f"Truncated zstd window descriptor in {archive_path}"
+            raise VacpackError(msg)
+        exponent = wd_bytes[0] >> 3
+        mantissa = wd_bytes[0] & 0x07
+        window_base = 1 << (10 + exponent)
+        return int(window_base + (window_base >> 3) * mantissa)
+
+    @classmethod
+    def _validate_zstd_payload(cls, archive_path: Path) -> None:
+        file_size = archive_path.stat().st_size
+        with archive_path.open("rb") as stream:
+            if cls._read_first_zstd_magic(stream, archive_path, file_size) != _ZSTD_MAGIC:
+                return
+            fhd_bytes = stream.read(1)
+            if not fhd_bytes:
+                msg = f"Truncated zstd frame header in {archive_path}"
+                raise VacpackError(msg)
+            window_size = cls._read_zstd_window_size(stream, fhd_bytes[0], archive_path)
+        if window_size > _ZSTD_MAX_WINDOW_BYTES:
+            msg = (
+                f"zstd payload window size ({window_size} bytes) exceeds the 8 MiB launcher limit "
+                f"({_ZSTD_MAX_WINDOW_BYTES} bytes) in {archive_path}. "
+                "Recompress with zstd level 1-19 without --ultra or --long."
+            )
+            raise VacpackError(msg)
+
+    @staticmethod
+    def _normalize_tarinfo(info: tarfile.TarInfo) -> tarfile.TarInfo:
+        raw_epoch = os.environ.get("SOURCE_DATE_EPOCH", "").strip()
+        info.uid = 0
+        info.gid = 0
+        info.uname = ""
+        info.gname = ""
+        info.mtime = int(raw_epoch) if raw_epoch.isdigit() else 0
+        return info
+
+    @staticmethod
+    def _is_posix_exec_relpath(rel_posix: str) -> bool:
+        parts = rel_posix.split("/")
+        if len(parts) == _BIN_PARTS and parts[0] == "bin":
+            return True
+        if len(parts) == _PYTHON_BIN_PARTS and parts[0] == "python" and parts[1] == "bin":
+            return True
+        if len(parts) == _PYTHON_BIN_PARTS and parts[0] == "runtimes" and parts[2] == parts[1]:
+            return True
+        return len(parts) == _RUNTIME_BIN_PARTS and parts[0] == "runtimes" and parts[2] == "bin"
+
 
 def verify_file_sha256(path: Path, expected_sha256: str) -> str:
     """Compute and verify ``path`` against ``expected_sha256``."""
@@ -222,15 +512,36 @@ def verify_file_sha256(path: Path, expected_sha256: str) -> str:
 
 
 def archive_distribution(
-    staging_dir: Path, archive_path: Path, *, root_name: Optional[str] = None, target: Optional[TargetSpec] = None
+    staging_dir: Path,
+    archive_path: Path,
+    *,
+    root_name: Optional[str] = None,
+    target: Optional[TargetSpec] = None,
+    compression: CompressionMode = "gzip",
+    compression_level: Optional[int] = None,
 ) -> tuple[Path, str]:
-    """Pack ``staging_dir`` into a reproducible gzip-compressed tarball and return its SHA-256."""
-    return OnefileBundler.archive(staging_dir, archive_path, root_name=root_name, target=target)
+    """Pack ``staging_dir`` into a reproducible compressed tarball and return its SHA-256."""
+    return OnefileBundler.archive(
+        staging_dir,
+        archive_path,
+        root_name=root_name,
+        target=target,
+        compression=compression,
+        compression_level=compression_level,
+    )
 
 
-def resolve_launcher_binary(target: TargetSpec, explicit_launcher: Optional[Path] = None) -> Path:
-    """Locate a prebuilt native launcher binary for ``target``."""
-    return OnefileBundler(target).resolve_launcher(explicit_launcher=explicit_launcher)
+def resolve_launcher_binary(
+    target: TargetSpec,
+    explicit_launcher: Optional[Path] = None,
+    *,
+    offline: bool = False,
+    cache_dir: Optional[Path] = None,
+) -> Path:
+    """Locate, verify, or download a prebuilt native launcher binary for ``target``."""
+    return OnefileBundler(target, offline=offline, launcher_cache_dir=cache_dir).resolve_launcher(
+        explicit_launcher=explicit_launcher
+    )
 
 
 def assemble_onefile(

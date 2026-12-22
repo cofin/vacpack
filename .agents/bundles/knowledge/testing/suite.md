@@ -48,7 +48,7 @@ sources:
 
 <!-- truth: start -->
 - All tests exercise real files and archives in `tmp_path` or `t.TempDir()` without mocking filesystem I/O.
-- Python unit tests live under `src/py/tests/unit/` (20 test modules mirroring `src/py/vacpack/`, including `extensions/test_hatch.py`); integration tests live in `src/py/tests/integration/test_onefile_roundtrip.py`; Go tests live alongside package sources in `src/go/launcher/{main,lock,tar_extract,trailer_format}_test.go`.
+- Python unit tests live under `src/py/tests/unit/` (20 test modules mirroring `src/py/vacpack/`, including `extensions/test_hatch.py`); integration tests live in `src/py/tests/integration/test_onefile_roundtrip.py`; Go tests live alongside package sources in `src/go/launcher/{main,config_json,lock,tar_extract,trailer_format}_test.go`.
 - Use `monkeypatch.setenv` for environment-variable isolation in Python cache and target tests.
 <!-- truth: end -->
 
@@ -60,7 +60,7 @@ sources:
 | `config.py`, `plugins.py`, `packer.py`, `extensions/hatch.py` | `test_config.py`[^test_config], `test_plugins.py`, `test_packer.py`, `extensions/test_hatch.py` | `[tool.vacpack]`, `TomlReader`, plugin lifecycle, Hatch `pluggy` discovery |
 | `distro.py`, `assets.py`, `runtimes.py` | `test_distro.py`[^test_distro], `test_assets.py`, `test_runtimes.py` | PBS `20260807` pins, confined tar/zip, `uv` commands, assets, `bun`/`node` pins |
 | `elf.py`, `compat.py`, `macho.py`, `pe.py`, `signing.py` | `test_elf.py`, `test_compat.py`[^test_compat], `test_macho.py`[^test_macho], `test_pe.py`[^test_pe], `test_signing.py` | ELF/Mach-O/PE checks, `__VACPACK` injection, ad-hoc signing, PE `0x00` pad probe |
-| `trailer.py`, `bundler.py`, `cli.py`, `tools/` | `test_trailer.py`[^test_trailer], `test_bundler.py`, `test_cli.py`, `test_tools.py`, `test_docs_sync.py` | Trailer v1/v1-ext, deterministic archiving, CLI, 6-launcher wheels, docs sync |
+| `trailer.py`, `bundler.py`, `_download.py`, `cli.py`, `tools/` | `test_trailer.py`[^test_trailer], `test_bundler.py`, `test_cli.py`, `test_tools.py`, `test_docs_sync.py` | Trailer v1/v1-ext, gzip/zstd archiving, pinned launcher fetch, CLI, platform wheels/sdist, docs sync |
 | Go launcher & integration | `test_onefile_roundtrip.py`[^test_integration], `src/go/launcher/*_test.go`[^go_test] | Cross-OS launcher round-trip, `codesign --verify`, Mach-O/PE trailers, Windows tar confinement |
 
 ## Fast Failing Test Commands

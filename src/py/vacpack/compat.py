@@ -39,6 +39,7 @@ _PE_DOS_MIN_SIZE: Final[int] = 64
 _PE_COFF_MIN_SIZE: Final[int] = 24
 _HOST_LEAK_PREFIXES: Final[tuple[str, ...]] = ("/Users/", "/home/", "/opt/homebrew/", "/usr/local/Cellar/")
 _PACKAGING_TEMPLATE_DIRS: Final[tuple[str, ...]] = ("/pip/_vendor/distlib/", "/distlib/", "/setuptools/")
+_LAUNCHER_BUNDLE_DIR: Final[str] = "/vacpack/_launchers/"
 
 
 class CompatibilityChecker:
@@ -255,7 +256,10 @@ class CompatibilityChecker:
             if not path.is_file() or path.is_symlink():
                 continue
             rel = path.relative_to(staging_dir).as_posix()
-            if rel.endswith(".exe") and any(marker in f"/{rel}" for marker in _PACKAGING_TEMPLATE_DIRS):
+            prefixed_rel = f"/{rel}"
+            if _LAUNCHER_BUNDLE_DIR in prefixed_rel:
+                continue
+            if rel.endswith(".exe") and any(marker in prefixed_rel for marker in _PACKAGING_TEMPLATE_DIRS):
                 continue
             cls._check_file(path, rel, target, ceiling, violations)
 

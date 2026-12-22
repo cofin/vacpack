@@ -55,9 +55,9 @@ make test-py         # pytest src/py/tests -q --tb=short
 make test-go         # go test -race -v ./... (skips when go is absent)
 make test            # test-py + test-go
 make docs            # docstring scan + CLI check + zensical build + postbuild + artifact/link verify
-make build-launchers # Cross-compile all 6 static native launchers (linux/darwin/windows x amd64/arm64)
-make build-wheel     # uv build into dist/
-make verify-wheels   # Verify wheel metadata, py.typed, and absence of leaks (CI/release pass --require-launchers for all 6 launchers)
-make release-smoke   # Build and offline-install wheel in isolated temp venv
+make build-launchers # Cross-compile all 6 static native launchers, .gz copies, and SHA256SUMS
+make build-wheel     # uv build into dist/ plus 6 stamped platform wheels when all 6 launchers exist
+make verify-wheels   # Verify wheel and sdist metadata, WHEEL/RECORD, py.typed, and absence of leaks (CI/release pass --require-launchers --require-full-set)
+make release-smoke   # Build, verify, and offline-install wheels (with --no-cache) in isolated temp venvs
 make check           # lint + test
 ```

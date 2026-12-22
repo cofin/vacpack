@@ -14,10 +14,12 @@ target = "linux-x64"
 project = "."
 output = "dist/myapp"
 archive = "dist/myapp-linux-x64.tar.gz"
+compression = "gzip"
 compile_bytecode = "checked-hash"
 
 [tool.vacpack.python]
 version = "3.13"
+prune = "standard"
 
 [tool.vacpack.assets]
 build_commands = [["npm", "run", "build"]]
@@ -32,6 +34,8 @@ mode = "adhoc"
 ```
 
 On Python 3.11 and newer, `TomlReader` uses stdlib `tomllib`. On Python 3.9 and 3.10, install `vacpack[toml]`.
+
+Set `compression = "zstd"` (with optional `compression_level` from 1 to 19, or 1 to 9 for `gzip`) to write `.tar.zst` payloads. Set `prune` under `[tool.vacpack.python]` to `"none"`, `"standard"` (default), or `"minimal"` to control staged CPython trimming.
 
 ## Packing a Local Full-Stack Web App (Not on PyPI)
 
@@ -80,7 +84,7 @@ hatch build -t onefile
 hatch build -t vacpack
 ```
 
-`vacpack.extensions.hatch` loads lazily through Hatchling's `pluggy` entry point. Standalone `vacpack` never imports it.
+`vacpack.extensions.hatch` loads lazily through Hatchling's `pluggy` entry point. Standalone `vacpack` never imports it. When `compression = "zstd"`, the default Hatch `archive` target writes a `.tar.zst` file instead of `.tar.gz`.
 
 ## Tauri Sidecar Naming
 

@@ -24,14 +24,15 @@ sources:
 
 <!-- truth: start -->
 vacpack builds hermetic standalone Python executables and relocatable archives for Linux (gnu and musl), macOS, and Windows.
-One staging pipeline stages a pinned or local Python distribution, locked `uv` dependencies, static frontend assets, and optional companion runtimes (`bun` or `node`) into a reproducible `.tar.gz` archive and optionally seals that payload into a signed single-file executable.
+One staging pipeline stages a pinned or local Python distribution (with `none`, `standard`, or `minimal` runtime pruning), locked `uv` dependencies, static frontend assets, and optional companion runtimes (`bun` or `node`) into a reproducible `.tar.gz` or `.tar.zst` archive and optionally seals that payload into a signed single-file executable.
 Downstream consumers package apps via CLI, Python API (`PackConfig`/`pack()`), `VacpackPlugin` entry points, or Hatch (`hatch build -t onefile`) without installing Go or Rust locally.
 <!-- truth: end -->
 
 ## Artifacts
 
-- **Relocatable archive (`.tar.gz`)**: Pinned or local CPython runtime, locked dependencies, assets, and optional companion runtimes packed reproducibly (`mtime=0` or `SOURCE_DATE_EPOCH`).[^readme]
-- **Single-file executable**: Prebuilt static native launcher + byte-identical `.tar.gz` + compact JSON launch config + 48-byte `VACPCK01` trailer (ELF EOF on Linux, Mach-O `__VACPACK`/`__payload` with ad-hoc or Developer ID signature on macOS, Authenticode-safe PE32+ overlay on Windows).[^trailer]
+- **Relocatable archive (`.tar.gz` or `.tar.zst`)**: Pinned or local CPython runtime, locked dependencies, assets, and optional companion runtimes packed reproducibly (`mtime=0` or `SOURCE_DATE_EPOCH`).[^readme]
+- **Single-file executable**: Prebuilt static native launcher + byte-identical `.tar.gz` or `.tar.zst` + compact JSON launch config + 48-byte `VACPCK01` trailer (ELF EOF on Linux, Mach-O `__VACPACK`/`__payload` with ad-hoc or Developer ID signature on macOS, Authenticode-safe PE32+ overlay on Windows).[^trailer]
+- **Distribution packages**: Six platform-tagged wheels (each bundling only its host launcher and `SHA256SUMS`), one binary-free `py3-none-any` fallback wheel, and one clean sdist containing `src/go/launcher/` and `SHA256SUMS` without compiled launchers.
 
 ## Target Consumers
 

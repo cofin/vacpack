@@ -2,12 +2,12 @@ package main
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +17,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/cofin/vacpack/launcher/internal/zstd"
 )
 
 const (
@@ -26,6 +28,11 @@ const (
 	maxConfigSize    = 64 * 1024
 	completeMarker   = ".complete"
 	defaultPyRelpath = "python/bin/python3"
+	payloadBufSize   = 64 << 10
+	maxZstdWindow    = 8 << 20
+	zstdFrameMagic   = 0xFD2FB528
+	zstdSkipMagicMin = 0x184D2A50
+	zstdSkipMagicMax = 0x184D2A5F
 )
 
 var baseScrubbedEnvKeys = []string{
@@ -254,8 +261,8 @@ func readTrailer(r io.ReaderAt, fileSize int64) (trailer, error) {
 	if _, err := r.ReadAt(configBytes, configStart); err != nil {
 		return parsed, fmt.Errorf("read config json: %w", err)
 	}
-	var cfg launchConfig
-	if err := json.Unmarshal(configBytes, &cfg); err != nil {
+	cfg, err := decodeLaunchConfig(configBytes)
+	if err != nil {
 		return parsed, fmt.Errorf("decode config json: %w", err)
 	}
 	cfg, err = cfg.normalize()
@@ -340,6 +347,120 @@ func isCacheReady(cfg launchConfig, targetDir string) bool {
 	return isExecutableFile(pyInfo)
 }
 
+func validateZstdWindow(r io.ReaderAt, size int64) error {
+	if size < 0 {
+		return fmt.Errorf("invalid zstd payload size %d", size)
+	}
+	limit := uint64(size)
+	var offset uint64
+	var buf [4]byte
+	var desc [1]byte
+
+	for {
+		if limit-offset < 4 {
+			return errors.New("zstd stream missing data frame")
+		}
+		if _, err := r.ReadAt(buf[:], int64(offset)); err != nil {
+			return fmt.Errorf("read zstd frame header: %w", err)
+		}
+		magic := binary.LittleEndian.Uint32(buf[:])
+		if magic >= zstdSkipMagicMin && magic <= zstdSkipMagicMax {
+			if limit-offset < 8 {
+				return errors.New("truncated zstd skippable frame header")
+			}
+			if _, err := r.ReadAt(buf[:], int64(offset+4)); err != nil {
+				return fmt.Errorf("read zstd skippable frame size: %w", err)
+			}
+			skipSize := uint64(binary.LittleEndian.Uint32(buf[:]))
+			if skipSize > limit-(offset+8) {
+				return errors.New("zstd skippable frame exceeds payload bounds")
+			}
+			offset += 8 + skipSize
+			continue
+		}
+		if magic != zstdFrameMagic {
+			return fmt.Errorf("invalid zstd frame magic 0x%08x", magic)
+		}
+		if limit-offset < 5 {
+			return errors.New("truncated zstd frame header descriptor")
+		}
+		if _, err := r.ReadAt(desc[:], int64(offset+4)); err != nil {
+			return fmt.Errorf("read zstd frame header descriptor: %w", err)
+		}
+		fhd := desc[0]
+		var windowSize uint64
+		if fhd&0x20 == 0 {
+			if limit-offset < 6 {
+				return errors.New("truncated zstd window descriptor")
+			}
+			if _, err := r.ReadAt(desc[:], int64(offset+5)); err != nil {
+				return fmt.Errorf("read zstd window descriptor: %w", err)
+			}
+			wd := desc[0]
+			exponent := wd >> 3
+			mantissa := wd & 0x7
+			windowBase := uint64(1) << (10 + exponent)
+			windowSize = windowBase + (windowBase>>3)*uint64(mantissa)
+		} else {
+			var dictIDSize uint64
+			if didFlag := fhd & 0x3; didFlag != 0 {
+				dictIDSize = uint64(1) << (didFlag - 1)
+			}
+			fcsSize := uint64(1) << (fhd >> 6)
+			if limit-(offset+5) < dictIDSize+fcsSize {
+				return errors.New("truncated zstd frame content size")
+			}
+			var fcsBuf [8]byte
+			if _, err := r.ReadAt(fcsBuf[:fcsSize], int64(offset+5+dictIDSize)); err != nil {
+				return fmt.Errorf("read zstd frame content size: %w", err)
+			}
+			windowSize = binary.LittleEndian.Uint64(fcsBuf[:])
+			if fcsSize == 2 {
+				windowSize += 256
+			}
+		}
+		if windowSize > maxZstdWindow {
+			return fmt.Errorf("zstd window size %d exceeds %d-byte (8 MiB) limit", windowSize, maxZstdWindow)
+		}
+		return nil
+	}
+}
+
+func openPayloadReader(section *io.SectionReader) (io.Reader, func() error, error) {
+	br := bufio.NewReaderSize(section, payloadBufSize)
+	prefix2, err := br.Peek(2)
+	if err != nil {
+		return nil, nil, fmt.Errorf("unsupported payload compression format: %w", err)
+	}
+	if prefix2[0] == 0x1f && prefix2[1] == 0x8b {
+		gzReader, err := gzip.NewReader(br)
+		if err != nil {
+			return nil, nil, fmt.Errorf("open gzip payload: %w", err)
+		}
+		return gzReader, gzReader.Close, nil
+	}
+
+	prefix4, err := br.Peek(4)
+	if err != nil {
+		return nil, nil, fmt.Errorf("unsupported payload compression format (read %d bytes): %w", len(prefix4), err)
+	}
+	magic := binary.LittleEndian.Uint32(prefix4)
+	if magic == zstdFrameMagic || (magic >= zstdSkipMagicMin && magic <= zstdSkipMagicMax) {
+		if err := validateZstdWindow(section, section.Size()); err != nil {
+			return nil, nil, err
+		}
+		zr := zstd.NewReader(br)
+		return zr, func() error { return nil }, nil
+	}
+	return nil, nil, fmt.Errorf(
+		"unsupported payload compression format (magic 0x%02x%02x%02x%02x)",
+		prefix4[0],
+		prefix4[1],
+		prefix4[2],
+		prefix4[3],
+	)
+}
+
 func ensureExtracted(exeFile io.ReaderAt, t trailer, baseDir string) (string, error) {
 	hexHash := hex.EncodeToString(t.SHA256[:])
 	targetDir := filepath.Join(baseDir, hexHash)
@@ -405,16 +526,16 @@ func ensureExtracted(exeFile io.ReaderAt, t trailer, baseDir string) (string, er
 			}
 		}()
 
-		gzReader, err := gzip.NewReader(section)
+		payloadReader, closePayload, err := openPayloadReader(section)
 		if err != nil {
-			return fmt.Errorf("open gzip payload: %w", err)
-		}
-		if err := extractTarSafely(tar.NewReader(gzReader), stagingDir); err != nil {
-			_ = gzReader.Close()
 			return err
 		}
-		if err := gzReader.Close(); err != nil {
-			return fmt.Errorf("close gzip stream: %w", err)
+		if err := extractTarSafely(tar.NewReader(payloadReader), stagingDir); err != nil {
+			_ = closePayload()
+			return err
+		}
+		if err := closePayload(); err != nil {
+			return fmt.Errorf("close payload stream: %w", err)
 		}
 
 		markerPath := filepath.Join(stagingDir, completeMarker)

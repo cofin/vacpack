@@ -1,11 +1,11 @@
 [project]
 name = "vacpack"
-version = "0.1.1"
+version = "0.2.0"
 description = "Hermetic standalone Python executables and relocatable archives."
 readme = "README.md"
 requires-python = ">=3.9"
-license = "MIT"
-license-files = ["LICENSE"]
+license = "MIT AND BSD-3-Clause"
+license-files = ["LICENSE", "src/go/launcher/internal/zstd/LICENSE"]
 authors = [{ name = "Vacpack Contributors" }]
 keywords = [
     "packaging",
@@ -35,6 +35,7 @@ dependencies = []
 [project.optional-dependencies]
 hatch = ["hatchling>=1.26.0"]
 toml = ["tomli>=2.0.1; python_version < '3.11'"]
+zstd = ["backports.zstd>=1.0.0; python_version >= '3.10' and python_version < '3.14'"]
 
 [project.urls]
 Homepage = "https://github.com/cofin/vacpack"
@@ -94,6 +95,9 @@ uv-build = false
 [tool.uv.build-backend]
 module-root = "src/py"
 module-name = "vacpack"
+source-include = [
+    "src/go/launcher/**",
+]
 source-exclude = [
     "/.agents/**",
     "/.github/**",
@@ -102,13 +106,15 @@ source-exclude = [
     "/site/**",
     "/.cache/**",
     "/uv.toml",
+    "/src/py/vacpack/_launchers/vacpack-launcher-*",
+    "/src/go/launcher/vacpack-launcher*",
     "**/.DS_Store",
     "**/__pycache__",
 ]
 wheel-exclude = [
     "**/.DS_Store",
     "**/.gitkeep",
-    "**/SHA256SUMS",
+    "/src/go/launcher/**",
 ]
 
 [tool.zuban]
@@ -163,9 +169,11 @@ extra-standard-library = ["tomllib"]
 split-on-trailing-comma = false
 
 [tool.ruff.lint.per-file-ignores]
+"src/py/vacpack/_download.py" = ["S310"]
 "src/py/vacpack/assets.py" = ["S603"]
+"src/py/vacpack/bundler.py" = ["S603"]
 "src/py/vacpack/cli.py" = ["T201"]
-"src/py/vacpack/distro.py" = ["S310", "S603"]
+"src/py/vacpack/distro.py" = ["S603"]
 "src/py/vacpack/signing.py" = ["S603"]
 "src/py/tests/**" = ["S101", "PLR2004", "SLF001", "D", "ANN", "S603", "S607"]
 "tools/**" = ["T201", "S603", "S607", "D", "INP001"]
@@ -200,7 +208,7 @@ markers = [
 allow_dirty = true
 commit = false
 commit_args = "--no-verify"
-current_version = "0.1.1"
+current_version = "0.2.0"
 ignore_missing_files = false
 ignore_missing_version = false
 message = "chore(release): bump to v{new_version}"

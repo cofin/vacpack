@@ -9,18 +9,19 @@ uv run --no-sync python tools/docs/generate_cli_docs.py
 ## `vacpack`
 
 ```text
-usage: vacpack [-h] {pack,verify,sign,runtime} ...
+usage: vacpack [-h] {pack,verify,sign,runtime,launcher} ...
 
 Build standalone Python executables and relocatable archives.
 
 positional arguments:
-  {pack,verify,sign,runtime}
+  {pack,verify,sign,runtime,launcher}
     pack                Build a standalone executable, relocatable archive, or unpacked directory
                         from a project or package.
     verify              Verify a standalone executable's integrity and metadata, or extract its
                         archive.
     sign                Sign a standalone executable or release artifact.
     runtime             Inspect or prune extracted runtime caches.
+    launcher            Inspect or pre-fetch pinned native launcher binaries.
 
 options:
   -h, --help            show this help message and exit
@@ -33,13 +34,15 @@ usage: vacpack pack [-h] [--config CONFIG] [--project PROJECT] [--package PACKAG
                     [--requirements REQUIREMENTS] [--name NAME] [--entry-point ENTRY_POINT]
                     [--module MODULE] [--script SCRIPT] [--command COMMAND] [--target TARGET]
                     [--python PYTHON_VERSION] [--output OUTPUT] [--archive ARCHIVE]
-                    [--directory DIRECTORY] [--tauri-sidecar] [--offline] [--wheels-dir DIR]
-                    [--no-pypi] [--require-hashes] [--assets-cmd ASSETS_CMD]
-                    [--assets-mount ASSETS_MOUNT] [--runtime RUNTIME]
-                    [--runtime-path RUNTIME_PATH] [--python-build PYTHON_BUILD]
-                    [--python-url PYTHON_URL] [--python-sha256 PYTHON_SHA256]
-                    [--custom-launcher CUSTOM_LAUNCHER] [--bundle-dir BUNDLE_DIR]
-                    [--wheel-platform WHEEL_PLATFORM] [--max-glibc MAX_GLIBC]
+                    [--directory DIRECTORY] [--compression {gzip,zstd}]
+                    [--compression-level LEVEL] [--prune-python {none,standard,minimal}]
+                    [--tauri-sidecar] [--offline] [--wheels-dir DIR] [--no-pypi]
+                    [--require-hashes] [--assets-cmd ASSETS_CMD] [--assets-mount ASSETS_MOUNT]
+                    [--runtime RUNTIME] [--runtime-path RUNTIME_PATH]
+                    [--python-build PYTHON_BUILD] [--python-url PYTHON_URL]
+                    [--python-sha256 PYTHON_SHA256] [--custom-launcher CUSTOM_LAUNCHER]
+                    [--bundle-dir BUNDLE_DIR] [--wheel-platform WHEEL_PLATFORM]
+                    [--max-glibc MAX_GLIBC]
                     [--compile-bytecode {none,checked-hash,unchecked-hash}]
                     [--env-prefix ENV_PREFIX] [--skip-compat-check]
 
@@ -66,9 +69,16 @@ Target & Outputs:
   --python PYTHON_VERSION
                         Bundled CPython version (for example 3.13 or 3.14t).
   --output OUTPUT       Output standalone executable path.
-  --archive ARCHIVE     Output relocatable .tar.gz archive path.
+  --archive ARCHIVE     Output relocatable .tar.gz or .tar.zst archive path.
   --directory DIRECTORY
                         Output unpacked runtime directory path.
+  --compression {gzip,zstd}
+                        Archive compression format (default: gzip, or zstd for .tar.zst and .tzst
+                        archives).
+  --compression-level LEVEL
+                        Archive compression level (1-9 for gzip, 1-19 for zstd).
+  --prune-python {none,standard,minimal}
+                        Trim unused files from staged CPython builds (default: standard).
   --tauri-sidecar       Format default output filename as a Tauri externalBin.
 
 Offline & Verification:
@@ -124,7 +134,7 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
   --extract-archive EXTRACT_ARCHIVE
-                        Write the embedded .tar.gz archive to this path.
+                        Write the embedded .tar.gz or .tar.zst archive to this path.
   --check-signature     Also verify the native or detached signature.
   --key KEY             Public key path or URI for detached cosign .sig verification (requires
                         --check-signature).
@@ -178,4 +188,23 @@ options:
   --env-prefix ENV_PREFIX
                         Override the environment variable prefix.
   --dry-run             Preview cache deletions without removing files.
+```
+
+## `vacpack launcher`
+
+```text
+usage: vacpack launcher [-h] [--target TARGET] [--all] [--cache-dir CACHE_DIR] [--offline]
+                        {status,fetch}
+
+positional arguments:
+  {status,fetch}
+
+options:
+  -h, --help            show this help message and exit
+  --target TARGET       Target OS/arch alias or triple to fetch (repeatable; defaults to active
+                        host).
+  --all                 Fetch all 6 supported native launchers.
+  --cache-dir CACHE_DIR
+                        Override the launcher download cache directory.
+  --offline             Verify bundled or cached launchers without downloading.
 ```

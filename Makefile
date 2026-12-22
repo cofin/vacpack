@@ -10,6 +10,7 @@ ifndef VERBOSE
 endif
 
 GO ?= go
+PYTHON ?= python3
 UV ?= uv
 LAUNCHER_OUT_DIR ?= src/py/vacpack/_launchers
 DIST_DIR ?= dist
@@ -151,7 +152,7 @@ coverage: ## Run Python unit tests with branch coverage report
 ##@ Build & Release
 
 .PHONY: build-launchers
-build-launchers: ## Cross-compile static native launchers into src/py/vacpack/_launchers
+build-launchers: ## Cross-compile static native launchers, .gz copies, and SHA256SUMS
 	@mkdir -p "$(LAUNCHER_OUT_DIR)"; \
 	for pair in $(TARGETS); do \
 		os="$${pair%/*}"; \
@@ -160,20 +161,35 @@ build-launchers: ## Cross-compile static native launchers into src/py/vacpack/_l
 		if [ "$${os}" = "windows" ]; then ext=".exe"; fi; \
 		out="$(CURDIR)/$(LAUNCHER_OUT_DIR)/vacpack-launcher-$${os}-$${arch}$${ext}"; \
 		echo "$(INFO) Building $${out}"; \
-		(cd src/go/launcher && CGO_ENABLED=0 GOOS="$${os}" GOARCH="$${arch}" $(GO) build -trimpath -ldflags="-s -w" -o "$${out}" .); \
-	done
+		(cd src/go/launcher && CGO_ENABLED=0 GOOS="$${os}" GOARCH="$${arch}" $(GO) build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o "$${out}" .); \
+	done; \
+	$(PYTHON) tools/scripts/build_wheels.py manifest --launchers-dir "$(LAUNCHER_OUT_DIR)"
 
 .PHONY: build-wheel
-build-wheel: ## Build Python wheel and sdist into dist/
-	@rm -f $(DIST_DIR)/vacpack-*.whl $(DIST_DIR)/vacpack-*.tar.gz
-	@$(UV) build
+build-wheel: ## Build Python wheels and sdist into dist/
+	@rm -f "$(DIST_DIR)"/vacpack-*.whl "$(DIST_DIR)"/vacpack-*.tar.gz
+	@$(UV) build --out-dir "$(DIST_DIR)"
+	@all_present=1; \
+	for pair in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do \
+		os="$${pair%/*}"; \
+		arch="$${pair#*/}"; \
+		ext=""; \
+		if [ "$${os}" = "windows" ]; then ext=".exe"; fi; \
+		if [ ! -f "$(LAUNCHER_OUT_DIR)/vacpack-launcher-$${os}-$${arch}$${ext}" ]; then all_present=0; fi; \
+	done; \
+	if [ "$${all_present}" -eq 1 ]; then \
+		$(PYTHON) tools/scripts/build_wheels.py stamp \
+			--base-wheel "$(DIST_DIR)"/vacpack-*-py3-none-any.whl \
+			--launchers-dir "$(LAUNCHER_OUT_DIR)" \
+			--out-dir "$(DIST_DIR)"; \
+	fi
 
 .PHONY: build
-build: build-launchers build-wheel ## Build static native launchers, Python wheel, and sdist
+build: build-launchers build-wheel ## Build static native launchers, Python wheels, and sdist
 
 .PHONY: verify-wheels
-verify-wheels: ## Verify built wheel metadata, typing markers, and absence of leaks
-	@$(UV) run --no-sync python tools/scripts/verify_wheels.py $(DIST_DIR)/vacpack-*.whl
+verify-wheels: ## Verify built wheel and sdist metadata, typing markers, and absence of leaks
+	@$(UV) run --no-sync python tools/scripts/verify_wheels.py $(DIST_DIR)/vacpack-*.whl $(DIST_DIR)/vacpack-*.tar.gz
 
 .PHONY: release-smoke
 release-smoke: ## Build distributions and smoke-test offline wheel installation

@@ -155,7 +155,10 @@ class MachOBinary:
         for _ in range(nsects):
             if sec_pos + _SEC_SIZE_64 > len(seg_bytes):
                 break
-            if MachOBinary._decode_cstr16(seg_bytes[sec_pos : sec_pos + 16]) == MACHO_SECTION_NAME:
+            if (
+                MachOBinary._decode_cstr16(seg_bytes[sec_pos : sec_pos + 16]) == MACHO_SECTION_NAME
+                and MachOBinary._decode_cstr16(seg_bytes[sec_pos + 16 : sec_pos + 32]) == MACHO_SEGMENT_NAME
+            ):
                 sec_size = struct.unpack_from(f"{endian}Q", seg_bytes, sec_pos + 40)[0]
                 sec_off = struct.unpack_from(f"{endian}I", seg_bytes, sec_pos + 48)[0]
                 return (int(sec_off), int(sec_size))
@@ -190,7 +193,9 @@ class MachOBinary:
                 and len(cmd_bytes) >= _SEG_CMD_SIZE_64
                 and cls._decode_cstr16(bytes(cmd_bytes[8:24])) == MACHO_SEGMENT_NAME
             ):
-                return cls._find_section_in_segment(bytes(cmd_bytes), endian)
+                found = cls._find_section_in_segment(bytes(cmd_bytes), endian)
+                if found is not None:
+                    return found
         return None
 
     @staticmethod

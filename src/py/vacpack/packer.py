@@ -35,6 +35,14 @@ class Packer:
         base_dir = (spec.project or Path.cwd()) / "dist"
         return base_dir / f"{spec.name}-{target.target_triple}{target.exe_suffix}"
 
+    @classmethod
+    def _resolve_output_target(cls, spec: PackConfig, target: TargetSpec) -> Optional[Path]:
+        if spec.output is not None:
+            return spec.output
+        if spec.archive is None and spec.directory is None:
+            return cls._default_output_path(spec, target)
+        return None
+
     @staticmethod
     def _publish_dir_atomically(staging_dir: Path, destination: Path) -> Path:
         parent = destination.parent.resolve()
@@ -171,17 +179,21 @@ class Packer:
         directory_path = (
             self._publish_dir_atomically(ctx.staging_dir, spec.directory) if spec.directory is not None else None
         )
-        output_target = spec.output
-        if output_target is None and spec.archive is None and spec.directory is None:
-            output_target = self._default_output_path(spec, target)
+        output_target = self._resolve_output_target(spec, target)
 
         archive_path: Optional[Path] = None
         archive_sha256: Optional[str] = None
-        built_archive = ctx.work_dir / f"{spec.name}-{target.target_triple}.tar.gz"
+        archive_suffix = ".tar.zst" if spec.compression == "zstd" else ".tar.gz"
+        built_archive = ctx.work_dir / f"{spec.name}-{target.target_triple}{archive_suffix}"
         if spec.archive is not None or output_target is not None:
             archive_dest = spec.archive or built_archive
             built_archive, built_sha = bundler.archive(
-                ctx.staging_dir, archive_dest, root_name=spec.name, target=target
+                ctx.staging_dir,
+                archive_dest,
+                root_name=spec.name,
+                target=target,
+                compression=spec.compression,
+                compression_level=spec.compression_level,
             )
             if spec.archive is not None:
                 archive_path = built_archive
@@ -249,28 +261,41 @@ class Packer:
             or bool(spec.packages)
         )
 
-    def _stage_bundle(self, ctx: PackContext, effective_wheel_platform: str) -> None:
+    def _stage_bundle(self, ctx: PackContext, effective_wheel_platform: str) -> Optional[Path]:
         spec = ctx.config
         target = ctx.target
+        staged_python_root: Optional[Path] = None
         if spec.assets is not None:
             project_root = (spec.project or Path.cwd()).resolve()
             AssetStager.run(spec.assets, ctx.staging_dir, project_root=project_root)
 
         if self._should_stage_python(spec):
-            _python_root, site_packages = DistributionStager.stage_python(
+            python_root, site_packages = DistributionStager.stage_python(
                 spec.python, target, ctx.staging_dir, offline=spec.offline
             )
+            staged_python_root = python_root
             ctx.site_packages = site_packages
+            if spec.python.prune != "none":
+                DistributionStager.prune_preinstalled_pip(python_root, site_packages, target)
             python_exe = ctx.staging_dir / target.python_relpath
             DistributionStager.install_dependencies(
                 site_packages, target, spec, uv_platform=effective_wheel_platform, python_executable=python_exe
             )
+            if spec.python.prune != "none":
+                DistributionStager.prune_python(
+                    python_root,
+                    site_packages,
+                    target,
+                    mode=spec.python.prune,
+                    keep_vacpack_launchers=(spec.name == "vacpack"),
+                )
 
         if spec.runtimes:
             runtime_paths = RuntimeStager.stage_all(spec.runtimes, target, ctx.staging_dir, offline=spec.offline)
             for rel_dir in runtime_paths:
                 if rel_dir not in ctx.path_prepend:
                     ctx.path_prepend.append(rel_dir)
+        return staged_python_root
 
     def _prepare_staging_dir(self, spec: PackConfig, target: TargetSpec, work_dir: Path) -> Path:
         if spec.bundle_dir is None:
@@ -285,6 +310,7 @@ class Packer:
             spec.assets is not None
             or bool(spec.runtimes)
             or bool(self._plugins)
+            or spec.compile_bytecode != "none"
             or (target.os_name == "darwin" and spec.sign.sign_inner_macho)
         )
         if needs_copy:
@@ -317,10 +343,13 @@ class Packer:
         spec = self._configure_spec()
         target = spec.target if isinstance(spec.target, TargetSpec) else TargetSpec.resolve(spec.target)
         effective_wheel_platform, effective_max_glibc = spec.effective_target_settings(target)
-        bundler = OnefileBundler(target, launcher_path=spec.custom_launcher)
+        bundler = OnefileBundler(target, launcher_path=spec.custom_launcher, offline=spec.offline)
         work_dir = Path(tempfile.mkdtemp(prefix=f"vacpack-{spec.name}-"))
         try:
             staging_dir = self._prepare_staging_dir(spec, target, work_dir)
+            if self._resolve_output_target(spec, target) is not None:
+                resolved_launcher = bundler.resolve_launcher()
+                bundler = OnefileBundler(target, launcher_path=resolved_launcher, offline=spec.offline)
 
             ctx = PackContext(
                 config=spec,
@@ -333,7 +362,7 @@ class Packer:
             for plugin in self._plugins:
                 plugin.before_stage(ctx)
 
-            self._stage_bundle(ctx, effective_wheel_platform)
+            staged_python_root = self._stage_bundle(ctx, effective_wheel_platform)
 
             if spec.bundle_dir is None and not any(ctx.staging_dir.iterdir()):
                 msg = (
@@ -344,6 +373,9 @@ class Packer:
 
             for plugin in self._plugins:
                 plugin.after_stage(ctx)
+
+            if staged_python_root is not None and spec.python.prune == "minimal":
+                DistributionStager.prune_unused_libpython(ctx.staging_dir, staged_python_root, target)
 
             self._compile_staged_bytecode(ctx)
 
