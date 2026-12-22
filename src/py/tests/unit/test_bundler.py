@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tarfile
 import urllib.error
+from email.message import Message
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
@@ -16,6 +17,8 @@ from typing import Any
 import pytest
 
 from tests.conftest import build_synthetic_elf64_verneed
+from tests.unit.test_pe import _build_pe64_with_trailer
+from vacpack.__metadata__ import __version__
 from vacpack.bundler import (
     OnefileBundler,
     archive_distribution,
@@ -25,8 +28,9 @@ from vacpack.bundler import (
     verify_file_sha256,
 )
 from vacpack.exceptions import VacpackError, VacpackIntegrityError
+from vacpack.pe import PEBinary
 from vacpack.targets import resolve_target
-from vacpack.trailer import LaunchConfig
+from vacpack.trailer import LaunchConfig, verify_onefile_trailer
 
 
 def test_archive_distribution_is_deterministic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -142,7 +146,7 @@ def test_resolve_launcher_cache_offline_and_manifest_validation(
     launchers_dir.mkdir()
     cache_dir = tmp_path / "cache"
     monkeypatch.setattr("vacpack.bundler._LAUNCHER_DIR", launchers_dir)
-    monkeypatch.setenv("VACPACK_LAUNCHER_BASE_URL", "https://mirror.example/launchers/")
+    monkeypatch.setenv("VACPACK_LAUNCHER_URL", "https://mirror.example/launchers/")
 
     spec = resolve_target("darwin-arm64")
     raw = b"macho-launcher-bytes"
@@ -158,7 +162,7 @@ def test_resolve_launcher_cache_offline_and_manifest_validation(
     with pytest.raises(VacpackError, match=r"No prebuilt launcher found.*make build-launchers"):
         resolve_launcher_binary(resolve_target("windows-x64"), cache_dir=cache_dir)
 
-    with pytest.raises(VacpackError, match=r"Offline mode is enabled.*vacpack launcher fetch.*--custom-launcher"):
+    with pytest.raises(VacpackError, match=r"Offline mode is enabled.*vacpack download.*--custom-launcher"):
         resolve_launcher_binary(spec, offline=True, cache_dir=cache_dir)
 
     (launchers_dir / "SHA256SUMS").write_text(
@@ -205,7 +209,7 @@ def test_resolve_launcher_raw_fallback_integrity_and_url_errors(
     launchers_dir.mkdir()
     cache_dir = tmp_path / "cache"
     monkeypatch.setattr("vacpack.bundler._LAUNCHER_DIR", launchers_dir)
-    monkeypatch.setenv("VACPACK_LAUNCHER_BASE_URL", "https://mirror.example/v1")
+    monkeypatch.setenv("VACPACK_LAUNCHER_URL", "https://mirror.example/v1")
 
     spec = resolve_target("windows-x64")
     raw = b"MZ-launcher"
@@ -344,3 +348,113 @@ def test_assemble_validates_zstd_window_limit(tmp_path: Path, payload: bytes, *,
     else:
         out, _ = assemble_onefile(archive, tmp_path / "out", cfg, launcher_path=launcher, target="linux-x64")
         assert out.is_file()
+
+
+def test_resolve_launcher_404_fallback_file_mirror_copy_bundled_and_cache_isolation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    launchers_dir = tmp_path / "launchers"
+    launchers_dir.mkdir()
+    monkeypatch.setattr("vacpack.bundler._LAUNCHER_DIR", launchers_dir)
+
+    spec = resolve_target("windows-x64")
+    raw = b"MZ-raw-launcher"
+    raw_sha = hashlib.sha256(raw).hexdigest()
+    gz_sha = hashlib.sha256(gzip.compress(raw, mtime=0)).hexdigest()
+    bundled_spec = resolve_target("linux-x64")
+    bundled_raw = b"ELF-bundled"
+    bundled_sha = hashlib.sha256(bundled_raw).hexdigest()
+    (launchers_dir / bundled_spec.launcher_filename).write_bytes(bundled_raw)
+    (launchers_dir / "SHA256SUMS").write_text(
+        f"{raw_sha}  {spec.launcher_filename}\n"
+        f"{gz_sha}  {spec.launcher_filename}.gz\n"
+        f"{bundled_sha}  {bundled_spec.launcher_filename}\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setenv("VACPACK_LAUNCHER_URL", "https://mirror.example/v0.2.0")
+    gz_url = f"https://mirror.example/v0.2.0/{spec.launcher_filename}.gz"
+    raw_url = f"https://mirror.example/v0.2.0/{spec.launcher_filename}"
+    seen = _install_fake_opener(
+        monkeypatch, {gz_url: urllib.error.HTTPError(gz_url, 404, "Not Found", Message(), None), raw_url: raw}
+    )
+    http_cache = tmp_path / "http-cache"
+    assert resolve_launcher_binary(spec, cache_dir=http_cache).read_bytes() == raw
+    assert seen == [gz_url, raw_url]
+
+    seen_500 = _install_fake_opener(
+        monkeypatch, {gz_url: urllib.error.HTTPError(gz_url, 500, "Server Error", Message(), None), raw_url: raw}
+    )
+    with pytest.raises(VacpackError, match="HTTP 500"):
+        resolve_launcher_binary(spec, cache_dir=tmp_path / "err-cache")
+    assert seen_500 == [gz_url]
+
+    mirror = tmp_path / "file-mirror"
+    mirror.mkdir()
+    (mirror / spec.launcher_filename).write_bytes(raw)
+    monkeypatch.setenv("VACPACK_LAUNCHER_URL", mirror.as_uri())
+
+    def _forbid_opener(*_args: object, **_kwargs: object) -> object:
+        msg = "file:// must not call urllib build_opener"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr("vacpack._download.urllib.request.build_opener", _forbid_opener)
+    file_cache = tmp_path / "file-cache"
+    assert resolve_launcher_binary(spec, cache_dir=file_cache).read_bytes() == raw
+
+    copied = OnefileBundler(bundled_spec, launcher_cache_dir=file_cache).resolve_launcher(copy_bundled=True)
+    assert copied == (file_cache / bundled_spec.launcher_filename).resolve()
+    assert copied.read_bytes() == bundled_raw
+    if sys.platform != "win32":
+        assert os.access(copied, os.X_OK)
+
+    monkeypatch.setenv("VACPACK_CACHE_DIR", str(tmp_path / "custom-dl"))
+    monkeypatch.setenv("VACPACK_RUNTIME_HOME", str(tmp_path / "other-rt" / "runtime"))
+    assert OnefileBundler.default_launcher_cache_dir() == (tmp_path / "custom-dl" / "launchers" / __version__).resolve()
+
+
+def test_archive_zstd_cli_scales_timeout_and_assemble_strips_presigned_pe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    (staging / "hello.txt").write_text("hello", encoding="utf-8")
+    monkeypatch.setitem(sys.modules, "compression.zstd", None)
+    monkeypatch.setitem(sys.modules, "backports.zstd", None)
+    monkeypatch.setattr("vacpack.bundler.shutil.which", lambda name: "/usr/bin/zstd" if name == "zstd" else None)
+
+    real_stat = Path.stat
+
+    def _fake_stat(self: Path, *args: Any, **kwargs: Any) -> Any:
+        if self.name == "archive.tar":
+            return SimpleNamespace(st_size=256 * 1024 * 1000)
+        return real_stat(self, *args, **kwargs)
+
+    seen_timeouts: list[object] = []
+
+    def _fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        seen_timeouts.append(kwargs.get("timeout"))
+        assert "-T1" in cmd
+        Path(cmd[cmd.index("-o") + 1]).write_bytes(b"\x28\xb5\x2f\xfd\x20\x00")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(Path, "stat", _fake_stat)
+    monkeypatch.setattr("vacpack.bundler.subprocess.run", _fake_run)
+    archive_distribution(staging, tmp_path / "big.tar.zst", compression="zstd")
+    assert seen_timeouts == [1000.0]
+
+    monkeypatch.setattr(Path, "stat", real_stat)
+    signed_launcher = tmp_path / "signed-launcher.exe"
+    signed_launcher.write_bytes(_build_pe64_with_trailer(b"STUB", cert_blob=b"OLD-CERT"))
+    payload = tmp_path / "payload.tar.gz"
+    payload.write_bytes(b"payload-data")
+    out, _ = assemble_onefile(
+        payload,
+        tmp_path / "app.exe",
+        LaunchConfig(app_name="demo", python_module="demo", python_relpath="python/python.exe"),
+        launcher_path=signed_launcher,
+        target="windows-x64",
+    )
+    assert PEBinary.has_signature(out) is False
+    assert b"OLD-CERT" not in out.read_bytes()
+    assert verify_onefile_trailer(out).config.app_name == "demo"

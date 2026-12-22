@@ -118,14 +118,15 @@ PyPI publishes six platform-tagged wheels covering Linux (`x86_64` and `aarch64`
 
 Hosts on macOS 12 or older, or on other architectures, install the `py3-none-any` fallback wheel. It contains zero compiled launchers and still includes `SHA256SUMS`. The source distribution also omits compiled launchers and includes the Go source under `src/go/launcher/`.
 
-When you target another platform, `vacpack` downloads that launcher from the matching GitHub Release and verifies both the `.gz` download and the uncompressed binary against `SHA256SUMS`. Set `VACPACK_LAUNCHER_BASE_URL` to point downloads at an internal mirror.
+When you target another platform, `vacpack` downloads that launcher from the matching GitHub Release and verifies both the `.gz` download and the uncompressed binary against `SHA256SUMS`. Set `VACPACK_LAUNCHER_URL` to the full version path of an internal mirror, such as `https://mirror.example.com/vacpack/v0.2.0` or `file:///srv/vacpack/v0.2.0`. Downloads prefer the `.gz` archive and fall back to the raw launcher binary only when the `.gz` file returns HTTP 404 or is missing on disk.
 
-Inspect or pre-warm launchers before running offline cross-target builds:
+Inspect launchers or download files ahead of offline cross-target builds:
 
 ```bash
-vacpack launcher status
-vacpack launcher fetch --target darwin-arm64
-vacpack launcher fetch --all
+vacpack download --status
+vacpack download --launchers --target macos-arm64
+vacpack download --launchers --all
+vacpack download --target windows-x64 --cache-dir ./cache
 ```
 
 When developing from source, build all six launchers, their `.gz` copies, and `SHA256SUMS`:

@@ -14,7 +14,7 @@ Standalone Python packaging draws on years of work across the ecosystem. These p
 
 `vacpack` combines these ideas around a narrow set of trade-offs:
 
-- **No compiler at package time**: Each platform wheel bundles the matching static launcher, and cross-target launchers (`linux`, `darwin`, `windows` across `amd64`/`arm64`) download on demand with SHA-256 verification. A `VACPCK01` JSON trailer configures each binary, so packing needs only Python 3.9+ and `uv`.
+- **No compiler at package time**: Each platform wheel bundles the matching static launcher, and cross-target launchers (`linux`, `darwin`, `windows` across `amd64`/`arm64`) download on demand with SHA-256 verification. A `VACPCK01` JSON trailer configures each binary, so packing needs only Python 3.9+ and `uv` or `pip`.
 - **Native container signing**: On macOS, payloads sit inside `LC_SEGMENT_64(__VACPACK)` before `__LINKEDIT` with an Apple-format ad-hoc `LC_CODE_SIGNATURE`. On Windows, trailers sit ahead of Authenticode `DataDirectory[4]`.
 - **Cached extraction**: Bundles extract once per SHA-256 digest into the OS user cache directory with exclusive locking. Later runs skip extraction.
-- **Built on `python-build-standalone` and `uv`**: Uses pinned `python-build-standalone` runtimes and `uv` wheel resolution by default. Custom source-built Python distributions work through `--python-build`.
+- **Built on `python-build-standalone` and standard Python tooling**: Uses pinned `python-build-standalone` runtimes, detects existing lockfiles (`uv.lock`, `pylock.toml`, `pdm.lock`, `poetry.lock`, `Pipfile.lock`, `requirements.lock`, and `requirements.txt`), builds wheels with your project's tool, and installs through `uv` or `pip`. Custom source-built Python distributions work through `--python-build`.

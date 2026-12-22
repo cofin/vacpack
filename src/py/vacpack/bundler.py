@@ -19,13 +19,14 @@ from types import ModuleType
 from typing import Final, Literal, Optional, Union
 
 from vacpack.__metadata__ import __version__
-from vacpack._download import download_verified, replace_verified
+from vacpack._download import DownloadNotFoundError, download_verified, replace_verified
 from vacpack._download import sha256_bytes as _sha256_bytes
 from vacpack._download import verify_sha256 as _verify_sha256
 from vacpack.config import CompressionMode, PackConfig
 from vacpack.elf import ElfInspector
 from vacpack.exceptions import VacpackError, VacpackIntegrityError
 from vacpack.macho import MachOBinary
+from vacpack.pe import PEBinary
 from vacpack.runtime_cache import RuntimeCache
 from vacpack.targets import TARGET_SPECS, TargetSpec
 from vacpack.trailer import LaunchConfig, TrailerCodec
@@ -61,6 +62,7 @@ _ZSTD_FCS_TWO_BYTE_LEN: Final[int] = 2
 _ZSTD_FCS_TWO_BYTE_OFFSET: Final[int] = 256
 _ZSTD_MAX_WINDOW_BYTES: Final[int] = 8 * 1024 * 1024
 _ZSTD_TIMEOUT_SECS: Final[float] = 600.0
+_ZSTD_TIMEOUT_BYTES_PER_SEC: Final[int] = 256 * 1024
 
 
 @dataclass(frozen=True)
@@ -112,7 +114,7 @@ class OnefileBundler:
     @staticmethod
     def default_launcher_cache_dir() -> Path:
         """Return the default version-scoped cache directory for downloaded launchers."""
-        return RuntimeCache.default_base("vacpack").parent / "downloads" / "launchers" / __version__
+        return RuntimeCache.default_download_root() / "launchers" / __version__
 
     @staticmethod
     def load_launcher_manifest() -> dict[str, str]:
@@ -218,6 +220,7 @@ class OnefileBundler:
         *,
         offline: Optional[bool] = None,
         cache_dir: Optional[Path] = None,
+        copy_bundled: bool = False,
     ) -> Path:
         """Locate, verify, or download the prebuilt native launcher binary for ``self.target``."""
         candidate = explicit_launcher if explicit_launcher is not None else self._launcher_path
@@ -230,6 +233,8 @@ class OnefileBundler:
         filename = self._target.launcher_filename
         bundled = _LAUNCHER_DIR / filename
         if bundled.is_file():
+            if copy_bundled:
+                return self._copy_bundled_launcher(bundled, filename, cache_dir)
             return bundled
 
         manifest = self.load_launcher_manifest()
@@ -257,7 +262,7 @@ class OnefileBundler:
         if is_offline:
             msg = (
                 f"Offline mode is enabled, but launcher {filename} is not cached at {cached}. "
-                f"Run 'vacpack launcher fetch --target {self._target.target_triple}' or pass --custom-launcher."
+                f"Run 'vacpack download --launchers --target {self._target.target_triple}' or pass --custom-launcher."
             )
             raise VacpackError(msg)
 
@@ -303,8 +308,11 @@ class OnefileBundler:
             ) as sink:
                 tmp = Path(sink.name)
                 try:
-                    with launcher.open("rb") as launcher_src:
-                        shutil.copyfileobj(launcher_src, sink)
+                    if PEBinary.has_signature(launcher):
+                        sink.write(PEBinary.strip_signature(launcher.read_bytes()))
+                    else:
+                        with launcher.open("rb") as launcher_src:
+                            shutil.copyfileobj(launcher_src, sink)
                     with archive_path.open("rb") as archive_src:
                         shutil.copyfileobj(archive_src, sink)
                     sink.write(trailer_bytes)
@@ -324,26 +332,66 @@ class OnefileBundler:
             out.with_name(f"{out.name}.sha256").write_text(f"{exe_digest}  {out.name}\n", encoding="utf-8")
         return out, exe_digest
 
+    def _copy_bundled_launcher(self, bundled: Path, filename: str, cache_dir: Optional[Path]) -> Path:
+        manifest = self.load_launcher_manifest()
+        pinned = manifest.get(filename)
+        expected = _verify_sha256(bundled, pinned) if pinned is not None else _sha256_bytes(bundled).hex()
+        base_cache = cache_dir if cache_dir is not None else self._launcher_cache_dir
+        resolved_cache = (base_cache if base_cache is not None else self.default_launcher_cache_dir()).resolve()
+        cached = resolved_cache / filename
+        if cached.is_file():
+            try:
+                _verify_sha256(cached, expected)
+            except VacpackIntegrityError:
+                pass
+            else:
+                return cached
+        resolved_cache.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            dir=str(resolved_cache), prefix=f".{filename}.", suffix=".tmp", delete=False
+        ) as sink:
+            tmp_path = Path(sink.name)
+            try:
+                with bundled.open("rb") as src:
+                    shutil.copyfileobj(src, sink)
+            except BaseException:
+                sink.close()
+                tmp_path.unlink(missing_ok=True)
+                raise
+        try:
+            tmp_path.chmod(0o755)
+        except BaseException:
+            tmp_path.unlink(missing_ok=True)
+            raise
+        replace_verified(tmp_path, cached, expected)
+        return cached
+
     @staticmethod
     def _fetch_launcher(filename: str, expected_raw: str, expected_gz: Optional[str], cached: Path) -> Path:
-        override = os.environ.get("VACPACK_LAUNCHER_BASE_URL", "").strip().rstrip("/")
+        override = os.environ.get("VACPACK_LAUNCHER_URL", "").strip().rstrip("/")
         base_url = override or f"{_DEFAULT_LAUNCHER_RELEASE_BASE}/v{__version__}"
         cached.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=str(cached.parent), prefix=f".{filename}.fetch-") as tmp_str:
             tmp_dir = Path(tmp_str)
             tmp_raw = tmp_dir / filename
+            fetched_gz = False
             if expected_gz is not None:
                 gz_name = f"{filename}.gz"
                 tmp_gz = tmp_dir / gz_name
-                download_verified(f"{base_url}/{gz_name}", tmp_gz, expected_gz, refresh=True)
                 try:
-                    with gzip.open(tmp_gz, "rb") as gz_in, tmp_raw.open("wb") as raw_out:
-                        shutil.copyfileobj(gz_in, raw_out)
-                except (OSError, EOFError, zlib.error) as exc:
-                    msg = f"Failed to decompress downloaded launcher {gz_name}: {exc}"
-                    raise VacpackIntegrityError(msg) from exc
-                _verify_sha256(tmp_raw, expected_raw)
-            else:
+                    download_verified(f"{base_url}/{gz_name}", tmp_gz, expected_gz, refresh=True)
+                except DownloadNotFoundError:
+                    fetched_gz = False
+                else:
+                    fetched_gz = True
+                    try:
+                        with gzip.open(tmp_gz, "rb") as gz_in, tmp_raw.open("wb") as raw_out:
+                            shutil.copyfileobj(gz_in, raw_out)
+                    except (OSError, EOFError, zlib.error) as exc:
+                        msg = f"Failed to decompress downloaded launcher {gz_name}: {exc}"
+                        raise VacpackIntegrityError(msg) from exc
+                    _verify_sha256(tmp_raw, expected_raw)
+            if not fetched_gz:
                 download_verified(f"{base_url}/{filename}", tmp_raw, expected_raw, refresh=True)
             tmp_raw.chmod(0o755)
             replace_verified(tmp_raw, cached, expected_raw)
@@ -383,11 +431,12 @@ class OnefileBundler:
             raw_tar = Path(tmp_str) / "archive.tar"
             with tarfile.open(raw_tar, mode="w") as tar:
                 cls._write_tar_entries(tar, resolved_staging, entries, arc_root, is_posix_target=is_posix_target)
+            timeout_secs = max(_ZSTD_TIMEOUT_SECS, raw_tar.stat().st_size / _ZSTD_TIMEOUT_BYTES_PER_SEC)
             cmd = [zstd_bin, f"-{level}", "-T1", "--check", "-q", "-f", "-o", str(out), str(raw_tar)]
             try:
-                proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=_ZSTD_TIMEOUT_SECS)
+                proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=timeout_secs)
             except subprocess.TimeoutExpired as exc:
-                msg = f"zstd compression timed out after {_ZSTD_TIMEOUT_SECS:.0f}s for {out}"
+                msg = f"zstd compression timed out after {timeout_secs:.0f}s for {out}"
                 raise VacpackError(msg) from exc
             if proc.returncode != 0:
                 msg = f"zstd compression failed for {out}: {proc.stderr.strip()}"

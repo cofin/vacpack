@@ -169,3 +169,6 @@ def test_compat_enforces_macos_13_floor(tmp_path: Path, target_alias: str, cputy
     (too_new / "ext.so").write_bytes(_build_synthetic_macho64(cputype, min_macos=(14, 0)))
     with pytest.raises(VacpackError, match=r"requires macOS 14\.0 \(target floor 13\.0\)"):
         verify_staged_compat(too_new, target)
+    assert verify_staged_compat(too_new, target, min_macos_version=(15, 0)) == []
+    with pytest.raises(VacpackError, match=r"requires macOS 13\.0 \(target floor 12\.0\)"):
+        verify_staged_compat(ok_dir, target, min_macos_version=(12, 0))

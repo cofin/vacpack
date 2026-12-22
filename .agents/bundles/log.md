@@ -2,6 +2,9 @@
 
 ## 2026-12-22
 
+- 2026-12-22 `archive`: simple-project-packaging (Simple Project Packaging and Multi-Tool Support (0.2.0)) — 19 task(s) closed; removed from specs/
+- 2026-12-22 `sync`: Closed 0 task(s), recorded 0 commit(s), freed 0 claim(s), updated 1 file(s).
+- 2026-12-22 `spec`: Created simple-project-packaging (Simple Project Packaging and Multi-Tool Support (0.2.0)).
 - 2026-12-22 `archive`: smaller-payloads (Reduce vacpack Package and Output Payload Sizes) — 7 task(s) closed; removed from specs/
 - 2026-12-22 `spec`: Created smaller-payloads (Reduce vacpack Package and Output Payload Sizes).
 

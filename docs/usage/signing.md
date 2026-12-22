@@ -2,20 +2,179 @@
 
 `vacpack` supports native binary signing across macOS, Windows, and Linux through `ArtifactSigner`, `vacpack sign`, and `vacpack verify --check-signature`.
 
-## Signing Commands
+Signing `vacpack`'s own launcher binaries does not sign your application. Every `vacpack pack` run embeds your payload into the launcher, which replaces or invalidates any earlier signature. Sign the final built executable (and inner native binaries when needed) with your own publisher certificate.
 
-Sign an assembled executable from the CLI:
+| Platform | Identity | Common options | What removes warnings |
+| :--- | :--- | :--- | :--- |
+| macOS | Developer ID Application | Apple Developer Program ($99/year) | Hardened Runtime, timestamp, and Apple notarization |
+| Windows | Public-trust Authenticode (RSA recommended) | Azure Artifact Signing ($9.99/month Basic, 5,000 signatures), SignPath Foundation (free for qualifying OSS), or CA with HSM | SHA-256 signature, RFC 3161 timestamp, and SmartScreen reputation |
+| Linux | `cosign` or `gpg` key | Keyless OIDC, local key, or GPG keyring | Detached `.sig` or `.asc` verification |
+
+## Per-Target Signing Configuration
+
+Configure signing per platform with `[tool.vacpack.targets.<name>.sign]` using short target names. A per-target table replaces the top-level `[tool.vacpack.sign]` table for that target.
+
+```toml
+[tool.vacpack.targets.macos-arm64.sign]
+mode = "sign"
+identity = "Developer ID Application: Example Corp (TEAMID1234)"
+entitlements = "entitlements.plist"
+sign_inner_macho = true
+notarize = true
+notary_profile = "example-notary"
+
+[tool.vacpack.targets.windows-x64.sign]
+mode = "sign"
+sign_inner_pe = true
+command = [
+    "signtool", "sign", "/fd", "SHA256",
+    "/tr", "http://timestamp.acs.microsoft.com", "/td", "SHA256",
+    "/dlib", "Azure.CodeSigning.Dlib.dll", "/dmdf", "metadata.json",
+    "{file}",
+]
+```
+
+For local development builds, override a CI signing configuration with `--sign-mode` on `vacpack pack`. Passing `--sign-mode adhoc` or `--sign-mode none` also disables `notarize` for that run.
 
 ```bash
-# macOS ad-hoc (or Developer ID with --identity and optional --notarize)
-vacpack sign dist/myapp --mode adhoc
-vacpack sign dist/myapp --mode sign --identity "Developer ID Application: Example"
+vacpack pack --target macos-arm64 --sign-mode adhoc
+```
 
-# Windows Authenticode (signtool on Windows, osslsigncode cross-host)
-vacpack sign dist/myapp.exe --mode sign --identity cert.pfx --timestamp-url http://timestamp.digicert.com
+## macOS Signing and Notarization
 
-# Linux detached signature (cosign or gpg)
+By default, `vacpack` embeds an Apple-format ad-hoc `LC_CODE_SIGNATURE` so Apple Silicon runs the binary without `SIGKILL (137)`. To pass Gatekeeper on downloaded binaries, sign with a Developer ID Application certificate, enable Hardened Runtime with a secure timestamp, and notarize with Apple.
+
+### Inner Mach-O binaries and entitlements
+
+At runtime, `vacpack` extracts `python3` and native extensions into `~/Library/Caches/<app>/runtime/<sha>/`. Set `sign_inner_macho = true` to sign inner Mach-O files deepest first before sealing, so `python3`, `.dylib`, and `.so` files share your Team ID. Read-only file modes are restored after signing, and `entitlements` is applied only to Mach-O executables (`MH_EXECUTE`).
+
+`vacpack` does not attach exception entitlements automatically. It warns when `sign_inner_macho = true` uses a Developer ID without `entitlements`, or when `notarize = true` runs without `sign_inner_macho`. Save only the entitlements your app needs in `entitlements.plist`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Needed by Python ctypes and libraries that allocate executable memory -->
+  <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+  <true/>
+  <!-- Needed by JIT runtimes such as bun or node -->
+  <key>com.apple.security.cs.allow-jit</key>
+  <true/>
+  <!-- Needed only if your app loads plugins signed by another Team ID -->
+  <key>com.apple.security.cs.disable-library-validation</key>
+  <true/>
+</dict>
+</plist>
+```
+
+### Notarization and offline first run
+
+Store App Store Connect API credentials in the keychain once, then pass the profile name with `notary_profile` (and `notary_keychain` or `--notary-keychain` for a temporary CI keychain):
+
+```bash
+xcrun notarytool store-credentials "example-notary" \
+  --key AuthKey_XXXXXXXXXX.p8 \
+  --key-id XXXXXXXXXX \
+  --issuer 00000000-0000-0000-0000-000000000000 \
+  --keychain build.keychain-db
+
+vacpack sign dist/myapp \
+  --mode sign \
+  --identity "Developer ID Application: Example Corp (TEAMID1234)" \
+  --entitlements entitlements.plist \
+  --notarize \
+  --notary-profile example-notary \
+  --notary-keychain build.keychain-db
+```
+
+`vacpack` rejects notarization on ad-hoc signatures. During `pack()` with `sign_inner_macho = true`, it zips both the outer binary and the signed inner Mach-O files by using `ditto -c -k` (falling back to `zipfile` when `ditto` is absent). It runs `xcrun notarytool submit --output-format json --wait`, requires `status` equal to `Accepted`, and fetches `notarytool log <id>` on failure.
+
+Apple cannot staple a notarization ticket to a bare Mach-O executable. On first run, macOS checks Apple's servers online and caches the ticket. For air-gapped machines, wrap the signed binary in a signed `.dmg` or `.pkg` (using a Developer ID Installer certificate for `.pkg`), notarize that container, and run `xcrun stapler staple`.
+
+Inspect the signature and Gatekeeper readiness on macOS:
+
+```bash
+codesign -dvv dist/myapp
+syspolicy_check distribution dist/myapp
+```
+
+## Windows Authenticode Signing
+
+Public-trust certificate authorities no longer issue downloadable `.pfx` files. Keys must live in a hardware token, a cloud HSM, or a managed service such as Azure Artifact Signing. Azure Artifact Signing issues 3-day certificates, so always include an RFC 3161 timestamp such as `http://timestamp.acs.microsoft.com`.
+
+Microsoft removed the automatic SmartScreen bypass for EV certificates. Signing with OV, EV, or Azure Artifact Signing replaces "Unknown publisher" with your verified publisher name. New releases can still show a SmartScreen prompt until download reputation builds.
+
+### Smart App Control and inner PE binaries
+
+`python-build-standalone` and most PyPI `.pyd` and `.dll` files are unsigned. On Windows 11 with Smart App Control (or enterprise WDAC and AppLocker), set `sign_inner_pe = true` to sign unsigned 64-bit PE files before sealing. `vacpack` skips already-signed files, `/vacpack/_launchers/`, and packaging template `.exe` files under `distlib` and `setuptools`, and it batches `signtool` calls in groups of 50. Prefer RSA keys for broad Smart App Control and WDAC compatibility.
+
+### `signtool` and `osslsigncode`
+
+On Windows, `vacpack` checks `PATH` for `signtool` and then searches the newest installed Windows 10/11 SDK under `Windows Kits\10\bin`. It chooses the `signtool` flag from `identity`:
+
+- Paths ending in `.pfx` or `.p12` pass `/f` (for local, test, or enterprise PKI bundles).
+- 40-character hexadecimal strings pass `/sha1` (certificate thumbprint in the Windows store).
+- All other values pass `/n` (certificate subject name).
+
+Set `VACPACK_SIGN_PASSWORD` when signing with a password-protected `.pfx` or `.p12` file. `vacpack` redacts the `/p` value from `signtool` error messages, and passes it to `osslsigncode` through a `0o600` temporary file with `-readpass`.
+
+```bash
+VACPACK_SIGN_PASSWORD="$PFX_PASSWORD" vacpack sign dist/myapp.exe \
+  --mode sign \
+  --identity cert.pfx \
+  --timestamp-url http://timestamp.digicert.com
+```
+
+If you assemble onto a pre-signed PE `--custom-launcher`, `vacpack` strips its trailing Authenticode certificate table and zeros the PE checksum before appending the payload.
+
+## Custom Signing Commands (`sign.command`)
+
+Use `sign.command` (or `--sign-command` on `vacpack sign`) for HSMs, cloud signers, or cross-host tools. Pass a string or a list of arguments containing `{file}`. `vacpack` runs the command without a shell for both inner and outer binaries, and it cannot be combined with `sign.tool`.
+
+Cross-sign a Windows executable from Linux or macOS with `jsign`:
+
+```toml
+[tool.vacpack.targets.windows-x64.sign]
+mode = "sign"
+command = [
+    "jsign",
+    "--storetype", "TRUSTEDSIGNING",
+    "--keystore", "eus.codesigning.azure.net",
+    "--alias", "account/profile",
+    "--tsaurl", "http://timestamp.acs.microsoft.com",
+    "{file}",
+]
+```
+
+Cross-sign a macOS executable with `rcodesign`:
+
+```toml
+[tool.vacpack.targets.macos-arm64.sign]
+mode = "sign"
+command = ["rcodesign", "sign", "--p12-file", "dev-id.p12", "--code-signature-flags", "runtime", "{file}"]
+```
+
+## Two-Step CI Signing Workflow
+
+When an isolated signing runner or GitHub Action signs files outside `vacpack`, stage first, sign inner binaries, seal, and then sign the outer binary:
+
+```bash
+vacpack pack --target windows-x64 --sign-mode none --directory ./stage
+# Run your external signer on unsigned binaries inside ./stage
+vacpack pack --target windows-x64 --bundle-dir ./stage --name myapp --entry-point myapp.cli:main --sign-mode none --output dist/myapp.exe
+vacpack sign dist/myapp.exe --mode sign --sign-command "my-signer {file}"
+```
+
+When `--target` is omitted, `vacpack sign` detects the target from Mach-O, PE, or ELF headers and falls back to the host target for archives. After in-place signing, it refreshes an existing `<artifact>.sha256` sidecar.
+
+## Linux Signing and Verification
+
+Sign a Linux executable with a detached `cosign` or `gpg` signature:
+
+```bash
 vacpack sign dist/myapp --mode sign --tool cosign
+vacpack sign dist/myapp --mode sign --tool gpg --identity release@example.com
 ```
 
 Verify both the embedded `VACPCK01` trailer digest and the platform signature:
@@ -34,6 +193,12 @@ vacpack verify --check-signature \
   dist/myapp
 ```
 
+On Windows, `vacpack verify --check-signature` runs `signtool verify /pa` (using the same Windows SDK lookup). Off-host Windows inspection stays `static-inspect` (`verified: false`) because Linux TLS root stores do not reliably include Microsoft code-signing roots. To verify a Windows binary off-host against your own root bundle, run `osslsigncode` directly:
+
+```bash
+osslsigncode verify -CAfile roots.pem -in dist/myapp.exe
+```
+
 ## `SignatureReport` Contract
 
 `SignatureReport` separates signature presence from cryptographic verification:
@@ -41,14 +206,14 @@ vacpack verify --check-signature \
 - `signed`: records whether a signature or certificate table is present.
 - `verified`: records whether a native verifier (`codesign`, `signtool`, `gpg`, or `cosign verify-blob`) cryptographically verified it.
 
-Without `--key` or certificate flags, a detached Linux `.sig` reports `signed: true, verified: false` (`static-inspect`). Off-host macOS and Windows inspection without `codesign` or `signtool` also sets `verified: false`.
+On macOS, `verify()` also runs `codesign -dvv` so `details` distinguishes ad-hoc signatures from Developer ID `Authority` and `TeamIdentifier` values. Without `--key` or certificate flags, a detached Linux `.sig` reports `signed: true, verified: false` (`static-inspect`). Off-host macOS and Windows inspection without `codesign` or `signtool` also sets `verified: false`.
 
 `vacpack verify --check-signature` exits `1` whenever `signed` or `verified` is `false`.
 
 ## Platform Details
 
 - **macOS (Mach-O)**: Assembly places the payload in `LC_SEGMENT_64(__VACPACK)` / `section_64(__payload)` before `__LINKEDIT` and adds an Apple-format ad-hoc `LC_CODE_SIGNATURE`. Apple Silicon executes the binary without `SIGKILL (137)`. Re-signing with `codesign` preserves the payload.
-- **Windows (PE32+)**: Payloads and trailers sit before the Authenticode Certificate Table (`DataDirectory[4]`). Signing with `signtool` or `osslsigncode` appends the signature without breaking trailer lookup.
-- **Linux (ELF)**: Signing creates detached `.sig` or `.asc` signatures with `cosign` or `gpg`. Modifying ELF sections after assembly would invalidate the EOF trailer.
+- **Windows (PE32+)**: Payloads and trailers sit before the Authenticode Certificate Table (`DataDirectory[4]`). Signing with `signtool`, `osslsigncode`, or `jsign` appends the signature without breaking trailer lookup.
+- **Linux (ELF)**: Signing creates detached `.sig` or `.asc` signatures with `cosign` or `gpg`. Modifying ELF sections after assembly invalidates the EOF trailer.
 
-When `Packer` signs during `pack()`, it recomputes `PackResult.output_sha256` and writes `<binary>.sha256` after signing finishes. Checksum sidecars always match the final binary.
+When `Packer` signs in place during `pack()`, it always recomputes `PackResult.output_sha256` and writes `<binary>.sha256` after signing finishes. Checksum sidecars match the final binary.

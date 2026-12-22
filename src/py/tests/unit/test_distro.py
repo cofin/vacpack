@@ -1,19 +1,30 @@
 """Unit tests for base Python distribution staging, confined extraction, and uv installation."""
 
 import hashlib
+import importlib.util
 import io
+import json
 import shutil
 import subprocess
 import sys
 import tarfile
 import zipfile
+from collections.abc import Sequence
 from pathlib import Path, PureWindowsPath
 from types import ModuleType
 
 import pytest
 
 from tests.conftest import build_synthetic_elf64_dynamic
-from vacpack.config import PackConfig, PruneMode, PythonConfig
+from vacpack._markers import (
+    evaluate_marker,
+    filter_requirements_for_target,
+    pip_platform_tags,
+    target_marker_env,
+    version_matches_specifiers,
+)
+from vacpack._tooling import classify_lockfile, expand_dependency_groups, is_non_package_project
+from vacpack.config import InstallerMode, PackConfig, PythonConfig, PythonSize
 from vacpack.distro import (
     PBS_SUPPORTED_VERSIONS,
     ArchiveExtractor,
@@ -350,7 +361,7 @@ def test_install_dependencies_uses_python_flag_for_freethreaded_targets(
     install_dependencies(site_packages, TargetSpec.resolve("darwin-arm64"), native_spec, python_executable=fake_py)
     assert len(recorded) == 1
     assert "--python-version" not in recorded[0]
-    assert recorded[0][recorded[0].index("--python") + 1] == str(fake_py)
+    assert recorded[0][recorded[0].index("--python") + 1] == str(fake_py.resolve())
 
 
 def test_install_dependencies_require_hashes_with_local_wheel_real_uv(tmp_path: Path) -> None:
@@ -468,8 +479,8 @@ def _touch(path: Path, data: bytes = b"x") -> None:
     path.write_bytes(data)
 
 
-@pytest.mark.parametrize("mode", ["none", "standard", "minimal"])
-def test_prune_python_posix_modes_and_vacpack_launchers(tmp_path: Path, mode: PruneMode) -> None:
+@pytest.mark.parametrize("mode", ["full", "standard", "minimal"])
+def test_prune_python_posix_modes_and_vacpack_launchers(tmp_path: Path, mode: PythonSize) -> None:
     target = TargetSpec.resolve("linux-x64")
     py_root = tmp_path / "python"
     stdlib = py_root / "lib" / "python3.14t"
@@ -512,12 +523,12 @@ def test_prune_python_posix_modes_and_vacpack_launchers(tmp_path: Path, mode: Pr
     ):
         _touch(py_root / rel)
 
-    if mode != "none":
+    if mode != "full":
         DistributionStager.prune_preinstalled_pip(py_root, sp, target)
     DistributionStager.prune_python(py_root, sp, target, mode=mode)
 
-    keep_std = mode == "none"
-    keep_min = mode in {"none", "standard"}
+    keep_std = mode == "full"
+    keep_min = mode in {"full", "standard"}
     assert (py_root / "bin" / "python3").is_file()
     assert (stdlib / "os.py").is_file()
     assert (stdlib / "lib-dynload" / "_ssl.so").is_file()
@@ -678,3 +689,862 @@ def test_read_safe_symlink_normalizes_windows_separators(
             ArchiveExtractor._read_safe_symlink(tmp_path / "link")
     else:
         assert ArchiveExtractor._read_safe_symlink(tmp_path / "link") == expected
+
+
+def _write_test_wheel(
+    directory: Path,
+    name: str,
+    version: str = "1.0.0",
+    *,
+    tag: str = "py3-none-any",
+    requires: Sequence[str] = (),
+    extras: Sequence[str] = (),
+) -> tuple[Path, str]:
+    directory.mkdir(parents=True, exist_ok=True)
+    dist_name = name.replace("-", "_")
+    whl = directory / f"{dist_name}-{version}-{tag}.whl"
+    dist_info = f"{dist_name}-{version}.dist-info"
+    meta_lines = ["Metadata-Version: 2.1", f"Name: {name}", f"Version: {version}"]
+    meta_lines.extend(f"Provides-Extra: {item}" for item in extras)
+    meta_lines.extend(f"Requires-Dist: {item}" for item in requires)
+    pure = "true" if tag.endswith("-any") else "false"
+    with zipfile.ZipFile(whl, "w") as zf:
+        zf.writestr(f"{dist_name}.py", f"VERSION = {version!r}\n")
+        zf.writestr(f"{dist_info}/METADATA", "\n".join(meta_lines) + "\n\n")
+        zf.writestr(f"{dist_info}/WHEEL", f"Wheel-Version: 1.0\nRoot-Is-Purelib: {pure}\nTag: {tag}\n")
+        zf.writestr(f"{dist_info}/RECORD", "")
+    return whl, hashlib.sha256(whl.read_bytes()).hexdigest()
+
+
+def _has_real_pip() -> bool:
+    return (
+        importlib.util.find_spec("pip") is not None
+        or shutil.which("pip") is not None
+        or shutil.which("pip3") is not None
+    )
+
+
+@pytest.mark.parametrize(
+    ("target_alias", "marker", "expected"),
+    [
+        ("windows-x64", "sys_platform == 'win32' and os.name == 'nt' and platform_machine == 'AMD64'", True),
+        ("windows-arm64", "platform_machine == 'ARM64' and platform_system == 'Windows'", True),
+        ("macos-arm64", "sys.platform == 'darwin' and platform_machine == 'arm64'", True),
+        ("linux-arm64", "sys_platform == 'linux' and platform_machine == 'aarch64'", True),
+        ("linux-x64", "python_full_version == '3.13.*' and '3.10' <= python_version", True),
+        ("linux-x64", "'3.13.*' == python_full_version and python_full_version ~= '3.13.0'", True),
+        ("linux-x64", "python_version === '3.13' and python_full_version != '3.12.*'", True),
+        ("linux-x64", "'pg_sql' in extras and 'dev' not in dependency_groups", True),
+        ("linux-x64", "'ops' in dependency_groups and extra == 'PG_SQL'", True),
+        ("linux-x64", "sys_platform == 'win32' or (platform_machine == 'arm64' and os_name == 'posix')", False),
+    ],
+)
+def test_evaluate_marker_pep508_and_pep751(target_alias: str, marker: str, *, expected: bool) -> None:
+    env = target_marker_env(
+        TargetSpec.resolve(target_alias),
+        "3.13",
+        full_version="3.13.15",
+        extra="pg-sql",
+        extras=frozenset({"pg-sql"}),
+        dependency_groups=frozenset({"ops"}),
+    )
+    assert evaluate_marker(marker, env) is expected
+
+
+@pytest.mark.parametrize(
+    ("version", "spec", "expected"),
+    [
+        ("1.0.dev0", "<1.0a1", True),
+        ("1.0a1", "<1.0", False),
+        ("1.0.post1", ">1.0", False),
+        ("1.0+local", "==1.0", True),
+        ("1.0+local", "<=1.0", True),
+        ("1.0+local", ">=1.0", True),
+        ("1.0+local", "<1.0", False),
+        ("1.0+local", ">1.0", False),
+        ("1!0.1", ">9.9", True),
+        ("1.4.5", "~=1.4.2", True),
+        ("1.5.0", "~=1.4.2", False),
+        ("3.15.1", "==3.15.*", True),
+        ("3.15", "==3.15.0.*", True),
+    ],
+)
+def test_version_matches_specifiers(version: str, spec: str, *, expected: bool) -> None:
+    assert version_matches_specifiers(version, spec) is expected
+
+
+def test_pip_platform_tags_and_filter_requirements() -> None:
+    glibc_x64 = pip_platform_tags(TargetSpec.resolve("linux-x64"))
+    assert glibc_x64[0] == "manylinux_2_28_x86_64"
+    assert "manylinux2014_x86_64" in glibc_x64
+    assert "manylinux2010_x86_64" in glibc_x64
+    assert "manylinux1_x86_64" in glibc_x64
+
+    glibc_arm = pip_platform_tags(TargetSpec.resolve("linux-arm64"), wheel_platform="aarch64-manylinux_2_34")
+    assert glibc_arm[0] == "manylinux_2_34_aarch64"
+    assert "manylinux2014_aarch64" in glibc_arm
+    assert "manylinux2010_aarch64" not in glibc_arm
+
+    assert pip_platform_tags(TargetSpec.resolve("linux-x64-musl")) == (
+        "musllinux_1_2_x86_64",
+        "musllinux_1_1_x86_64",
+        "musllinux_1_0_x86_64",
+    )
+    mac_arm = pip_platform_tags(TargetSpec.resolve("macos-arm64"), min_macos_version=(15, 0))
+    assert mac_arm[:2] == ("macosx_15_0_arm64", "macosx_15_0_universal2")
+    assert "macosx_10_9_universal2" in mac_arm
+    assert "macosx_10_9_x86_64" not in mac_arm
+    assert pip_platform_tags(TargetSpec.resolve("windows-x64")) == ("win_amd64",)
+    assert pip_platform_tags(TargetSpec.resolve("windows-arm64")) == ("win_arm64",)
+
+    raw = (
+        "# header\n"
+        "-i https://idx.example/simple\n"
+        "-e .\n"
+        "./\n"
+        "winpkg==1.0.0 ; sys_platform == 'win32' \\\n"
+        "    --hash=sha256:aaa # keep hash\n"
+        "linpkg==2.0.0 ; sys_platform == 'linux' --hash=sha256:bbb\n"
+    )
+    win_env = target_marker_env(TargetSpec.resolve("windows-x64"), "3.13")
+    info = filter_requirements_for_target(raw, win_env, strip_self=True, strip_markers=True)
+    assert info.has_requirements is True
+    assert info.all_pinned is True
+    assert info.all_hashed is True
+    assert info.requirement_lines == ("winpkg==1.0.0 --hash=sha256:aaa",)
+    assert info.option_lines == ("-i https://idx.example/simple",)
+
+
+def test_detect_lockfile_priority_workspace_and_git_boundary(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    member = ws / "packages" / "app"
+    member.mkdir(parents=True)
+    (ws / "uv.lock").write_text("version = 1\n", encoding="utf-8")
+    (ws / "pyproject.toml").write_text('[project]\nname = "root"\n', encoding="utf-8")
+    assert DistributionStager.detect_lockfile(member) is None
+
+    (ws / "pyproject.toml").write_text('[tool.uv.workspace]\nmembers = ["packages/*"]\n', encoding="utf-8")
+    assert DistributionStager.detect_lockfile(member) == (ws / "uv.lock").resolve()
+
+    (member / ".git").mkdir()
+    assert DistributionStager.detect_lockfile(member) is None
+
+    (member / "requirements.txt").write_text("a==1.0\n", encoding="utf-8")
+    (member / "pylock.toml").write_text('lock-version = "1.0"\n', encoding="utf-8")
+    assert DistributionStager.detect_lockfile(member) == (member / "pylock.toml").resolve()
+    assert classify_lockfile(Path("pylock.prod.toml")) == "pylock"
+
+
+@pytest.mark.parametrize(
+    ("lock_name", "groups", "expect_flag", "forbid_flag"),
+    [
+        ("pdm.lock", (), "--prod", None),
+        ("pdm.lock", ("dev",), "-G", "--prod"),
+        ("poetry.lock", ("ops",), "main,ops", "--with"),
+        ("Pipfile.lock", ("ops",), "default,ops", None),
+    ],
+)
+def test_exporter_commands_and_cwd_forwarding(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    lock_name: str,
+    groups: tuple[str, ...],
+    expect_flag: str,
+    forbid_flag: object,
+) -> None:
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / "pyproject.toml").write_text(
+        '[project]\nname = "demo"\n[project.optional-dependencies]\npg = ["psycopg"]\n'
+        '[dependency-groups]\ndev = ["pytest"]\n[tool.uv]\npackage = false\n',
+        encoding="utf-8",
+    )
+    (proj / lock_name).write_text("{}\n", encoding="utf-8")
+    recorded: list[tuple[list[str], object, object]] = []
+
+    def _fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        recorded.append((cmd, kwargs.get("cwd"), kwargs.get("env")))
+        for flag in ("-o", "--output"):
+            if flag in cmd:
+                Path(cmd[cmd.index(flag) + 1]).write_text("dep==1.0.0 --hash=sha256:abc\n", encoding="utf-8")
+        stdout = "dep==1.0.0 --hash=sha256:abc\n" if "pipenv" in cmd[0] else ""
+        return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
+
+    monkeypatch.setenv("UV_COMPILE_BYTECODE", "1")
+    monkeypatch.setattr("vacpack.distro.shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr("vacpack.distro.subprocess.run", _fake_run)
+
+    sp = tmp_path / "sp"
+    sp.mkdir()
+    extras = () if lock_name == "Pipfile.lock" else ("pg",)
+    install_dependencies(
+        sp,
+        TargetSpec.resolve("linux-x64"),
+        PackConfig(name="demo", module="demo", project=proj, extras=extras, groups=groups, packages=("extra-pkg",)),
+    )
+    export_cmd, export_cwd, _ = recorded[0]
+    assert export_cwd == str(proj.resolve())
+    assert expect_flag in export_cmd
+    if isinstance(forbid_flag, str):
+        assert forbid_flag not in export_cmd
+    assert len(recorded) == 3
+    dep_cmd, _, dep_env = recorded[1]
+    pkg_cmd, _, _ = recorded[2]
+    assert "--require-hashes" in dep_cmd
+    assert "--no-compile-bytecode" in dep_cmd
+    assert isinstance(dep_env, dict)
+    assert "UV_COMPILE_BYTECODE" not in dep_env
+    assert "extra-pkg" not in dep_cmd
+    assert "extra-pkg" in pkg_cmd
+    assert "--require-hashes" not in pkg_cmd
+
+
+def test_uv_workspace_export_and_zero_matching_deps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ws = tmp_path / "ws"
+    member = ws / "app"
+    member.mkdir(parents=True)
+    (ws / "pyproject.toml").write_text('[tool.uv.workspace]\nmembers = ["app"]\n', encoding="utf-8")
+    (ws / "uv.lock").write_text("version = 1\n", encoding="utf-8")
+    (member / "pyproject.toml").write_text('[project]\nname = "member-app"\n', encoding="utf-8")
+    whl = tmp_path / "member_app-1.0.0-py3-none-any.whl"
+    whl.write_bytes(b"PK\x03\x04")
+
+    recorded: list[tuple[list[str], object]] = []
+
+    def _fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        recorded.append((cmd, kwargs.get("cwd")))
+        if cmd[1] == "export":
+            Path(cmd[cmd.index("-o") + 1]).write_text("winonly==1.0.0 ; sys_platform == 'win32'\n", encoding="utf-8")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr("vacpack.distro.shutil.which", lambda name: "/usr/bin/uv" if name == "uv" else None)
+    monkeypatch.setattr("vacpack.distro.subprocess.run", _fake_run)
+    sp = tmp_path / "sp"
+    sp.mkdir()
+    install_dependencies(
+        sp,
+        TargetSpec.resolve("linux-x64"),
+        PackConfig(name="member-app", module="member_app", project=member, wheel=whl, cache_dir=tmp_path / "cache"),
+    )
+    assert len(recorded) == 2
+    export_cmd, export_cwd = recorded[0]
+    assert export_cwd == str(ws.resolve())
+    assert export_cmd[export_cmd.index("--package") + 1] == "member-app"
+    assert "--cache-dir" in export_cmd
+    local_cmd, _ = recorded[1]
+    assert "--no-deps" in local_cmd
+    assert str(whl.resolve()) in local_cmd
+
+
+@pytest.mark.parametrize("lock_name", ["requirements.txt", "requirements.lock", "Pipfile.lock"])
+def test_extras_rejected_on_plain_requirements_and_pipfile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lock_name: str
+) -> None:
+    lock = tmp_path / lock_name
+    lock.write_text("{}\n" if lock_name == "Pipfile.lock" else "a==1.0.0\n", encoding="utf-8")
+    monkeypatch.setattr("vacpack.distro.shutil.which", lambda name: "/usr/bin/uv" if name == "uv" else None)
+    with pytest.raises(VacpackError, match="not supported with"):
+        install_dependencies(
+            tmp_path / "sp",
+            TargetSpec.resolve("linux-x64"),
+            PackConfig(name="demo", module="demo", lockfile=lock, extras=("pg",)),
+        )
+
+
+def test_pure_python_lockfile_readers_and_poetry_fallback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    captured_reqs: list[str] = []
+
+    def _fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if "poetry" in cmd[0]:
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr='The command "export" is not defined.')
+        env = kwargs.get("env")
+        assert isinstance(env, dict)
+        assert "PIP_REQUIRE_VIRTUALENV" not in env
+        assert "PIP_COMPILE" not in env
+        if "-r" in cmd and "download" in cmd:
+            captured_reqs.append(Path(cmd[cmd.index("-r") + 1]).read_text(encoding="utf-8"))
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setenv("PIP_REQUIRE_VIRTUALENV", "1")
+    monkeypatch.setenv("PIP_COMPILE", "1")
+    monkeypatch.setattr("vacpack.distro.DistributionStager._has_module", lambda _name: False)
+    monkeypatch.setattr(
+        "vacpack.distro.shutil.which", lambda name: f"/usr/bin/{name}" if name in {"pip", "poetry"} else None
+    )
+    monkeypatch.setattr("vacpack.distro.subprocess.run", _fake_run)
+    target = TargetSpec.resolve("windows-x64")
+
+    uv_dir = tmp_path / "uv"
+    uv_dir.mkdir()
+    (uv_dir / "pyproject.toml").write_text('[project]\nname = "app"\n[tool.uv]\npackage = false\n', encoding="utf-8")
+    (uv_dir / "uv.lock").write_text(
+        "version = 1\n"
+        '[[package]]\nname = "app"\nversion = "0.1.0"\nsource = { editable = "." }\n'
+        'dependencies = [{ name = "core" }]\n'
+        "[package.optional-dependencies]\n"
+        'all = [{ name = "app", extra = ["pg", "all"] }]\n'
+        'pg = [{ name = "pgmod", marker = "sys_platform == \'win32\'" }]\n'
+        '[[package]]\nname = "core"\nversion = "1.0.0"\nsource = { registry = "https://idx.example" }\n'
+        'wheels = [{ url = "https://idx.example/core.whl", hash = "sha256:111" }]\n'
+        '[[package]]\nname = "pgmod"\nversion = "2.0.0"\nsource = { registry = "https://idx.example" }\n'
+        'wheels = [{ url = "https://idx.example/pg.whl", hash = "sha256:222" }]\n',
+        encoding="utf-8",
+    )
+    DistributionStager.download_dependencies(
+        target, PackConfig(name="app", module="app", project=uv_dir, extras=("all",), cache_dir=tmp_path / "c1")
+    )
+    assert "core==1.0.0 --hash=sha256:111" in captured_reqs[-1]
+    assert "pgmod==2.0.0 --hash=sha256:222" in captured_reqs[-1]
+
+    with pytest.raises(VacpackError, match=r"Unknown extra 'nope'.*all, pg"):
+        DistributionStager.download_dependencies(
+            target, PackConfig(name="app", module="app", project=uv_dir, extras=("nope",), cache_dir=tmp_path / "c1")
+        )
+
+    pdm_dir = tmp_path / "pdm"
+    pdm_dir.mkdir()
+    (pdm_dir / "pyproject.toml").write_text(
+        '[project]\nname = "app"\n[tool.pdm]\ndistribution = false\n', encoding="utf-8"
+    )
+    (pdm_dir / "pdm.lock").write_text(
+        '[[package]]\nname = "alpha"\nversion = "1.0.0"\ngroups = ["default"]\n'
+        'files = [{ file = "a.whl", hash = "sha256:aaa" }]\n'
+        '[[package]]\nname = "beta"\nversion = "2.0.0"\ngroups = ["dev"]\n'
+        'files = [{ file = "b.whl", hash = "sha256:bbb" }]\n',
+        encoding="utf-8",
+    )
+    DistributionStager.download_dependencies(
+        target, PackConfig(name="app", module="app", project=pdm_dir, cache_dir=tmp_path / "c2")
+    )
+    assert captured_reqs[-1].strip() == "alpha==1.0.0 --hash=sha256:aaa"
+
+    poet_dir = tmp_path / "poetry"
+    poet_dir.mkdir()
+    (poet_dir / "pyproject.toml").write_text('[tool.poetry]\nname = "app"\npackage-mode = false\n', encoding="utf-8")
+    (poet_dir / "poetry.lock").write_text(
+        '[[package]]\nname = "gamma"\nversion = "3.0.0"\ngroups = ["main"]\noptional = false\n'
+        "markers = { main = \"sys_platform == 'win32'\" }\n"
+        'files = [{ file = "g.whl", hash = "sha256:ccc" }]\n'
+        '[[package]]\nname = "delta"\nversion = "4.0.0"\ngroups = ["dev"]\noptional = false\n'
+        'files = [{ file = "d.whl", hash = "sha256:ddd" }]\n',
+        encoding="utf-8",
+    )
+    DistributionStager.download_dependencies(
+        target, PackConfig(name="app", module="app", project=poet_dir, cache_dir=tmp_path / "c3")
+    )
+    assert captured_reqs[-1].strip() == "gamma==3.0.0 --hash=sha256:ccc"
+
+    (poet_dir / "poetry.lock").write_text('[[package]]\nname = "old"\nversion = "1.0.0"\n', encoding="utf-8")
+    with pytest.raises(VacpackError, match="poetry self add poetry-plugin-export"):
+        DistributionStager.download_dependencies(
+            target, PackConfig(name="app", module="app", project=poet_dir, cache_dir=tmp_path / "c3")
+        )
+
+    pf_dir = tmp_path / "pipenv"
+    pf_dir.mkdir()
+    (pf_dir / "pyproject.toml").write_text('[project]\nname = "app"\n[tool.uv]\npackage = false\n', encoding="utf-8")
+    (pf_dir / "Pipfile.lock").write_text(
+        json.dumps({
+            "_meta": {},
+            "default": {
+                "eps": {"version": "==5.0.0", "hashes": ["sha256:eee"], "markers": "sys_platform == 'win32'"},
+                "skip": {"version": "==1.0.0", "hashes": ["sha256:fff"], "markers": "sys_platform == 'linux'"},
+            },
+        }),
+        encoding="utf-8",
+    )
+    DistributionStager.download_dependencies(
+        target, PackConfig(name="app", module="app", project=pf_dir, cache_dir=tmp_path / "c4")
+    )
+    assert captured_reqs[-1].strip() == "eps==5.0.0 --hash=sha256:eee"
+
+
+def test_macos_15_auto_switches_to_pip_builder_selection_and_groups(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recorded: list[list[str]] = []
+
+    def _fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        recorded.append(cmd)
+        if "wheel" in cmd and "--wheel-dir" in cmd:
+            out = Path(cmd[cmd.index("--wheel-dir") + 1])
+            _write_test_wheel(out, "demo", "1.0.0")
+        elif "hatch" in cmd[0]:
+            _write_test_wheel(Path(cmd[-1]), "demo", "1.0.0")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr("vacpack.distro.TargetSpec.detect_host", lambda: "x86_64-unknown-linux-gnu")
+    monkeypatch.setattr("vacpack.distro.DistributionStager._has_module", lambda _name: False)
+    monkeypatch.setattr(
+        "vacpack.distro.shutil.which", lambda name: f"/usr/bin/{name}" if name in {"uv", "pip", "hatch"} else None
+    )
+    monkeypatch.setattr("vacpack.distro.subprocess.run", _fake_run)
+
+    req = tmp_path / "requirements.lock"
+    req.write_text("dep==1.0.0 --hash=sha256:aaa\n", encoding="utf-8")
+    mac_spec = PackConfig(
+        name="demo", module="demo", lockfile=req, min_macos_version=(15, 0), cache_dir=tmp_path / "cache"
+    )
+    res = DistributionStager.download_dependencies(TargetSpec.resolve("macos-arm64"), mac_spec)
+    assert res.installer == "pip"
+    assert "macosx_15_0_arm64" in recorded[0]
+
+    with pytest.raises(VacpackError, match=r"caps at macOS 13\.0"):
+        DistributionStager.download_dependencies(
+            TargetSpec.resolve("macos-arm64"), mac_spec.with_overrides(installer="uv")
+        )
+
+    recorded.clear()
+    proj = tmp_path / "hatch-proj"
+    proj.mkdir()
+    (proj / "pyproject.toml").write_text(
+        '[build-system]\nrequires = ["hatchling"]\nbuild-backend = "hatchling.build"\n[project]\nname = "demo"\n',
+        encoding="utf-8",
+    )
+    install_dependencies(
+        tmp_path / "sp1",
+        TargetSpec.resolve("linux-x64"),
+        PackConfig(name="demo", module="demo", project=proj, installer="pip", no_pypi=True, cache_dir=tmp_path / "c2"),
+    )
+    assert recorded[0][0] == "/usr/bin/pip"
+    assert "build-host" in " ".join(recorded[0])
+    assert recorded[1][:2] == ["/usr/bin/pip", "wheel"]
+
+    assert is_non_package_project({"tool": {"uv": {"package": False}}}) is True
+    assert is_non_package_project({"tool": {"poetry": {"package-mode": False}}}) is True
+    assert is_non_package_project({"tool": {"pdm": {"distribution": False}}}) is True
+    assert is_non_package_project({}) is False
+
+    doc = {"dependency-groups": {"base": ["a>=1"], "all": [{"include-group": "base"}, "b>=2"]}}
+    assert expand_dependency_groups(doc, ("all",)) == ("a>=1", "b>=2")
+    with pytest.raises(VacpackError, match="Cyclic dependency group"):
+        expand_dependency_groups({"dependency-groups": {"a": [{"include-group": "a"}]}}, ("a",))
+
+
+@pytest.mark.parametrize("installer", ["uv", "pip"])
+def test_real_cross_target_pylock_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, installer: InstallerMode
+) -> None:
+    if installer == "uv" and shutil.which("uv") is None:
+        pytest.skip("uv is required")
+    if installer == "pip" and not _has_real_pip():
+        pytest.skip("pip is required")
+    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "uv-cache"))
+    monkeypatch.setenv("PIP_CACHE_DIR", str(tmp_path / "pip-cache"))
+
+    target_alias = "linux-x64" if sys.platform == "win32" else "windows-x64"
+    want_plat = "linux" if target_alias == "linux-x64" else "win32"
+    skip_plat = "win32" if target_alias == "linux-x64" else "linux"
+    target = TargetSpec.resolve(target_alias)
+
+    wheels = tmp_path / "wheels"
+    want_whl, want_sha = _write_test_wheel(wheels, "wantpkg")
+    skip_whl, skip_sha = _write_test_wheel(wheels, "skippkg")
+    opt_whl, opt_sha = _write_test_wheel(wheels, "optpkg")
+    dev_whl, dev_sha = _write_test_wheel(wheels, "devpkg")
+    app_whl, _ = _write_test_wheel(tmp_path / "app", "myapp", extras=("pg",))
+
+    def _wheel_entry(whl: Path, sha: str) -> str:
+        return f'wheels = [{{ name = "{whl.name}", path = "wheels/{whl.name}", hashes = {{ sha256 = "{sha}" }} }}]\n'
+
+    pylock = tmp_path / "pylock.toml"
+    pylock.write_text(
+        'lock-version = "1.0"\n'
+        'extras = ["pg"]\n'
+        'dependency-groups = ["dev"]\n'
+        'default-groups = ["dev"]\n'
+        '[[packages]]\nname = "myapp"\nversion = "1.0.0"\ndirectory = { path = "." }\n'
+        f'[[packages]]\nname = "wantpkg"\nversion = "1.0.0"\nmarker = "sys_platform == \'{want_plat}\'"\n'
+        + _wheel_entry(want_whl, want_sha)
+        + f'[[packages]]\nname = "skippkg"\nversion = "1.0.0"\nmarker = "sys_platform == \'{skip_plat}\'"\n'
+        + _wheel_entry(skip_whl, skip_sha)
+        + '[[packages]]\nname = "optpkg"\nversion = "1.0.0"\nmarker = "\'pg\' in extras"\n'
+        + _wheel_entry(opt_whl, opt_sha)
+        + '[[packages]]\nname = "devpkg"\nversion = "1.0.0"\nmarker = "\'dev\' in dependency_groups"\n'
+        + _wheel_entry(dev_whl, dev_sha),
+        encoding="utf-8",
+    )
+    sp = tmp_path / "sp"
+    sp.mkdir()
+    spec = PackConfig(
+        name="myapp",
+        module="myapp",
+        wheel=app_whl,
+        lockfile=pylock,
+        extras=("pg",),
+        no_pypi=True,
+        installer=installer,
+        cache_dir=tmp_path / "cache",
+    )
+    install_dependencies(sp, target, spec)
+    assert (sp / "myapp.py").is_file()
+    assert (sp / "wantpkg.py").is_file()
+    assert (sp / "optpkg.py").is_file()
+    assert not (sp / "skippkg.py").exists()
+    assert not (sp / "devpkg.py").exists()
+
+
+def test_real_pip_unlocked_cross_target_download_then_offline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    if not _has_real_pip():
+        pytest.skip("pip is required")
+    monkeypatch.setenv("PIP_CACHE_DIR", str(tmp_path / "pip-cache"))
+
+    target_alias = "linux-x64" if sys.platform == "win32" else "windows-x64"
+    want_plat = "linux" if target_alias == "linux-x64" else "win32"
+    skip_plat = "win32" if target_alias == "linux-x64" else "linux"
+    target = TargetSpec.resolve(target_alias)
+
+    repo = tmp_path / "repo"
+    _write_test_wheel(repo, "shared", "1.0.0")
+    _write_test_wheel(repo, "shared", "2.0.0")
+    _write_test_wheel(repo, "midpkg", "1.0.0", requires=("shared<2.0", f"skipdep; sys_platform == '{skip_plat}'"))
+    _write_test_wheel(repo, "skipdep", "1.0.0")
+    _write_test_wheel(repo, "featdep", "1.0.0")
+    app_whl, _ = _write_test_wheel(
+        tmp_path / "app",
+        "myapp",
+        extras=("feat", "all"),
+        requires=(
+            "shared>=1.0",
+            f"midpkg>=1.0; sys_platform == '{want_plat}'",
+            "featdep>=1.0; extra == 'feat'",
+            "myapp[feat,all]; extra == 'all'",
+        ),
+    )
+
+    cache_dir = tmp_path / "cache"
+    dl_spec = PackConfig(
+        name="myapp",
+        module="myapp",
+        wheel=app_whl,
+        extras=("all",),
+        wheels_dir=(repo,),
+        no_pypi=True,
+        installer="pip",
+        cache_dir=cache_dir,
+    )
+    DistributionStager.download_dependencies(target, dl_spec)
+
+    sp = tmp_path / "sp"
+    sp.mkdir()
+    offline_spec = PackConfig(
+        name="myapp", module="myapp", wheel=app_whl, extras=("all",), offline=True, installer="pip", cache_dir=cache_dir
+    )
+    install_dependencies(sp, target, offline_spec)
+    assert (sp / "myapp.py").is_file()
+    assert (sp / "midpkg.py").is_file()
+    assert (sp / "featdep.py").is_file()
+    assert (sp / "shared.py").read_text(encoding="utf-8") == "VERSION = '1.0.0'\n"
+    assert not (sp / "skipdep.py").exists()
+
+
+def test_poetry_real_error_does_not_fall_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / "pyproject.toml").write_text('[tool.poetry]\nname = "app"\npackage-mode = false\n', encoding="utf-8")
+    (proj / "poetry.lock").write_text(
+        '[[package]]\nname = "gamma"\nversion = "3.0.0"\ngroups = ["main"]\noptional = false\n'
+        'files = [{ file = "g.whl", hash = "sha256:ccc" }]\n',
+        encoding="utf-8",
+    )
+
+    def _fail_poetry(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="pyproject.toml changed significantly since lock.")
+
+    monkeypatch.setattr("vacpack.distro.DistributionStager._has_module", lambda _name: False)
+    monkeypatch.setattr(
+        "vacpack.distro.shutil.which", lambda name: f"/usr/bin/{name}" if name in {"pip", "poetry"} else None
+    )
+    monkeypatch.setattr("vacpack.distro.subprocess.run", _fail_poetry)
+    with pytest.raises(VacpackError, match=r"poetry command failed.*changed significantly"):
+        DistributionStager.download_dependencies(
+            TargetSpec.resolve("windows-x64"),
+            PackConfig(name="app", module="app", project=proj, cache_dir=tmp_path / "cache"),
+        )
+
+
+@pytest.mark.parametrize(
+    ("lock_name", "content", "match"),
+    [
+        (
+            "pylock.toml",
+            (
+                'lock-version = "1.0"\n[[packages]]\nname = "gitdep"\n'
+                'vcs = { type = "git", url = "https://example.invalid/gitdep.git", commit-id = "abc" }\n'
+            ),
+            "Unsupported VCS dependency 'gitdep'",
+        ),
+        (
+            "uv.lock",
+            (
+                "version = 1\n"
+                '[[package]]\nname = "app"\nversion = "0.1.0"\nsource = { editable = "." }\n'
+                'dependencies = [{ name = "gitdep" }]\n'
+                '[[package]]\nname = "gitdep"\nversion = "0.1.0"\n'
+                'source = { git = "https://example.invalid/gitdep.git?rev=abc" }\n'
+            ),
+            "Unsupported local or VCS dependency 'gitdep'",
+        ),
+    ],
+)
+def test_lockfile_readers_reject_vcs_dependencies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lock_name: str, content: str, match: str
+) -> None:
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / "pyproject.toml").write_text('[project]\nname = "app"\n[tool.uv]\npackage = false\n', encoding="utf-8")
+    (proj / lock_name).write_text(content, encoding="utf-8")
+    monkeypatch.setattr("vacpack.distro.DistributionStager._has_module", lambda _name: False)
+    monkeypatch.setattr("vacpack.distro.shutil.which", lambda name: "/usr/bin/pip" if name == "pip" else None)
+    with pytest.raises(VacpackError, match=match):
+        DistributionStager.download_dependencies(
+            TargetSpec.resolve("windows-x64"),
+            PackConfig(name="app", module="app", project=proj, cache_dir=tmp_path / "cache"),
+        )
+
+
+def test_pip_cross_walker_reports_conflict_without_backtracking(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if not _has_real_pip():
+        pytest.skip("pip is required")
+    monkeypatch.setenv("PIP_CACHE_DIR", str(tmp_path / "pip-cache"))
+
+    target_alias = "linux-x64" if sys.platform == "win32" else "windows-x64"
+    repo = tmp_path / "repo"
+    _write_test_wheel(repo, "shared", "1.0.0")
+    _write_test_wheel(repo, "shared", "2.0.0")
+    _write_test_wheel(repo, "left", "1.0.0", requires=("shared>=2.0",))
+    _write_test_wheel(repo, "right", "1.0.0", requires=("shared<2.0",))
+    app_whl, _ = _write_test_wheel(tmp_path / "app", "myapp", requires=("left>=1.0", "right>=1.0"))
+
+    spec = PackConfig(
+        name="myapp",
+        module="myapp",
+        wheel=app_whl,
+        wheels_dir=(repo,),
+        no_pypi=True,
+        installer="pip",
+        cache_dir=tmp_path / "cache",
+    )
+    with pytest.raises(VacpackError, match="without full backtracking"):
+        DistributionStager.download_dependencies(TargetSpec.resolve(target_alias), spec)
+
+
+def test_pip_unlocked_requirements_forwards_options_and_rejects_cross_include(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recorded: list[list[str]] = []
+
+    def _fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        recorded.append(cmd)
+        if "--dest" in cmd:
+            _write_test_wheel(Path(cmd[cmd.index("--dest") + 1]), "alpha", "1.0.0")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr("vacpack.distro.TargetSpec.detect_host", lambda: "x86_64-unknown-linux-gnu")
+    monkeypatch.setattr("vacpack.distro.DistributionStager._has_module", lambda _name: False)
+    monkeypatch.setattr("vacpack.distro.shutil.which", lambda name: "/usr/bin/pip" if name == "pip" else None)
+    monkeypatch.setattr("vacpack.distro.subprocess.run", _fake_run)
+
+    req_dir = tmp_path / "reqs"
+    req_dir.mkdir()
+    req = req_dir / "requirements.txt"
+    req.write_text("--index-url=https://idx.example/simple\n-f ./local-wheels\nalpha>=1.0\n", encoding="utf-8")
+    spec = PackConfig(name="demo", module="demo", requirements=req, installer="pip", cache_dir=tmp_path / "cache")
+    DistributionStager.download_dependencies(TargetSpec.resolve("windows-x64"), spec)
+    assert "https://idx.example/simple" in recorded[0]
+    assert str((req_dir / "local-wheels").resolve()) in recorded[0]
+
+    recorded.clear()
+    DistributionStager.download_dependencies(TargetSpec.resolve("windows-x64"), spec.with_overrides(offline=True))
+    assert "https://idx.example/simple" not in recorded[0]
+    assert str((req_dir / "local-wheels").resolve()) in recorded[0]
+
+    inc_req = req_dir / "nested.txt"
+    inc_req.write_text("-r base.txt\n", encoding="utf-8")
+    with pytest.raises(VacpackError, match=r"Unsupported option '-r base\.txt'"):
+        DistributionStager.download_dependencies(
+            TargetSpec.resolve("windows-x64"), spec.with_overrides(requirements=inc_req)
+        )
+
+
+def test_builder_cache_alignment_and_relative_wheels_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    recorded: list[list[str]] = []
+    captured_reqs: list[str] = []
+
+    def _fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        recorded.append(cmd)
+        if "-r" in cmd and "download" in cmd:
+            captured_reqs.append(Path(cmd[cmd.index("-r") + 1]).read_text(encoding="utf-8"))
+        if cmd[:2] == ["/usr/bin/uv", "build"]:
+            _write_test_wheel(Path(cmd[cmd.index("--out-dir") + 1]), "demo", "1.0.0")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr("vacpack.distro.TargetSpec.detect_host", lambda: "x86_64-unknown-linux-gnu")
+    monkeypatch.setattr("vacpack.distro.DistributionStager._has_module", lambda _name: False)
+    monkeypatch.setattr(
+        "vacpack.distro.shutil.which", lambda name: f"/usr/bin/{name}" if name in {"uv", "pip", "hatch"} else None
+    )
+    monkeypatch.setattr("vacpack.distro.subprocess.run", _fake_run)
+
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / "pyproject.toml").write_text(
+        '[build-system]\nrequires = ["hatchling"]\nbuild-backend = "hatchling.build"\n[project]\nname = "demo"\n',
+        encoding="utf-8",
+    )
+    (proj / "requirements.lock").write_text("dep==1.0.0 --hash=sha256:aaa\n-e .\n", encoding="utf-8")
+
+    caller = tmp_path / "caller"
+    (caller / "rel-wheels").mkdir(parents=True)
+    monkeypatch.chdir(caller)
+
+    DistributionStager.download_dependencies(
+        TargetSpec.resolve("macos-arm64"),
+        PackConfig(
+            name="demo",
+            module="demo",
+            project=proj,
+            min_macos_version=(15, 0),
+            wheels_dir=(Path("rel-wheels"),),
+            cache_dir=tmp_path / "c1",
+        ),
+    )
+    assert all(cmd[0] == "/usr/bin/pip" for cmd in recorded)
+    assert str((caller / "rel-wheels").resolve()) in recorded[0]
+    assert "rel-wheels" not in recorded[0]
+    assert captured_reqs[0].strip() == "dep==1.0.0 --hash=sha256:aaa"
+
+    recorded.clear()
+    DistributionStager.download_dependencies(
+        TargetSpec.resolve("macos-arm64"),
+        PackConfig(
+            name="demo", module="demo", project=proj, min_macos_version=(15, 0), builder="uv", cache_dir=tmp_path / "c2"
+        ),
+    )
+    assert recorded[0][:2] == ["/usr/bin/uv", "build"]
+
+    recorded.clear()
+    DistributionStager.download_dependencies(
+        TargetSpec.resolve("linux-x64"), PackConfig(name="demo", module="demo", project=proj, cache_dir=tmp_path / "c3")
+    )
+    assert recorded[0][:2] == ["/usr/bin/uv", "build"]
+
+
+def test_lockfile_edge_cases_workspace_exclude_and_unc_download(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured: list[str] = []
+    recorded: list[list[str]] = []
+
+    def _fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        recorded.append(cmd)
+        if "-r" in cmd and "download" in cmd:
+            captured.append(Path(cmd[cmd.index("-r") + 1]).read_text(encoding="utf-8"))
+        if cmd[0].endswith("pipenv"):
+            return subprocess.CompletedProcess(cmd, 0, stdout="dep==1.0.0 --hash=sha256:aaa\n", stderr="")
+        if "--version" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="pip 26.3 from /x (python 3.11)\n", stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr("vacpack.distro.TargetSpec.detect_host", lambda: "x86_64-unknown-linux-gnu")
+    monkeypatch.setattr("vacpack.distro.DistributionStager._has_module", lambda _name: False)
+    monkeypatch.setattr(
+        "vacpack.distro.shutil.which", lambda name: f"/usr/bin/{name}" if name in {"pip", "poetry", "pipenv"} else None
+    )
+    monkeypatch.setattr("vacpack.distro.subprocess.run", _fake_run)
+    win = TargetSpec.resolve("windows-x64")
+
+    ws = tmp_path / "ws"
+    sub = ws / "packages" / "excluded"
+    sub.mkdir(parents=True)
+    (ws / "uv.lock").write_text("version = 1\n", encoding="utf-8")
+    (ws / "pyproject.toml").write_text(
+        '[tool.uv.workspace]\nmembers = ["packages/*"]\nexclude = ["packages/excluded"]\n', encoding="utf-8"
+    )
+    (sub / "pylock.toml").write_text('lock-version = "1.0"\n', encoding="utf-8")
+    assert DistributionStager.detect_lockfile(sub) == (sub / "pylock.toml").resolve()
+
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / "pyproject.toml").write_text(
+        '[project]\nname = "app"\ndependencies = ["core>=1"]\n'
+        '[project.optional-dependencies]\npg = ["pgmod"]\n[tool.uv]\npackage = false\n',
+        encoding="utf-8",
+    )
+    pylock = proj / "pylock.toml"
+    pylock.write_text(
+        'lock-version = "1.0"\nextras = []\n'
+        '[[packages]]\nname = "direct"\nversion = "1.0.0"\n'
+        'archive = { url = "https://example.invalid/direct-1.0.0-py3-none-any.whl", hashes = { sha256 = "111" } }\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(VacpackError, match="Unknown extra 'pg'"):
+        DistributionStager.download_dependencies(
+            win, PackConfig(name="app", module="app", project=proj, lockfile=pylock, extras=("pg",))
+        )
+    DistributionStager.download_dependencies(
+        win, PackConfig(name="app", module="app", project=proj, lockfile=pylock, cache_dir=tmp_path / "c1")
+    )
+    assert captured[-1].strip() == "direct @ https://example.invalid/direct-1.0.0-py3-none-any.whl --hash=sha256:111"
+    with pytest.raises(VacpackError, match="direct URL dependency"):
+        DistributionStager.download_dependencies(
+            win, PackConfig(name="app", module="app", project=proj, lockfile=pylock, offline=True)
+        )
+
+    other = tmp_path / "other"
+    other.mkdir()
+    ext_pf = other / "Pipfile.lock"
+    ext_pf.write_text(
+        json.dumps({
+            "_meta": {},
+            "default": {
+                "selfpkg": {"editable": True, "path": "."},
+                "app": {"version": "==0.1.0", "hashes": ["sha256:000"]},
+                "ok": {"version": "==1.0.0", "editable": False, "hashes": ["sha256:111"]},
+            },
+        }),
+        encoding="utf-8",
+    )
+    DistributionStager.download_dependencies(
+        win, PackConfig(name="app", module="app", project=proj, lockfile=ext_pf, cache_dir=tmp_path / "c2")
+    )
+    assert captured[-1].strip() == "ok==1.0.0 --hash=sha256:111"
+    assert not any(cmd[0].endswith("pipenv") for cmd in recorded)
+
+    (proj / "Pipfile.lock").write_text("{}\n", encoding="utf-8")
+    DistributionStager.download_dependencies(
+        win,
+        PackConfig(
+            name="app",
+            module="app",
+            project=proj,
+            lockfile=proj / "Pipfile.lock",
+            groups=("my_ops",),
+            cache_dir=tmp_path / "c3",
+        ),
+    )
+    pipenv_cmd = next(cmd for cmd in recorded if cmd[0].endswith("pipenv"))
+    assert "default,my_ops" in pipenv_cmd
+
+    pdm_lock = other / "pdm.lock"
+    pdm_lock.write_text(
+        '[[package]]\nname = "self"\nversion = "0.1.0"\ngroups = ["default"]\neditable = true\npath = "."\n'
+        '[[package]]\nname = "ok"\nversion = "1.0.0"\ngroups = ["default"]\neditable = false\n'
+        'files = [{ file = "ok.whl", hash = "sha256:222" }]\n',
+        encoding="utf-8",
+    )
+    DistributionStager.download_dependencies(
+        win, PackConfig(name="app", module="app", project=proj, lockfile=pdm_lock, cache_dir=tmp_path / "c4")
+    )
+    assert captured[-1].strip() == "ok==1.0.0 --hash=sha256:222"
+
+    with pytest.raises(VacpackError, match="allow_source=True with pip requires"):
+        DistributionStager.download_dependencies(
+            TargetSpec.resolve("linux-x64"),
+            PackConfig(name="app", module="app", packages=("core",), allow_source=True, installer="pip"),
+        )
+
+    with pytest.raises(VacpackError, match="Unsupported UNC path"):
+        ArchiveExtractor.download_verified("file:////server/share/x.tar.gz", tmp_path / "x.tar.gz", "0" * 64)

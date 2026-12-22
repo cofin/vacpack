@@ -2,6 +2,7 @@
 
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -13,6 +14,8 @@ import pytest
 from vacpack.bundler import OnefileBundler, archive_distribution, assemble_onefile
 from vacpack.config import CompressionMode
 from vacpack.exceptions import VacpackError
+from vacpack.pe import PEBinary
+from vacpack.signing import ArtifactSigner
 from vacpack.targets import TargetSpec, resolve_target
 from vacpack.trailer import LaunchConfig, verify_onefile_trailer
 
@@ -71,6 +74,125 @@ def _configure_codec(codec: str, monkeypatch: pytest.MonkeyPatch) -> tuple[Compr
     return "gzip", None, ".tar.gz"
 
 
+def _compile_windows_python_stub(tmp_dir: Path, go_arch: str) -> Path:
+    src = tmp_dir / "stub.go"
+    src.write_text(
+        'package main\nimport ("fmt"; "os"; "strings")\n'
+        'func main() { fmt.Println("vacpack-roundtrip-ok"); fmt.Println("ARGS:" + strings.Join(os.Args[1:], " ")) }\n',
+        encoding="utf-8",
+    )
+    out = tmp_dir / "python.exe"
+    env = {**os.environ, "CGO_ENABLED": "0", "GOOS": "windows", "GOARCH": go_arch}
+    res = subprocess.run(
+        ["go", "build", "-o", str(out), str(src)], env=env, check=False, capture_output=True, text=True
+    )
+    assert res.returncode == 0, res.stderr
+    return out
+
+
+def _verify_windows_self_signed_roundtrip(binary_path: Path, archive_sha: str, tmp_path: Path) -> None:
+    signtool = ArtifactSigner.find_signtool()
+    pwsh = shutil.which("powershell") or shutil.which("pwsh")
+    if signtool is None or pwsh is None:
+        return
+    create_cmd = [
+        pwsh,
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        (
+            "(New-SelfSignedCertificate -Subject 'CN=vacpack-itest' -Type CodeSigningCert "
+            "-CertStoreLocation 'Cert:\\CurrentUser\\My' -ErrorAction Stop).Thumbprint"
+        ),
+    ]
+    created = subprocess.run(create_cmd, check=False, capture_output=True, text=True)
+    assert created.returncode == 0, created.stderr
+    thumbprint = created.stdout.strip().splitlines()[-1].strip()
+    assert re.fullmatch(r"[0-9A-Fa-f]{40}", thumbprint), thumbprint
+    try:
+        signed_bin = tmp_path / "vacpack-itest-signed.exe"
+        shutil.copy2(binary_path, signed_bin)
+        sign_res = subprocess.run(
+            [signtool, "sign", "/fd", "SHA256", "/sha1", thumbprint, str(signed_bin)],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert sign_res.returncode == 0, sign_res.stderr or sign_res.stdout
+        assert PEBinary.has_signature(signed_bin) is True
+        assert verify_onefile_trailer(signed_bin).sha256 == archive_sha
+        env = {**os.environ, "VACPACK_ITEST_RUNTIME_HOME": str(tmp_path / "signed-runtime-home")}
+        run_res = subprocess.run([str(signed_bin)], check=False, capture_output=True, text=True, env=env)
+        assert run_res.returncode == 0, run_res.stderr
+        assert "vacpack-roundtrip-ok" in run_res.stdout
+    finally:
+        subprocess.run(
+            [
+                pwsh,
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                f"Remove-Item -Path 'Cert:\\CurrentUser\\My\\{thumbprint}' -DeleteKey -ErrorAction SilentlyContinue",
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+
+
+def _verify_macos_codesign(binary_path: Path, archive_sha: str, tmp_path: Path, *, resign: bool) -> None:
+    verify_cs = subprocess.run(
+        ["codesign", "--verify", "--strict", str(binary_path)], check=False, capture_output=True, text=True
+    )
+    assert verify_cs.returncode == 0, verify_cs.stderr
+    if not resign:
+        return
+    resigned = tmp_path / "vacpack-itest-resigned"
+    shutil.copy2(binary_path, resigned)
+    resign_cs = subprocess.run(
+        ["codesign", "--force", "--options=runtime", "--sign", "-", str(resigned)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert resign_cs.returncode == 0, resign_cs.stderr
+    reverify_cs = subprocess.run(
+        ["codesign", "--verify", "--strict", str(resigned)], check=False, capture_output=True, text=True
+    )
+    assert reverify_cs.returncode == 0, reverify_cs.stderr
+    assert verify_onefile_trailer(resigned).sha256 == archive_sha
+    resign_env = {**os.environ, "VACPACK_ITEST_RUNTIME_HOME": str(tmp_path / "resigned-home")}
+    resign_run = subprocess.run([str(resigned)], check=False, capture_output=True, text=True, env=resign_env)
+    assert resign_run.returncode == 0, resign_run.stderr
+    assert "vacpack-roundtrip-ok" in resign_run.stdout
+
+
+def _verify_entry_point_roundtrip(tmp_path: Path, spec: TargetSpec, launcher_path: Path) -> None:
+    ep_staging = tmp_path / "ep-staging"
+    ep_py = ep_staging / "python" / "bin" / "python3"
+    ep_py.parent.mkdir(parents=True)
+    ep_py.write_text('#!/bin/sh\necho "ARGS:$*"\n', encoding="utf-8")
+    ep_py.chmod(0o755)
+    ep_archive, _ = archive_distribution(ep_staging, tmp_path / "ep.tar.gz", root_name="vacpack-ep", target=spec)
+    ep_bin, _ = assemble_onefile(
+        ep_archive,
+        tmp_path / f"vacpack-ep-bin{spec.exe_suffix}",
+        LaunchConfig(
+            app_name="vacpack-ep",
+            entry_point="demo.cli:main",
+            env_prefix="VACPACK_EP",
+            python_relpath=spec.python_relpath,
+        ),
+        launcher_path=launcher_path,
+        target=spec,
+    )
+    ep_env = {**os.environ, "VACPACK_EP_RUNTIME_HOME": str(tmp_path / "ep-cache")}
+    ep_res = subprocess.run([str(ep_bin), "--hello"], check=False, capture_output=True, text=True, env=ep_env)
+    assert ep_res.returncode == 0, ep_res.stderr
+    assert "importlib.import_module" in ep_res.stdout
+    assert "--hello" in ep_res.stdout
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("codec", ["gzip", "zstd-module", "zstd-cli"])
 def test_compile_go_launcher_and_verify_onefile(
@@ -86,7 +208,7 @@ def test_compile_go_launcher_and_verify_onefile(
     if spec.os_name == "windows":
         py_bin = staging / "python" / "python.exe"
         py_bin.parent.mkdir(parents=True)
-        py_bin.write_bytes(b"MZplaceholder")
+        shutil.copy2(_compile_windows_python_stub(tmp_path, spec.go_arch), py_bin)
     else:
         py_bin = staging / "python" / "bin" / "python3"
         py_bin.parent.mkdir(parents=True)
@@ -121,10 +243,17 @@ def test_compile_go_launcher_and_verify_onefile(
     assert info.config.env_prefix == "VACPACK_ITEST"
 
     if host_target is not None and spec.os_name == "darwin" and shutil.which("codesign"):
-        verify_cs = subprocess.run(
-            ["codesign", "--verify", "--strict", str(binary_path)], check=False, capture_output=True, text=True
-        )
-        assert verify_cs.returncode == 0, verify_cs.stderr
+        _verify_macos_codesign(binary_path, archive_sha, tmp_path, resign=(codec == "gzip"))
+
+    if host_target is not None and platform.system().lower() == "windows":
+        runtime_home = tmp_path / "runtime-home"
+        env = {**os.environ, "VACPACK_ITEST_RUNTIME_HOME": str(runtime_home)}
+        result = subprocess.run([str(binary_path)], check=False, capture_output=True, text=True, env=env)
+        assert result.returncode == 0, result.stderr
+        assert "vacpack-roundtrip-ok" in result.stdout
+        assert (runtime_home / archive_sha / ".complete").is_file()
+        if codec == "gzip":
+            _verify_windows_self_signed_roundtrip(binary_path, archive_sha, tmp_path)
 
     if host_target is not None and platform.system().lower() in {"linux", "darwin"}:
         runtime_home = tmp_path / "runtime-home"
@@ -133,30 +262,5 @@ def test_compile_go_launcher_and_verify_onefile(
         assert result.returncode == 0, result.stderr
         assert "vacpack-roundtrip-ok" in result.stdout
         assert (runtime_home / archive_sha / ".complete").is_file()
-
         if codec == "gzip":
-            ep_staging = tmp_path / "ep-staging"
-            ep_py = ep_staging / "python" / "bin" / "python3"
-            ep_py.parent.mkdir(parents=True)
-            ep_py.write_text('#!/bin/sh\necho "ARGS:$*"\n', encoding="utf-8")
-            ep_py.chmod(0o755)
-            ep_archive, _ = archive_distribution(
-                ep_staging, tmp_path / "ep.tar.gz", root_name="vacpack-ep", target=spec
-            )
-            ep_bin, _ = assemble_onefile(
-                ep_archive,
-                tmp_path / f"vacpack-ep-bin{spec.exe_suffix}",
-                LaunchConfig(
-                    app_name="vacpack-ep",
-                    entry_point="demo.cli:main",
-                    env_prefix="VACPACK_EP",
-                    python_relpath=spec.python_relpath,
-                ),
-                launcher_path=launcher_path,
-                target=spec,
-            )
-            ep_env = {**os.environ, "VACPACK_EP_RUNTIME_HOME": str(tmp_path / "ep-cache")}
-            ep_res = subprocess.run([str(ep_bin), "--hello"], check=False, capture_output=True, text=True, env=ep_env)
-            assert ep_res.returncode == 0, ep_res.stderr
-            assert "importlib.import_module" in ep_res.stdout
-            assert "--hello" in ep_res.stdout
+            _verify_entry_point_roundtrip(tmp_path, spec, launcher_path)

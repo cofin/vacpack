@@ -57,11 +57,11 @@ sources:
 | Source Module | Canonical Test File | Coverage Notes |
 | --- | --- | --- |
 | `targets.py`, `runtime_cache.py` | `test_targets.py`[^test_targets], `test_runtime_cache.py`[^test_cache] | All 8 targets, aliases, native host detection, OS cache paths, inspect/prune |
-| `config.py`, `plugins.py`, `packer.py`, `extensions/hatch.py` | `test_config.py`[^test_config], `test_plugins.py`, `test_packer.py`, `extensions/test_hatch.py` | `[tool.vacpack]`, `TomlReader`, plugin lifecycle, Hatch `pluggy` discovery |
-| `distro.py`, `assets.py`, `runtimes.py` | `test_distro.py`[^test_distro], `test_assets.py`, `test_runtimes.py` | PBS `20260807` pins, confined tar/zip, `uv` commands, assets, `bun`/`node` pins |
-| `elf.py`, `compat.py`, `macho.py`, `pe.py`, `signing.py` | `test_elf.py`, `test_compat.py`[^test_compat], `test_macho.py`[^test_macho], `test_pe.py`[^test_pe], `test_signing.py` | ELF/Mach-O/PE checks, `__VACPACK` injection, ad-hoc signing, PE `0x00` pad probe |
-| `trailer.py`, `bundler.py`, `_download.py`, `cli.py`, `tools/` | `test_trailer.py`[^test_trailer], `test_bundler.py`, `test_cli.py`, `test_tools.py`, `test_docs_sync.py` | Trailer v1/v1-ext, gzip/zstd archiving, pinned launcher fetch, CLI, platform wheels/sdist, docs sync |
-| Go launcher & integration | `test_onefile_roundtrip.py`[^test_integration], `src/go/launcher/*_test.go`[^go_test] | Cross-OS launcher round-trip, `codesign --verify`, Mach-O/PE trailers, Windows tar confinement |
+| `config.py`, `plugins.py`, `packer.py`, `extensions/hatch.py` | `test_config.py`[^test_config], `test_plugins.py`, `test_packer.py`, `extensions/test_hatch.py` | `[tool.vacpack]`, `TomlReader`, `download()`, plugin lifecycle, inner-signing copy/rehash, Hatch `pluggy` discovery |
+| `distro.py`, `_markers.py`, `_tooling.py`, `assets.py`, `runtimes.py` | `test_distro.py`[^test_distro], `test_assets.py`, `test_runtimes.py` | PBS `20260807` pins, confined tar/zip, PEP 440/508/751 markers, lockfile exporters/readers, `uv`/`pip` installs, assets, `bun`/`node` pins |
+| `elf.py`, `compat.py`, `macho.py`, `pe.py`, `signing.py` | `test_elf.py`, `test_compat.py`[^test_compat], `test_macho.py`[^test_macho], `test_pe.py`[^test_pe], `test_signing.py` | ELF/Mach-O/PE checks, `__VACPACK` injection, `is_executable`, PE `0x00` pad probe and `strip_signature`, `notarytool`/`signtool`/`osslsigncode`/`sign.command` |
+| `trailer.py`, `bundler.py`, `_download.py`, `cli.py`, `tools/` | `test_trailer.py`[^test_trailer], `test_bundler.py`, `test_cli.py`, `test_tools.py`, `test_docs_sync.py` | Trailer v1/v1-ext, gzip/zstd archiving, pinned launcher fetch and `file://` mirrors, `download` CLI, platform wheels/sdist, docs sync |
+| Go launcher & integration | `test_onefile_roundtrip.py`[^test_integration], `src/go/launcher/*_test.go`[^go_test] | Cross-OS launcher round-trip, macOS `codesign --options=runtime` re-sign, Windows Go stub execution and self-signed `signtool` round-trip, Mach-O/PE trailers, Windows tar confinement |
 
 ## Fast Failing Test Commands
 

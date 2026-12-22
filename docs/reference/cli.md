@@ -9,19 +9,19 @@ uv run --no-sync python tools/docs/generate_cli_docs.py
 ## `vacpack`
 
 ```text
-usage: vacpack [-h] {pack,verify,sign,runtime,launcher} ...
+usage: vacpack [-h] {pack,download,verify,sign,runtime} ...
 
 Build standalone Python executables and relocatable archives.
 
 positional arguments:
-  {pack,verify,sign,runtime,launcher}
-    pack                Build a standalone executable, relocatable archive, or unpacked directory
+  {pack,download,verify,sign,runtime}
+    pack                Build a standalone executable, relocatable archive, or unpacked folder
                         from a project or package.
+    download            Download launchers, Python, runtimes, and wheels for offline builds.
     verify              Verify a standalone executable's integrity and metadata, or extract its
                         archive.
     sign                Sign a standalone executable or release artifact.
     runtime             Inspect or prune extracted runtime caches.
-    launcher            Inspect or pre-fetch pinned native launcher binaries.
 
 options:
   -h, --help            show this help message and exit
@@ -31,93 +31,188 @@ options:
 
 ```text
 usage: vacpack pack [-h] [--config CONFIG] [--project PROJECT] [--package PACKAGE] [--wheel WHEEL]
-                    [--requirements REQUIREMENTS] [--name NAME] [--entry-point ENTRY_POINT]
+                    [--requirements REQUIREMENTS] [--lockfile PATH] [--no-lock] [--extra NAME]
+                    [--all-extras] [--group NAME] [--name NAME] [--entry-point ENTRY_POINT]
                     [--module MODULE] [--script SCRIPT] [--command COMMAND] [--target TARGET]
                     [--python PYTHON_VERSION] [--output OUTPUT] [--archive ARCHIVE]
                     [--directory DIRECTORY] [--compression {gzip,zstd}]
-                    [--compression-level LEVEL] [--prune-python {none,standard,minimal}]
-                    [--tauri-sidecar] [--offline] [--wheels-dir DIR] [--no-pypi]
-                    [--require-hashes] [--assets-cmd ASSETS_CMD] [--assets-mount ASSETS_MOUNT]
-                    [--runtime RUNTIME] [--runtime-path RUNTIME_PATH]
-                    [--python-build PYTHON_BUILD] [--python-url PYTHON_URL]
-                    [--python-sha256 PYTHON_SHA256] [--custom-launcher CUSTOM_LAUNCHER]
-                    [--bundle-dir BUNDLE_DIR] [--wheel-platform WHEEL_PLATFORM]
-                    [--max-glibc MAX_GLIBC]
+                    [--compression-level LEVEL] [--python-size {full,standard,minimal}]
+                    [--tauri-sidecar] [--offline] [--cache-dir DIR] [--wheels-dir DIR] [--no-pypi]
+                    [--index-url URL] [--extra-index-url URL] [--require-hashes]
+                    [--assets-cmd ASSETS_CMD] [--assets-mount ASSETS_MOUNT] [--runtime RUNTIME]
+                    [--runtime-path RUNTIME_PATH] [--python-build PYTHON_BUILD]
+                    [--python-url PYTHON_URL] [--python-sha256 PYTHON_SHA256]
+                    [--custom-launcher CUSTOM_LAUNCHER] [--wheel-platform WHEEL_PLATFORM]
+                    [--max-glibc MAX_GLIBC] [--min-macos VERSION] [--installer {auto,uv,pip}]
+                    [--builder {auto,uv,pip,pdm,poetry,hatch,build}] [--bundle-dir BUNDLE_DIR]
                     [--compile-bytecode {none,checked-hash,unchecked-hash}]
-                    [--env-prefix ENV_PREFIX] [--skip-compat-check]
+                    [--env-prefix ENV_PREFIX] [--sign-mode {auto,adhoc,sign,none}]
+                    [--skip-compat-check]
 
 options:
   -h, --help            show this help message and exit
 
 Project & Inputs:
-  --config CONFIG       Path to pyproject.toml or project directory.
-  --project PROJECT     Local Python project directory to build and bundle.
-  --package PACKAGE     PyPI package specification to install via uv (repeatable).
+  --config CONFIG       Path to pyproject.toml or project folder.
+  --project PROJECT     Local Python project folder to build and bundle.
+  --package PACKAGE     Package to install, like 'myapp' or 'myapp[extra]' (repeatable).
   --wheel WHEEL         Prebuilt .whl file to install into the bundle.
   --requirements REQUIREMENTS
-                        Requirements file to install via uv.
+                        Requirements file to install.
+  --lockfile PATH       Use this lockfile instead of auto-detecting.
+  --no-lock             Ignore lockfiles and resolve from pyproject.toml.
+  --extra NAME          Include an optional extra (repeatable).
+  --all-extras          Include all optional extras.
+  --group NAME          Include a dependency group (repeatable).
   --name NAME           Application name (defaults to project or package name).
   --entry-point ENTRY_POINT
-                        Callable entry point in module:func form (auto-inferred from
-                        [project.scripts]).
-  --module MODULE       Python module executed via python -m at startup.
+                        Callable entry point in module:func form (read from project scripts when
+                        omitted).
+  --module MODULE       Python module run with python -m at startup.
   --script SCRIPT       Relative Python script inside the bundle to run.
   --command COMMAND     Relative executable inside the bundle to run directly.
 
 Target & Outputs:
-  --target TARGET       Target OS/arch alias or triple (defaults to active host).
+  --target TARGET       Target platform like linux-x64 or windows-x64 (defaults to this machine).
   --python PYTHON_VERSION
-                        Bundled CPython version (for example 3.13 or 3.14t).
+                        Bundled Python version, like 3.13 or 3.14t.
   --output OUTPUT       Output standalone executable path.
   --archive ARCHIVE     Output relocatable .tar.gz or .tar.zst archive path.
   --directory DIRECTORY
-                        Output unpacked runtime directory path.
+                        Output unpacked runtime folder path.
   --compression {gzip,zstd}
                         Archive compression format (default: gzip, or zstd for .tar.zst and .tzst
                         archives).
   --compression-level LEVEL
                         Archive compression level (1-9 for gzip, 1-19 for zstd).
-  --prune-python {none,standard,minimal}
-                        Trim unused files from staged CPython builds (default: standard).
+  --python-size {full,standard,minimal}
+                        How much of Python to keep (default: standard).
   --tauri-sidecar       Format default output filename as a Tauri externalBin.
 
 Offline & Verification:
-  --offline             Disable network downloads and pass --offline to uv.
-  --wheels-dir DIR      Local directory of .whl files (repeatable; auto-disables PyPI when paired
-                        with --offline).
-  --no-pypi             Ignore PyPI and resolve wheels only from --wheels-dir.
-  --require-hashes      Require SHA-256 hashes for --requirements installs.
+  --offline             Use only cached or local files without network access.
+  --cache-dir DIR       Folder for all downloaded files (or set VACPACK_CACHE_DIR).
+  --wheels-dir DIR      Local folder of .whl files (repeatable; skips PyPI when paired with
+                        --offline).
+  --no-pypi             Skip PyPI and use wheels only from --wheels-dir or cache.
+  --index-url URL       Custom package index URL.
+  --extra-index-url URL
+                        Extra package index URL (repeatable).
+  --require-hashes      Require SHA-256 hashes for installed dependencies.
 
 Assets & Companion Runtimes:
   --assets-cmd ASSETS_CMD
                         Frontend asset build command (repeatable).
   --assets-mount ASSETS_MOUNT
                         Static asset mount in SRC:DEST form (repeatable).
-  --runtime RUNTIME     Companion runtime to bundle (for example bun or node).
+  --runtime RUNTIME     Companion runtime to bundle, like bun or node.
   --runtime-path RUNTIME_PATH
                         Local companion runtime in NAME=PATH form (repeatable).
 
-Advanced / Custom Provenance:
+Advanced:
   --python-build PYTHON_BUILD
-                        Local custom Python build directory or archive.
+                        Local custom Python build folder or archive.
   --python-url PYTHON_URL
-                        Custom HTTPS URL for a Python build archive.
+                        Custom URL for a Python build archive.
   --python-sha256 PYTHON_SHA256
                         Expected SHA-256 for --python-build or --python-url.
   --custom-launcher CUSTOM_LAUNCHER
-                        Advanced: override vacpack's built-in executable wrapper (only for source-
-                        verified builds).
-  --bundle-dir BUNDLE_DIR
-                        Pre-assembled runtime directory to seal.
+                        Use your own launcher binary instead of the built-in one.
   --wheel-platform WHEEL_PLATFORM
-                        Override uv wheel platform tag.
+                        Override the target wheel platform tag.
   --max-glibc MAX_GLIBC
-                        Override Linux glibc ceiling (for example 2.34).
+                        Maximum Linux glibc version, like 2.34.
+  --min-macos VERSION   Minimum macOS version to target, like 15.0.
+  --installer {auto,uv,pip}
+                        Choose which tool installs wheels (default: auto).
+  --builder {auto,uv,pip,pdm,poetry,hatch,build}
+                        Choose which tool builds your wheel (default: auto).
+  --bundle-dir BUNDLE_DIR
+                        Pre-assembled runtime folder to pack.
   --compile-bytecode {none,checked-hash,unchecked-hash}
                         Optional .pyc precompilation mode.
   --env-prefix ENV_PREFIX
                         Prefix for runtime env vars like MYAPP_RUNTIME_HOME.
-  --skip-compat-check   Skip binary architecture and ABI compatibility checks (emits a warning).
+  --sign-mode {auto,adhoc,sign,none}
+                        Override the signing mode from pyproject.toml for this run.
+  --skip-compat-check   Skip binary architecture and OS compatibility checks (prints a warning).
+```
+
+## `vacpack download`
+
+```text
+usage: vacpack download [-h] [--target TARGET] [--python PYTHON_VERSION] [--launchers] [--all]
+                        [--status] [--config CONFIG] [--project PROJECT] [--package PACKAGE]
+                        [--wheel WHEEL] [--requirements REQUIREMENTS] [--lockfile PATH]
+                        [--no-lock] [--extra NAME] [--all-extras] [--group NAME] [--name NAME]
+                        [--offline] [--cache-dir DIR] [--wheels-dir DIR] [--no-pypi]
+                        [--index-url URL] [--extra-index-url URL] [--require-hashes]
+                        [--runtime RUNTIME] [--runtime-path RUNTIME_PATH]
+                        [--python-build PYTHON_BUILD] [--python-url PYTHON_URL]
+                        [--python-sha256 PYTHON_SHA256] [--custom-launcher CUSTOM_LAUNCHER]
+                        [--wheel-platform WHEEL_PLATFORM] [--max-glibc MAX_GLIBC]
+                        [--min-macos VERSION] [--installer {auto,uv,pip}]
+                        [--builder {auto,uv,pip,pdm,poetry,hatch,build}]
+
+options:
+  -h, --help            show this help message and exit
+
+Target & Mode:
+  --target TARGET       Target platform like windows-x64 (repeatable; defaults to this machine).
+  --python PYTHON_VERSION
+                        Python version to download, like 3.13 or 3.14t.
+  --launchers           Download only launchers without needing a project.
+  --all                 Download all 6 launchers (use with --launchers).
+  --status              Print JSON showing bundled, cached, or missing launchers.
+
+Project & Inputs:
+  --config CONFIG       Path to pyproject.toml or project folder.
+  --project PROJECT     Local Python project folder to build and bundle.
+  --package PACKAGE     Package to install, like 'myapp' or 'myapp[extra]' (repeatable).
+  --wheel WHEEL         Prebuilt .whl file to install into the bundle.
+  --requirements REQUIREMENTS
+                        Requirements file to install.
+  --lockfile PATH       Use this lockfile instead of auto-detecting.
+  --no-lock             Ignore lockfiles and resolve from pyproject.toml.
+  --extra NAME          Include an optional extra (repeatable).
+  --all-extras          Include all optional extras.
+  --group NAME          Include a dependency group (repeatable).
+  --name NAME           Application name (defaults to project or package name).
+
+Offline & Verification:
+  --offline             Use only cached or local files without network access.
+  --cache-dir DIR       Folder for all downloaded files (or set VACPACK_CACHE_DIR).
+  --wheels-dir DIR      Local folder of .whl files (repeatable; skips PyPI when paired with
+                        --offline).
+  --no-pypi             Skip PyPI and use wheels only from --wheels-dir or cache.
+  --index-url URL       Custom package index URL.
+  --extra-index-url URL
+                        Extra package index URL (repeatable).
+  --require-hashes      Require SHA-256 hashes for installed dependencies.
+
+Companion Runtimes:
+  --runtime RUNTIME     Companion runtime to download, like bun or node.
+  --runtime-path RUNTIME_PATH
+                        Local companion runtime in NAME=PATH form (repeatable).
+
+Advanced:
+  --python-build PYTHON_BUILD
+                        Local custom Python build folder or archive.
+  --python-url PYTHON_URL
+                        Custom URL for a Python build archive.
+  --python-sha256 PYTHON_SHA256
+                        Expected SHA-256 for --python-build or --python-url.
+  --custom-launcher CUSTOM_LAUNCHER
+                        Use your own launcher binary instead of the built-in one.
+  --wheel-platform WHEEL_PLATFORM
+                        Override the target wheel platform tag.
+  --max-glibc MAX_GLIBC
+                        Maximum Linux glibc version, like 2.34.
+  --min-macos VERSION   Minimum macOS version to target, like 15.0.
+  --installer {auto,uv,pip}
+                        Choose which tool installs wheels (default: auto).
+  --builder {auto,uv,pip,pdm,poetry,hatch,build}
+                        Choose which tool builds your wheel (default: auto).
 ```
 
 ## `vacpack verify`
@@ -151,8 +246,9 @@ options:
 
 ```text
 usage: vacpack sign [-h] [--target TARGET] [--mode {auto,adhoc,sign,none}] [--identity IDENTITY]
-                    [--tool TOOL] [--entitlements ENTITLEMENTS] [--notarize]
-                    [--notary-profile NOTARY_PROFILE] [--timestamp-url TIMESTAMP_URL]
+                    [--tool TOOL] [--sign-command CMD] [--entitlements ENTITLEMENTS] [--notarize]
+                    [--notary-profile NOTARY_PROFILE] [--notary-keychain PATH]
+                    [--timestamp-url TIMESTAMP_URL]
                     artifact
 
 positional arguments:
@@ -160,16 +256,19 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
-  --target TARGET       Target triple or alias (defaults to active host).
+  --target TARGET       Target platform (auto-detected from the file when omitted).
   --mode {auto,adhoc,sign,none}
                         Signing mode.
-  --identity IDENTITY   Signing identity, certificate name, or key path.
+  --identity IDENTITY   Signing identity, certificate thumbprint, .pfx path, or key path.
   --tool TOOL           Explicit signing tool (codesign, signtool, osslsigncode, cosign, gpg).
+  --sign-command CMD    Custom signing command containing {file}.
   --entitlements ENTITLEMENTS
                         macOS entitlements plist path.
   --notarize            Submit macOS binary to xcrun notarytool.
   --notary-profile NOTARY_PROFILE
                         Keychain profile name for notarytool.
+  --notary-keychain PATH
+                        Optional macOS keychain path holding the notary profile.
   --timestamp-url TIMESTAMP_URL
                         RFC 3161 timestamp server URL.
 ```
@@ -188,23 +287,4 @@ options:
   --env-prefix ENV_PREFIX
                         Override the environment variable prefix.
   --dry-run             Preview cache deletions without removing files.
-```
-
-## `vacpack launcher`
-
-```text
-usage: vacpack launcher [-h] [--target TARGET] [--all] [--cache-dir CACHE_DIR] [--offline]
-                        {status,fetch}
-
-positional arguments:
-  {status,fetch}
-
-options:
-  -h, --help            show this help message and exit
-  --target TARGET       Target OS/arch alias or triple to fetch (repeatable; defaults to active
-                        host).
-  --all                 Fetch all 6 supported native launchers.
-  --cache-dir CACHE_DIR
-                        Override the launcher download cache directory.
-  --offline             Verify bundled or cached launchers without downloading.
 ```

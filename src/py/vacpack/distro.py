@@ -1,11 +1,13 @@
-"""Base Python distribution staging, confined archive extraction, and ``uv`` wheel installation."""
+"""Base Python distribution staging, confined archive extraction, and dependency installation."""
 
 import contextlib
 import importlib
+import importlib.util
 import os
 import shutil
 import stat
 import subprocess
+import sys
 import tarfile
 import tempfile
 import urllib.parse
@@ -15,8 +17,11 @@ from types import ModuleType
 from typing import Final, Optional
 
 from vacpack._download import download_verified as _download_verified
+from vacpack._markers import Pep440Version
+from vacpack._tooling import CommandResult, DependencyContext, DependencyRunner, DependencyRunResult, ToolHost
+from vacpack._tooling import detect_lockfile as _detect_lockfile
 from vacpack.bundler import OnefileBundler
-from vacpack.config import BytecodeMode, PackConfig, PruneMode, PythonConfig
+from vacpack.config import BytecodeMode, PackConfig, PythonConfig, PythonSize
 from vacpack.elf import ElfInspector
 from vacpack.exceptions import VacpackError, VacpackIntegrityError
 from vacpack.runtime_cache import RuntimeCache
@@ -25,6 +30,7 @@ from vacpack.targets import PBS_RELEASE_TAG, ArtifactPin, TargetSpec
 __all__ = (
     "PBS_SUPPORTED_VERSIONS",
     "ArchiveExtractor",
+    "DependencyRunResult",
     "DistributionStager",
     "compile_staged_bytecode",
     "find_site_packages",
@@ -125,6 +131,7 @@ _PBS_SHA256: Final[dict[tuple[str, str], str]] = {
 }
 
 _WHEEL_MIN_TAG_PARTS: Final[int] = 5
+_FULL_VERSION_DOTS: Final[int] = 2
 _STDLIB_TEST_EXCLUDE_RE: Final[str] = r"(?:^|[\\/])python[\\/](?:lib[\\/]python[^\\/]+|Lib)[\\/]test(?:[\\/]|$)"
 
 
@@ -424,7 +431,7 @@ class ArchiveExtractor:
 
 
 class DistributionStager:
-    """Resolve and stage base Python distributions, install dependencies via ``uv``, and compile bytecode."""
+    """Resolve and stage base Python distributions, install dependencies, and compile bytecode."""
 
     __slots__ = ()
 
@@ -452,10 +459,12 @@ class DistributionStager:
         return ArtifactPin(url=url, sha256=digest, filename=filename)
 
     @staticmethod
-    def _default_download_cache(explicit_cache: Optional[Path]) -> Path:
+    def _default_download_cache(explicit_cache: Optional[Path], fallback_cache: Optional[Path] = None) -> Path:
         if explicit_cache is not None:
             return explicit_cache.resolve()
-        return RuntimeCache.default_base("vacpack").parent / "downloads" / "python"
+        if fallback_cache is not None:
+            return fallback_cache.resolve()
+        return RuntimeCache.default_download_root() / "python"
 
     @staticmethod
     def find_site_packages(python_root: Path, target: TargetSpec, python_version: str) -> Path:
@@ -494,8 +503,48 @@ class DistributionStager:
         raise VacpackError(msg)
 
     @classmethod
+    def _resolve_python_pin(cls, spec: PythonConfig, target: TargetSpec) -> ArtifactPin:
+        if spec.url is not None:
+            if not spec.sha256:
+                msg = "Custom python.url requires python.sha256 for integrity verification"
+                raise VacpackError(msg)
+            filename = Path(urllib.parse.urlparse(spec.url).path).name or f"python-{target.target_triple}.tar.gz"
+            return ArtifactPin(url=spec.url, sha256=spec.sha256, filename=filename)
+        return cls.resolve_pbs_pin(target, spec.version)
+
+    @classmethod
+    def download_python(
+        cls, spec: PythonConfig, target: TargetSpec, *, offline: bool = False, cache_dir: Optional[Path] = None
+    ) -> Path:
+        """Download or verify the base Python distribution archive in the cache."""
+        if spec.path is not None:
+            local = spec.path.resolve()
+            if not local.exists():
+                msg = f"Local Python distribution path not found: {local}"
+                raise VacpackError(msg)
+            if local.is_file() and spec.sha256:
+                OnefileBundler.verify_sha256(local, spec.sha256)
+            return local
+        pin = cls._resolve_python_pin(spec, target)
+        resolved_cache = cls._default_download_cache(spec.cache_dir, cache_dir)
+        return ArchiveExtractor.download_verified(
+            pin.url,
+            resolved_cache / pin.filename,
+            pin.sha256,
+            refresh=spec.refresh,
+            offline=offline,
+            offline_hint="Run 'vacpack download' first or pass --python-build / python.path.",
+        )
+
+    @classmethod
     def stage_python(
-        cls, spec: PythonConfig, target: TargetSpec, staging_dir: Path, *, offline: bool = False
+        cls,
+        spec: PythonConfig,
+        target: TargetSpec,
+        staging_dir: Path,
+        *,
+        offline: bool = False,
+        cache_dir: Optional[Path] = None,
     ) -> tuple[Path, Path]:
         """Stage a base Python distribution into ``staging_dir / 'python'``."""
         staging_dir.mkdir(parents=True, exist_ok=True)
@@ -519,18 +568,7 @@ class DistributionStager:
                 msg = f"Local Python distribution path not found: {local}"
                 raise VacpackError(msg)
         else:
-            if spec.url is not None:
-                if not spec.sha256:
-                    msg = "Custom python.url requires python.sha256 for integrity verification"
-                    raise VacpackError(msg)
-                filename = Path(urllib.parse.urlparse(spec.url).path).name or f"python-{target.target_triple}.tar.gz"
-                pin = ArtifactPin(url=spec.url, sha256=spec.sha256, filename=filename)
-            else:
-                pin = cls.resolve_pbs_pin(target, spec.version)
-            cache_dir = cls._default_download_cache(spec.cache_dir)
-            archive_path = ArchiveExtractor.download_verified(
-                pin.url, cache_dir / pin.filename, pin.sha256, refresh=spec.refresh, offline=offline
-            )
+            archive_path = cls.download_python(spec, target, offline=offline, cache_dir=cache_dir)
             with tempfile.TemporaryDirectory(prefix="vacpack-pbs-") as tmp:
                 tmp_path = Path(tmp)
                 ArchiveExtractor.extract(archive_path, tmp_path)
@@ -577,11 +615,11 @@ class DistributionStager:
         site_packages: Path,
         target: TargetSpec,
         *,
-        mode: PruneMode,
+        mode: PythonSize,
         keep_vacpack_launchers: bool = False,
     ) -> None:
         """Trim unused developer, test, and optional GUI files from a staged CPython distribution."""
-        if mode == "none":
+        if mode == "full":
             return
         stdlib = site_packages.parent
         direct_paths = [
@@ -687,137 +725,53 @@ class DistributionStager:
             raise VacpackError(msg)
 
     @staticmethod
-    def _run_uv(cmd: list[str]) -> None:
-        try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=_DEFAULT_TOOL_TIMEOUT_SECS)
-        except subprocess.TimeoutExpired as exc:
-            msg = f"uv command timed out after {_DEFAULT_TOOL_TIMEOUT_SECS:.0f}s ({' '.join(cmd)})"
-            raise VacpackError(msg) from exc
-        if proc.returncode != 0:
-            snippet = (proc.stderr or proc.stdout or "").strip()
-            msg = f"uv command failed ({' '.join(cmd)}): {snippet}"
-            raise VacpackError(msg)
+    def detect_lockfile(project_dir: Path) -> Optional[Path]:
+        """Return the auto-detected lockfile path for ``project_dir``, or ``None``."""
+        found = _detect_lockfile(project_dir)
+        return found.path if found is not None else None
 
     @staticmethod
-    def _append_uv_python_args(cmd: list[str], python_version: str, python_exe: Optional[Path]) -> None:
-        py_ver = python_version.strip()
-        if py_ver.endswith("t"):
-            if python_exe is not None and python_exe.is_file():
-                cmd.extend(["--python", str(python_exe)])
-            else:
-                cmd.extend(["--python", py_ver])
-            return
-        cmd.extend(["--python-version", py_ver])
-        if python_exe is not None and python_exe.is_file():
-            cmd.extend(["--python", str(python_exe)])
+    def _run_tool(cmd: list[str], cwd: Optional[Path], env: Optional[dict[str, str]], label: str) -> CommandResult:
+        try:
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=_DEFAULT_TOOL_TIMEOUT_SECS,
+                cwd=str(cwd) if cwd is not None else None,
+                env=env,
+                stdin=subprocess.DEVNULL,
+            )
+        except subprocess.TimeoutExpired as exc:
+            msg = f"{label} command timed out after {_DEFAULT_TOOL_TIMEOUT_SECS:.0f}s ({' '.join(cmd)})"
+            raise VacpackError(msg) from exc
+        return CommandResult(returncode=proc.returncode, stdout=proc.stdout, stderr=proc.stderr)
+
+    @staticmethod
+    def _has_module(name: str) -> bool:
+        return importlib.util.find_spec(name) is not None
+
+    @staticmethod
+    def _marker_full_version(python_version: str) -> str:
+        cleaned = python_version.strip()
+        meta = _PBS_FULL_VERSIONS.get(cleaned)
+        if meta is not None:
+            parsed = Pep440Version.parse(meta[0])
+            return parsed.base_version.public_str if parsed is not None else meta[0]
+        base = cleaned.removesuffix("t")
+        return base if base.count(".") >= _FULL_VERSION_DOTS else f"{base}.0"
 
     @classmethod
-    def _build_uv_install_cmd(
-        cls, uv_bin: str, site_packages: Path, spec: PackConfig, effective_platform: str, python_exe: Optional[Path]
-    ) -> list[str]:
-        cmd = [uv_bin, "pip", "install", "--target", str(site_packages), "--python-platform", effective_platform]
-        cls._append_uv_python_args(cmd, spec.python.version, python_exe)
-        if not spec.allow_source:
-            cmd.append("--only-binary=:all:")
-        if spec.offline:
-            cmd.append("--offline")
-        if spec.effective_no_pypi:
-            cmd.append("--no-index")
-        if spec.require_hashes:
-            cmd.append("--require-hashes")
-        if spec.index_url:
-            cmd.extend(["--index-url", spec.index_url])
-        for extra_url in spec.extra_index_urls:
-            cmd.extend(["--extra-index-url", extra_url])
-        for link_dir in spec.wheels_dir:
-            cmd.extend(["--find-links", str(link_dir)])
-        if spec.requirements is not None:
-            cmd.extend(["-r", str(spec.requirements.resolve())])
-        return cmd
-
-    @classmethod
-    def _build_uv_local_wheel_cmd(
-        cls, uv_bin: str, site_packages: Path, spec: PackConfig, effective_platform: str, python_exe: Optional[Path]
-    ) -> list[str]:
-        cmd = [
-            uv_bin,
-            "pip",
-            "install",
-            "--target",
-            str(site_packages),
-            "--python-platform",
-            effective_platform,
-            "--no-deps",
-            "--no-index",
-        ]
-        cls._append_uv_python_args(cmd, spec.python.version, python_exe)
-        if spec.offline:
-            cmd.append("--offline")
-        return cmd
-
-    @classmethod
-    def _build_project_wheel(cls, uv_bin: str, project_dir: Path, out_dir: Path, spec: PackConfig) -> Path:
-        build_cmd = [uv_bin, "build", "--wheel", "--out-dir", str(out_dir), str(project_dir.resolve())]
-        if spec.offline:
-            build_cmd.append("--offline")
-        if spec.effective_no_pypi:
-            build_cmd.append("--no-index")
-        if spec.index_url:
-            build_cmd.extend(["--index-url", spec.index_url])
-        for extra_url in spec.extra_index_urls:
-            build_cmd.extend(["--extra-index-url", extra_url])
-        for link_dir in spec.wheels_dir:
-            build_cmd.extend(["--find-links", str(link_dir)])
-        cls._run_uv(build_cmd)
-        built_wheels = sorted(out_dir.glob("*.whl"))
-        if not built_wheels:
-            msg = f"uv build produced no wheel for project {project_dir}"
-            raise VacpackError(msg)
-        return built_wheels[0]
-
-    @classmethod
-    def _dispatch_uv_install(
+    def _build_dependency_context(
         cls,
-        uv_bin: str,
-        site_packages: Path,
-        spec: PackConfig,
-        wheel_to_install: Optional[Path],
-        env_opts: tuple[str, Optional[Path]],
-    ) -> None:
-        effective_platform, effective_py = env_opts
-        install_cmd = cls._build_uv_install_cmd(uv_bin, site_packages, spec, effective_platform, effective_py)
-        if spec.require_hashes and wheel_to_install is not None:
-            if spec.packages:
-                install_cmd.extend(spec.packages)
-            cls._run_uv(install_cmd)
-            local_cmd = cls._build_uv_local_wheel_cmd(uv_bin, site_packages, spec, effective_platform, effective_py)
-            local_cmd.append(str(wheel_to_install))
-            cls._run_uv(local_cmd)
-            return
-        if wheel_to_install is not None:
-            install_cmd.append(str(wheel_to_install))
-        if spec.packages:
-            install_cmd.extend(spec.packages)
-        cls._run_uv(install_cmd)
-
-    @classmethod
-    def install_dependencies(
-        cls,
-        site_packages: Path,
         target: TargetSpec,
         spec: PackConfig,
         *,
-        uv_platform: Optional[str] = None,
-        python_executable: Optional[Path] = None,
-    ) -> None:
-        """Install project, wheel, package, or requirements dependencies into ``site_packages`` using ``uv``."""
-        if spec.project is None and spec.wheel is None and spec.requirements is None and not spec.packages:
-            return
-        uv_bin = shutil.which("uv")
-        if uv_bin is None:
-            msg = "The 'uv' executable is required to install project, wheel, or requirements dependencies."
-            raise VacpackError(msg)
-
+        uv_platform: Optional[str],
+        python_executable: Optional[Path],
+        cache_dir: Optional[Path],
+    ) -> DependencyContext:
         host_triple: Optional[str]
         try:
             host_triple = TargetSpec.detect_host()
@@ -830,20 +784,70 @@ class DistributionStager:
                 f"from host {host_triple or 'unknown'}. Pass target wheels via --wheels-dir or build natively."
             )
             raise VacpackError(msg)
+        default_platform, effective_glibc = spec.effective_target_settings(target)
+        effective_macos = spec.effective_min_macos(target)
+        explicit_root = cache_dir if cache_dir is not None else spec.cache_dir
+        explicit_cache = explicit_root is not None or bool(os.environ.get("VACPACK_CACHE_DIR", "").strip())
+        cache_root = explicit_root.resolve() if explicit_root is not None else RuntimeCache.default_download_root()
+        host = ToolHost(
+            which=shutil.which,
+            run=cls._run_tool,
+            has_module=cls._has_module,
+            python_executable=sys.executable,
+            validate_wheel=cls._validate_wheel_target_compatibility,
+        )
+        return DependencyContext(
+            spec=spec,
+            target=target,
+            uv_platform=uv_platform or default_platform,
+            max_glibc=effective_glibc,
+            min_macos=effective_macos,
+            python_full_version=cls._marker_full_version(spec.python.version),
+            python_executable=python_executable if is_native else None,
+            is_native=is_native,
+            cache_root=cache_root,
+            explicit_cache=explicit_cache,
+            host=host,
+        )
 
-        wheel_to_install: Optional[Path] = spec.wheel.resolve() if spec.wheel is not None else None
-        tmp_wheel_dir: Optional[tempfile.TemporaryDirectory[str]] = None
-        try:
-            if spec.project is not None and wheel_to_install is None:
-                tmp_wheel_dir = tempfile.TemporaryDirectory(prefix="vacpack-wheel-")
-                wheel_to_install = cls._build_project_wheel(uv_bin, spec.project, Path(tmp_wheel_dir.name), spec)
-            if wheel_to_install is not None:
-                cls._validate_wheel_target_compatibility(wheel_to_install, target)
-            env_opts = (uv_platform or target.uv_platform, python_executable if is_native else None)
-            cls._dispatch_uv_install(uv_bin, site_packages, spec, wheel_to_install, env_opts)
-        finally:
-            if tmp_wheel_dir is not None:
-                tmp_wheel_dir.cleanup()
+    @classmethod
+    def download_dependencies(
+        cls,
+        target: TargetSpec,
+        spec: PackConfig,
+        *,
+        uv_platform: Optional[str] = None,
+        cache_dir: Optional[Path] = None,
+    ) -> DependencyRunResult:
+        """Download or verify project dependencies in the local cache without staging a bundle."""
+        ctx = cls._build_dependency_context(
+            target, spec, uv_platform=uv_platform, python_executable=None, cache_dir=cache_dir
+        )
+        return DependencyRunner(ctx).execute(None, download_only=True)
+
+    @classmethod
+    def install_dependencies(
+        cls,
+        site_packages: Path,
+        target: TargetSpec,
+        spec: PackConfig,
+        *,
+        uv_platform: Optional[str] = None,
+        python_executable: Optional[Path] = None,
+    ) -> None:
+        """Install project, wheel, package, lockfile, or requirements dependencies into ``site_packages``."""
+        if (
+            spec.project is None
+            and spec.wheel is None
+            and spec.requirements is None
+            and spec.lockfile is None
+            and not spec.packages
+        ):
+            return
+        ctx = cls._build_dependency_context(
+            target, spec, uv_platform=uv_platform, python_executable=python_executable, cache_dir=None
+        )
+        DependencyRunner(ctx).execute(site_packages, download_only=False)
 
     @staticmethod
     def _run_compileall(cmd: list[str], *, allow_partial: bool) -> None:
@@ -909,10 +913,15 @@ def find_site_packages(python_root: Path, target: TargetSpec, python_version: st
 
 
 def stage_python_distribution(
-    spec: PythonConfig, target: TargetSpec, staging_dir: Path, *, offline: bool = False
+    spec: PythonConfig,
+    target: TargetSpec,
+    staging_dir: Path,
+    *,
+    offline: bool = False,
+    cache_dir: Optional[Path] = None,
 ) -> tuple[Path, Path]:
     """Stage a base Python distribution into ``staging_dir / 'python'`` and return ``(python_root, site_packages)``."""
-    return DistributionStager.stage_python(spec, target, staging_dir, offline=offline)
+    return DistributionStager.stage_python(spec, target, staging_dir, offline=offline, cache_dir=cache_dir)
 
 
 def install_dependencies(
@@ -923,7 +932,7 @@ def install_dependencies(
     uv_platform: Optional[str] = None,
     python_executable: Optional[Path] = None,
 ) -> None:
-    """Install project, wheel, or requirements dependencies into ``site_packages`` using ``uv``."""
+    """Install project, wheel, lockfile, or requirements dependencies into ``site_packages``."""
     DistributionStager.install_dependencies(
         site_packages, target, spec, uv_platform=uv_platform, python_executable=python_executable
     )

@@ -10,6 +10,7 @@ from vacpack.exceptions import VacpackError
 from vacpack.macho import (
     MACHO_SECTION_NAME,
     MACHO_SEGMENT_NAME,
+    MachOBinary,
     build_adhoc_code_signature,
     find_macho_payload_region,
     inject_macho_payload,
@@ -137,3 +138,20 @@ def test_macho_inject_rejects_insufficient_header_pad(tmp_path: Path) -> None:
     tight.write_bytes(_build_minimal_macho64_launcher(0x01000007, header_pad=16))
     with pytest.raises(VacpackError, match="Insufficient Mach-O header pad space"):
         inject_macho_payload(tight, b"payload", tmp_path / "out", identifier="demo", adhoc_sign=True)
+
+
+@pytest.mark.parametrize(
+    ("filetype", "is_fat", "expected"),
+    [(2, False, True), (6, False, False), (8, False, False), (2, True, True), (6, True, False)],
+)
+def test_macho_is_executable_thin_and_fat(tmp_path: Path, filetype: int, *, is_fat: bool, expected: bool) -> None:
+    thin = struct.pack("<IIIIIIII", 0xFEEDFACF, 0x0100000C, 0, filetype, 0, 0, 0, 0)
+    data = (
+        struct.pack(">II", 0xCAFEBABE, 1) + struct.pack(">IIIII", 0x0100000C, 0, 28, len(thin), 0) + thin
+        if is_fat
+        else thin
+    )
+    target = tmp_path / "bin"
+    target.write_bytes(data)
+    assert MachOBinary.is_macho_or_fat(target) is True
+    assert MachOBinary.is_executable(target) is expected

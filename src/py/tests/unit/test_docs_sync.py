@@ -30,7 +30,7 @@ _RETIRED_ALL_DOC_TERMS = (
     "staging_dir =",
 )
 _RETIRED_USER_ONLY_TERMS = ("exec_relpath", "python_script")
-_RETIRED_LAUNCHER_FLAG_RE = re.compile(r"(?<![A-Za-z0-9-])--launcher\b")
+_RETIRED_LAUNCHER_FLAG_RE = re.compile(r"(?<![A-Za-z0-9-])--launcher(?![A-Za-z0-9-])")
 
 
 def test_cli_reference_markdown_is_up_to_date() -> None:

@@ -5,7 +5,7 @@ from io import BufferedReader
 from pathlib import Path
 from typing import Final, Optional
 
-from vacpack.exceptions import VacpackIntegrityError
+from vacpack.exceptions import VacpackError, VacpackIntegrityError
 
 __all__ = ("PEBinary", "find_pe_trailer_end", "is_pe64")
 
@@ -14,6 +14,7 @@ _PE_COFF_SIZE: Final[int] = 24
 _PE_OPT_MAGIC_SIZE: Final[int] = 2
 _PE32_PLUS_MAGIC: Final[int] = 0x20B
 _SECURITY_DIR_INDEX: Final[int] = 4
+_OPT_CHECKSUM_OFFSET: Final[int] = 64
 _OPT_NUM_RVA_OFFSET: Final[int] = 108
 _OPT_DATA_DIR_OFFSET: Final[int] = 112
 _TRAILER_MAGIC: Final[bytes] = b"VACPCK01"
@@ -72,6 +73,67 @@ class PEBinary:
         file_size = path.stat().st_size
         with path.open("rb") as stream:
             return cls._read_security_dir(stream, file_size) is not None
+
+    @classmethod
+    def has_signature(cls, path: Path) -> bool:
+        """Return ``True`` if ``path`` is a PE32+ binary with a non-empty Authenticode certificate table."""
+        if not path.is_file():
+            return False
+        file_size = path.stat().st_size
+        with path.open("rb") as stream:
+            sec_dir = cls._read_security_dir(stream, file_size)
+        return sec_dir is not None and sec_dir[0] != 0 and sec_dir[1] != 0
+
+    @staticmethod
+    def _min_cert_offset(data: bytes, pe_off: int, opt_end: int) -> int:
+        section_size = 40
+        num_sections = int(struct.unpack_from("<H", data, pe_off + 6)[0])
+        table_end = opt_end + num_sections * section_size
+        if table_end > len(data):
+            msg = "PE Authenticode directory exceeds file bounds"
+            raise VacpackIntegrityError(msg)
+        floor = table_end
+        for idx in range(num_sections):
+            hdr_off = opt_end + idx * section_size
+            raw_size, raw_ptr = struct.unpack_from("<II", data, hdr_off + 16)
+            if raw_size > 0:
+                floor = max(floor, int(raw_ptr) + int(raw_size))
+        return floor
+
+    @classmethod
+    def strip_signature(cls, data: bytes) -> bytes:
+        """Remove a trailing PE32+ Authenticode certificate table and zero its header fields."""
+        file_size = len(data)
+        if file_size < _PE_DOS_SIZE or data[:2] != b"MZ":
+            return data
+        pe_off = struct.unpack_from("<I", data, 60)[0]
+        if pe_off + _PE_COFF_SIZE > file_size or data[pe_off : pe_off + 4] != b"PE\x00\x00":
+            return data
+        opt_size = struct.unpack_from("<H", data, pe_off + 20)[0]
+        opt_start = pe_off + _PE_COFF_SIZE
+        min_opt = _OPT_DATA_DIR_OFFSET + (_SECURITY_DIR_INDEX + 1) * 8
+        if (
+            opt_size < min_opt
+            or opt_start + min_opt > file_size
+            or struct.unpack_from("<H", data, opt_start)[0] != _PE32_PLUS_MAGIC
+            or struct.unpack_from("<I", data, opt_start + _OPT_NUM_RVA_OFFSET)[0] <= _SECURITY_DIR_INDEX
+        ):
+            return data
+        sec_off = opt_start + _OPT_DATA_DIR_OFFSET + _SECURITY_DIR_INDEX * 8
+        cert_offset, cert_size = struct.unpack_from("<II", data, sec_off)
+        if cert_offset == 0 or cert_size == 0:
+            return data
+        min_cert = cls._min_cert_offset(data, pe_off, opt_start + opt_size)
+        if cert_offset < min_cert or cert_offset > file_size or cert_size > file_size - cert_offset:
+            msg = "PE Authenticode directory exceeds file bounds"
+            raise VacpackIntegrityError(msg)
+        if cert_offset + cert_size != file_size:
+            msg = "Cannot strip PE Authenticode certificate table that does not end at EOF."
+            raise VacpackError(msg)
+        stripped = bytearray(data[:cert_offset])
+        struct.pack_into("<I", stripped, opt_start + _OPT_CHECKSUM_OFFSET, 0)
+        struct.pack_into("<II", stripped, sec_off, 0, 0)
+        return bytes(stripped)
 
     @classmethod
     def find_trailer_end(cls, path: Path) -> Optional[int]:
