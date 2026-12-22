@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tarfile
 import zipfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from types import ModuleType
 
 import pytest
@@ -658,3 +658,23 @@ def test_extract_zstd_backports_fallback_and_magic_detection_without_read_bytes(
     ArchiveExtractor.extract(disguised, out_dir)
     assert opened == [disguised]
     assert (out_dir / "app" / "hello.txt").read_text(encoding="utf-8") == "hello-zstd"
+
+
+@pytest.mark.parametrize(
+    ("raw_target", "expected"),
+    [
+        (r"..\hop\..", ["..", "hop", ".."]),
+        (r"\\server\share", None),
+        (r"\rooted\path", None),
+        (r"C:\Windows\System32", None),
+    ],
+)
+def test_read_safe_symlink_normalizes_windows_separators(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, raw_target: str, expected: object
+) -> None:
+    monkeypatch.setattr(Path, "readlink", lambda _self: PureWindowsPath(raw_target))
+    if expected is None:
+        with pytest.raises(VacpackIntegrityError, match="Unsafe archive link target"):
+            ArchiveExtractor._read_safe_symlink(tmp_path / "link")
+    else:
+        assert ArchiveExtractor._read_safe_symlink(tmp_path / "link") == expected

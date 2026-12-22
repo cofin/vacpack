@@ -45,5 +45,5 @@ sources:
   - `.github/workflows/ci.yml` runs path-gated Linux quality (`ruff`, `zuban`, `slotscheck`, `codespell`, `zizmor`), a Python 3.13 Go canary, boundary PR matrices (full 3.9–3.15 on `main`), Zensical docs checks, and 6-launcher wheel smoke tests.[^ci]
   - `.github/workflows/ci-full.yml` (`workflow_dispatch` or `full-ci`/`macos`/`windows` PR labels) runs native `macos-15` (`codesign --verify`), `windows-latest`, and full Python `3.9`–`3.15`/`3.14t` matrices.
   - `.github/workflows/cache-cleanup.yml` deletes PR-scoped caches on PR close.
-  - `.github/actions/setup-go/action.yml` installs SHA-256-pinned Go `1.27.5` on Linux and verifies preinstalled Go `>= 1.24` in pure Bash on macOS/Windows.[^setup_go]
+  - `.github/actions/setup-go/action.yml` installs SHA-256-pinned Go `1.27.5` on Linux and macOS and verifies preinstalled Go `>= 1.24` in pure Bash on Windows.[^setup_go]
   - `.github/workflows/release.yml` cross-compiles all 6 launchers (with `.gz` copies and `SHA256SUMS`), builds 7 wheels plus 1 clean sdist, validates them with `verify_wheels.py --require-launchers --require-full-set dist/*`, `check_release --require-launchers`, and `twine check --strict`, then publishes to GitHub Releases and PyPI on `v*` tags.[^release]

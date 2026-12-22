@@ -35,6 +35,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Detect `zstd` tar payloads by leading magic bytes in `ArchiveExtractor.extract` and support `backports.zstd` before falling back to the `zstd` CLI.
 - Convert `urllib.error.URLError` failures in `ArchiveExtractor.download_verified` and launcher downloads into `VacpackError`.
 - Pass `--no-cache` during `tools/scripts/check_release.py` `--find-links` smoke installs so rebuilt wheels at the same version are never served from cache.
+- Normalize symlink targets with `as_posix()` in `ArchiveExtractor` when checking extracted symlinks on Windows, and install SHA-256-pinned Go 1.27.5 on macOS runners in `.github/actions/setup-go/action.yml`.
 
 ## [0.1.1] - 2026-12-20
 

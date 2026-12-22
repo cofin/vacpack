@@ -186,7 +186,7 @@ class ArchiveExtractor:
 
     @staticmethod
     def _read_safe_symlink(path: Path) -> list[str]:
-        link_target = str(path.readlink())
+        link_target = path.readlink().as_posix()
         if (
             not link_target
             or link_target.startswith("/")
