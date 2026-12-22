@@ -110,3 +110,27 @@ def test_default_runtime_base_os_parity(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setenv("DEMO_RUNTIME_HOME", "~/custom-rt")
     assert default_runtime_base("demo", platform_name="linux") == (tmp_path / "custom-rt").resolve()
     assert RuntimeCache("demo").base_dir == (tmp_path / "custom-rt").resolve()
+
+
+@pytest.mark.parametrize(
+    ("platform_name", "expected_rel"),
+    [
+        ("linux", Path(".cache") / "vacpack" / "downloads"),
+        ("darwin", Path("Library") / "Caches" / "vacpack" / "downloads"),
+        ("win32", Path("AppData") / "Local" / "vacpack" / "downloads"),
+    ],
+)
+def test_default_download_root_ignores_runtime_home_and_honors_cache_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, platform_name: str, expected_rel: Path
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("VACPACK_RUNTIME_HOME", str(tmp_path / "isolated-runtime" / "rt"))
+    monkeypatch.delenv("VACPACK_CACHE_DIR", raising=False)
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+    monkeypatch.delenv("LOCALAPPDATA", raising=False)
+
+    assert RuntimeCache.default_download_root(platform_name=platform_name) == (tmp_path / expected_rel).resolve()
+
+    monkeypatch.setenv("VACPACK_CACHE_DIR", "~/shared-cache")
+    assert RuntimeCache.default_download_root(platform_name=platform_name) == (tmp_path / "shared-cache").resolve()

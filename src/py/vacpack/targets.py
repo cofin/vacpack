@@ -22,6 +22,16 @@ PYTHON_MINOR: Final[str] = "3.13"
 PBS_CPYTHON_VERSION: Final[str] = "3.13.15"
 PBS_RELEASE_TAG: Final[str] = "20260807"
 _MINOR_PARTS: Final[int] = 2
+_SHORT_TARGET_NAMES: Final[tuple[str, ...]] = (
+    "linux-x64",
+    "linux-arm64",
+    "linux-x64-musl",
+    "linux-arm64-musl",
+    "macos-x64",
+    "macos-arm64",
+    "windows-x64",
+    "windows-arm64",
+)
 _PBS_BASE_URL: Final[str] = f"https://github.com/astral-sh/python-build-standalone/releases/download/{PBS_RELEASE_TAG}"
 
 TargetOS = Literal["linux", "darwin", "windows"]
@@ -140,8 +150,8 @@ class TargetSpec:
             triple = TARGET_ALIASES.get(cleaned, target.strip() if target else "")
         spec = TARGET_SPECS.get(triple)
         if spec is None:
-            supported = ", ".join(sorted(TARGET_SPECS))
-            msg = f"Unsupported target {target!r}. Supported targets: {supported}"
+            supported = ", ".join(_SHORT_TARGET_NAMES)
+            msg = f"Unsupported target {target!r}. Supported targets: {supported} (full target triples also work)."
             raise VacpackError(msg)
         return spec
 
@@ -285,12 +295,15 @@ TARGET_ALIASES: Final[dict[str, str]] = {
     "linux-arm64": "aarch64-unknown-linux-gnu",
     "linux-x86_64-musl": "x86_64-unknown-linux-musl",
     "linux-x64-musl": "x86_64-unknown-linux-musl",
+    "linux-amd64-musl": "x86_64-unknown-linux-musl",
     "linux-aarch64-musl": "aarch64-unknown-linux-musl",
     "linux-arm64-musl": "aarch64-unknown-linux-musl",
     "darwin-x86_64": "x86_64-apple-darwin",
     "darwin-x64": "x86_64-apple-darwin",
+    "darwin-amd64": "x86_64-apple-darwin",
     "macos-x86_64": "x86_64-apple-darwin",
     "macos-x64": "x86_64-apple-darwin",
+    "macos-amd64": "x86_64-apple-darwin",
     "darwin-aarch64": "aarch64-apple-darwin",
     "darwin-arm64": "aarch64-apple-darwin",
     "macos-aarch64": "aarch64-apple-darwin",

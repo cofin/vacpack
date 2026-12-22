@@ -195,7 +195,9 @@ class CompatibilityChecker:
         return True
 
     @classmethod
-    def _check_darwin_binary(cls, path: Path, rel: str, target: TargetSpec, violations: list[str]) -> bool:
+    def _check_darwin_binary(
+        cls, path: Path, rel: str, target: TargetSpec, macos_floor: Optional[tuple[int, int]], violations: list[str]
+    ) -> bool:
         slices = cls._inspect_macho_full(path)
         if slices is None:
             return False
@@ -203,10 +205,9 @@ class CompatibilityChecker:
             violations.append(f"{rel}: Mach-O arches {sorted(slices)} do not include target {target.arch}")
             return True
         min_macos, dylibs = slices[target.arch]
-        if target.min_macos_version is not None and min_macos is not None and min_macos > target.min_macos_version:
+        if macos_floor is not None and min_macos is not None and min_macos > macos_floor:
             violations.append(
-                f"{rel}: requires macOS {min_macos[0]}.{min_macos[1]} "
-                f"(target floor {target.min_macos_version[0]}.{target.min_macos_version[1]})"
+                f"{rel}: requires macOS {min_macos[0]}.{min_macos[1]} (target floor {macos_floor[0]}.{macos_floor[1]})"
             )
         violations.extend(
             f"{rel}: non-relocatable Mach-O dylib {dylib!r}"
@@ -235,7 +236,7 @@ class CompatibilityChecker:
                 violations.append(f"{rel}: non-ELF native binary staged for {target.target_triple}")
             return
         if target.os_name == "darwin":
-            if not cls._check_darwin_binary(path, rel, target, violations) and (
+            if not cls._check_darwin_binary(path, rel, target, ceiling, violations) and (
                 ElfInspector.extract_machine(path) is not None or cls.extract_pe_machine(path) is not None
             ):
                 violations.append(f"{rel}: non-Mach-O native binary staged for {target.target_triple}")
@@ -247,10 +248,18 @@ class CompatibilityChecker:
 
     @classmethod
     def verify_staged(
-        cls, staging_dir: Path, target: TargetSpec, *, max_glibc: Optional[tuple[int, int]] = None
+        cls,
+        staging_dir: Path,
+        target: TargetSpec,
+        *,
+        max_glibc: Optional[tuple[int, int]] = None,
+        min_macos_version: Optional[tuple[int, int]] = None,
     ) -> list[str]:
         """Inspect all staged binaries under ``staging_dir`` against ``target`` compatibility rules."""
-        ceiling = max_glibc if max_glibc is not None else target.max_glibc
+        if target.os_name == "darwin":
+            ceiling = min_macos_version if min_macos_version is not None else target.min_macos_version
+        else:
+            ceiling = max_glibc if max_glibc is not None else target.max_glibc
         violations: list[str] = []
         for path in sorted(staging_dir.rglob("*")):
             if not path.is_file() or path.is_symlink():
@@ -259,7 +268,7 @@ class CompatibilityChecker:
             prefixed_rel = f"/{rel}"
             if _LAUNCHER_BUNDLE_DIR in prefixed_rel:
                 continue
-            if rel.endswith(".exe") and any(marker in prefixed_rel for marker in _PACKAGING_TEMPLATE_DIRS):
+            if rel.lower().endswith(".exe") and any(marker in prefixed_rel for marker in _PACKAGING_TEMPLATE_DIRS):
                 continue
             cls._check_file(path, rel, target, ceiling, violations)
 
@@ -281,7 +290,13 @@ def extract_pe_machine(path: Path) -> Optional[str]:
 
 
 def verify_staged_compat(
-    staging_dir: Path, target: TargetSpec, *, max_glibc: Optional[tuple[int, int]] = None
+    staging_dir: Path,
+    target: TargetSpec,
+    *,
+    max_glibc: Optional[tuple[int, int]] = None,
+    min_macos_version: Optional[tuple[int, int]] = None,
 ) -> list[str]:
     """Inspect all staged binaries under ``staging_dir`` against ``target`` compatibility rules."""
-    return CompatibilityChecker.verify_staged(staging_dir, target, max_glibc=max_glibc)
+    return CompatibilityChecker.verify_staged(
+        staging_dir, target, max_glibc=max_glibc, min_macos_version=min_macos_version
+    )

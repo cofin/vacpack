@@ -145,7 +145,7 @@ class RuntimeStager:
     def _default_cache_dir(explicit: Optional[Path]) -> Path:
         if explicit is not None:
             return explicit.resolve()
-        return RuntimeCache.default_base("vacpack").parent / "downloads" / "runtimes"
+        return RuntimeCache.default_download_root() / "runtimes"
 
     @staticmethod
     def _unwrap_single_root(extract_dir: Path) -> Path:
@@ -219,6 +219,26 @@ class RuntimeStager:
         dest_exe.chmod(0o755)
 
     @classmethod
+    def _download_remote_runtime(
+        cls, runtime: RuntimeConfig, target: TargetSpec, resolved_cache: Path, *, offline: bool = False
+    ) -> Path:
+        if runtime.url is not None:
+            if not runtime.sha256:
+                msg = f"Custom runtime URL for {runtime.name!r} requires sha256."
+                raise VacpackError(msg)
+            fname = Path(urllib.parse.urlparse(runtime.url).path).name or f"{runtime.name}.tar.gz"
+            pin = ArtifactPin(url=runtime.url, sha256=runtime.sha256, filename=fname)
+        else:
+            pin = cls.resolve_pin(runtime.name, target, version=runtime.version, sha256=runtime.sha256)
+        return ArchiveExtractor.download_verified(
+            pin.url,
+            resolved_cache / pin.filename,
+            pin.sha256,
+            offline=offline,
+            offline_hint="Run 'vacpack download' first or pass --runtime-path / runtimes[].path.",
+        )
+
+    @classmethod
     def _stage_remote_runtime(
         cls,
         runtime: RuntimeConfig,
@@ -228,26 +248,38 @@ class RuntimeStager:
         *,
         offline: bool = False,
     ) -> None:
-        if runtime.url is not None:
-            if not runtime.sha256:
-                msg = f"Custom runtime URL for {runtime.name!r} requires sha256."
-                raise VacpackError(msg)
-            fname = Path(urllib.parse.urlparse(runtime.url).path).name or f"{runtime.name}.tar.gz"
-            pin = ArtifactPin(url=runtime.url, sha256=runtime.sha256, filename=fname)
-        else:
-            pin = cls.resolve_pin(runtime.name, target, version=runtime.version, sha256=runtime.sha256)
-        archive = ArchiveExtractor.download_verified(
-            pin.url,
-            resolved_cache / pin.filename,
-            pin.sha256,
-            offline=offline,
-            offline_hint="Pre-populate the download cache or pass --runtime-path / runtimes[].path.",
-        )
+        archive = cls._download_remote_runtime(runtime, target, resolved_cache, offline=offline)
         with tempfile.TemporaryDirectory(prefix=f"vacpack-rt-{runtime.name}-") as tmp:
             tmp_path = Path(tmp)
             ArchiveExtractor.extract(archive, tmp_path)
             src_root = cls._unwrap_single_root(tmp_path)
             shutil.copytree(src_root, runtime_dest, dirs_exist_ok=True, symlinks=(target.os_name != "windows"))
+
+    @classmethod
+    def download_all(
+        cls,
+        runtimes: Sequence[RuntimeConfig],
+        target: TargetSpec,
+        *,
+        cache_dir: Optional[Path] = None,
+        offline: bool = False,
+    ) -> list[Path]:
+        """Download or verify companion runtime archives in the cache and return their paths."""
+        resolved_cache = cls._default_cache_dir(cache_dir)
+        paths: list[Path] = []
+        for runtime in runtimes:
+            cls._validate_runtime_name(runtime.name)
+            if runtime.path is not None:
+                local = runtime.path.resolve()
+                if not local.exists():
+                    msg = f"Companion runtime path not found: {local}"
+                    raise VacpackError(msg)
+                if local.is_file() and runtime.sha256:
+                    OnefileBundler.verify_sha256(local, runtime.sha256)
+                paths.append(local)
+            else:
+                paths.append(cls._download_remote_runtime(runtime, target, resolved_cache, offline=offline))
+        return paths
 
     @classmethod
     def stage_all(

@@ -13,6 +13,7 @@ from vacpack.bundler import (
 from vacpack.compat import CompatibilityChecker, extract_macho_info, extract_pe_machine, verify_staged_compat
 from vacpack.config import (
     AssetConfig,
+    DownloadResult,
     PackConfig,
     PackResult,
     PythonConfig,
@@ -24,6 +25,7 @@ from vacpack.config import (
     load_pack_config,
     load_toml_file,
     parse_glibc_version,
+    parse_macos_version,
 )
 from vacpack.distro import (
     PBS_SUPPORTED_VERSIONS,
@@ -54,7 +56,7 @@ from vacpack.macho import (
     inject_macho_payload,
     is_macho64,
 )
-from vacpack.packer import Packer, pack
+from vacpack.packer import Packer, download, pack
 from vacpack.pe import PEBinary, find_pe_trailer_end, is_pe64
 from vacpack.plugins import (
     PLUGIN_ENTRYPOINT_GROUP,
@@ -81,7 +83,14 @@ from vacpack.runtimes import (
     resolve_runtime_pin,
     stage_companion_runtimes,
 )
-from vacpack.signing import ArtifactSigner, SignatureReport, sign_artifact, sign_staged_macho_binaries, verify_signature
+from vacpack.signing import (
+    ArtifactSigner,
+    SignatureReport,
+    sign_artifact,
+    sign_staged_macho_binaries,
+    sign_staged_pe_binaries,
+    verify_signature,
+)
 from vacpack.targets import (
     PBS_CPYTHON_VERSION,
     PBS_RELEASE_TAG,
@@ -135,6 +144,7 @@ __all__ = (
     "BaseVacpackPlugin",
     "CompatibilityChecker",
     "DistributionStager",
+    "DownloadResult",
     "ElfInspector",
     "LaunchConfig",
     "MachOBinary",
@@ -171,6 +181,7 @@ __all__ = (
     "compile_staged_bytecode",
     "default_runtime_base",
     "discover_plugins",
+    "download",
     "encode_trailer",
     "extract_elf_glibc_versions",
     "extract_elf_interp",
@@ -193,6 +204,7 @@ __all__ = (
     "load_toml_file",
     "pack",
     "parse_glibc_version",
+    "parse_macos_version",
     "prune_runtime_cache",
     "resolve_launcher_binary",
     "resolve_pbs_pin",
@@ -202,6 +214,7 @@ __all__ = (
     "safe_extract_archive",
     "sign_artifact",
     "sign_staged_macho_binaries",
+    "sign_staged_pe_binaries",
     "stage_companion_runtimes",
     "stage_python_distribution",
     "verify_elf_glibc_ceiling",

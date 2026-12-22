@@ -1,6 +1,6 @@
 """Exceptions raised by vacpack packaging and verification operations."""
 
-__all__ = ("VacpackError", "VacpackIntegrityError")
+__all__ = ("DownloadNotFoundError", "VacpackError", "VacpackIntegrityError")
 
 
 class VacpackError(RuntimeError):
@@ -9,3 +9,7 @@ class VacpackError(RuntimeError):
 
 class VacpackIntegrityError(VacpackError):
     """Raised when a trailer, archive, or pinned artifact fails SHA-256 verification."""
+
+
+class DownloadNotFoundError(VacpackError):
+    """Raised when a remote HTTP download returns 404 or a ``file://`` source is missing."""

@@ -42,6 +42,8 @@ _DYLD_INFO_CMD_SIZE: Final[int] = 48
 _DYSYMTAB_CMD_SIZE: Final[int] = 80
 _MIN_LC_SIZE: Final[int] = 8
 _MAGIC_SIZE: Final[int] = 4
+_FILETYPE_PREFIX_SIZE: Final[int] = 16
+_MH_EXECUTE: Final[int] = 2
 
 _LC_SYMTAB: Final[int] = 0x02
 _LC_DYSYMTAB: Final[int] = 0x0B
@@ -112,7 +114,24 @@ class MachOBinary:
         return magic in {_MH_MAGIC_64, _MH_CIGAM_64}
 
     @staticmethod
-    def _has_fat_macho64_entry(stream: BinaryIO, header: bytes, magic: int, file_size: int) -> bool:
+    def _is_macho64_prefix(prefix: bytes, *, require_executable: bool) -> bool:
+        if len(prefix) < _MAGIC_SIZE:
+            return False
+        magic = struct.unpack_from(">I", prefix, 0)[0]
+        if magic not in {_MH_MAGIC_64, _MH_CIGAM_64}:
+            return False
+        if not require_executable:
+            return True
+        if len(prefix) < _FILETYPE_PREFIX_SIZE:
+            return False
+        endian = ">" if magic == _MH_MAGIC_64 else "<"
+        filetype: int = struct.unpack_from(f"{endian}I", prefix, 12)[0]
+        return filetype == _MH_EXECUTE
+
+    @classmethod
+    def _has_fat_macho64_entry(
+        cls, stream: BinaryIO, header: bytes, magic: int, file_size: int, *, require_executable: bool = False
+    ) -> bool:
         endian = ">" if magic in {_FAT_MAGIC, _FAT_MAGIC_64} else "<"
         nfat = struct.unpack_from(f"{endian}I", header, _MAGIC_SIZE)[0]
         is_fat64 = magic in {_FAT_MAGIC_64, _FAT_CIGAM_64}
@@ -121,19 +140,18 @@ class MachOBinary:
             return False
         table = stream.read(nfat * entry_size)
         off_fmt = f"{endian}Q" if is_fat64 else f"{endian}I"
+        need = _FILETYPE_PREFIX_SIZE if require_executable else _MAGIC_SIZE
         for idx in range(nfat):
             entry_off = struct.unpack_from(off_fmt, table, idx * entry_size + _FAT_HEADER_SIZE)[0]
-            if entry_off + _MAGIC_SIZE > file_size:
+            if entry_off + need > file_size:
                 continue
             stream.seek(entry_off)
-            prefix = stream.read(_MAGIC_SIZE)
-            if len(prefix) == _MAGIC_SIZE and struct.unpack_from(">I", prefix, 0)[0] in {_MH_MAGIC_64, _MH_CIGAM_64}:
+            if cls._is_macho64_prefix(stream.read(need), require_executable=require_executable):
                 return True
         return False
 
     @classmethod
-    def is_macho_or_fat(cls, path: Path) -> bool:
-        """Return ``True`` if ``path`` begins with a 64-bit Mach-O or a fat binary with a 64-bit Mach-O entry."""
+    def _check_macho_or_fat(cls, path: Path, *, require_executable: bool) -> bool:
         if not path.is_file():
             return False
         file_size = path.stat().st_size
@@ -143,10 +161,23 @@ class MachOBinary:
                 return False
             magic = struct.unpack_from(">I", header, 0)[0]
             if magic in {_MH_MAGIC_64, _MH_CIGAM_64}:
-                return True
+                if not require_executable:
+                    return True
+                rest = stream.read(_FILETYPE_PREFIX_SIZE - len(header))
+                return cls._is_macho64_prefix(header + rest, require_executable=True)
             if magic not in {_FAT_MAGIC, _FAT_CIGAM, _FAT_MAGIC_64, _FAT_CIGAM_64} or len(header) < _FAT_HEADER_SIZE:
                 return False
-            return cls._has_fat_macho64_entry(stream, header, magic, file_size)
+            return cls._has_fat_macho64_entry(stream, header, magic, file_size, require_executable=require_executable)
+
+    @classmethod
+    def is_macho_or_fat(cls, path: Path) -> bool:
+        """Return ``True`` if ``path`` begins with a 64-bit Mach-O or a fat binary with a 64-bit Mach-O entry."""
+        return cls._check_macho_or_fat(path, require_executable=False)
+
+    @classmethod
+    def is_executable(cls, path: Path) -> bool:
+        """Return ``True`` if ``path`` is a thin or fat 64-bit Mach-O executable (``MH_EXECUTE``)."""
+        return cls._check_macho_or_fat(path, require_executable=True)
 
     @staticmethod
     def _find_section_in_segment(seg_bytes: bytes, endian: str) -> Optional[tuple[int, int]]:

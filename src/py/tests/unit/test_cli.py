@@ -11,11 +11,13 @@ from pathlib import Path
 import pytest
 
 import vacpack
+from tests.unit.test_pe import _build_pe64_with_trailer
 from vacpack import __metadata__
 from vacpack.cli import CliApp, main
+from vacpack.config import DownloadResult
 from vacpack.exceptions import VacpackError
 from vacpack.signing import SignatureReport
-from vacpack.targets import TARGET_SPECS
+from vacpack.targets import TARGET_SPECS, TargetSpec
 from vacpack.trailer import verify_onefile_trailer
 
 
@@ -337,13 +339,13 @@ def test_cli_pack_compression_and_prune_flags(tmp_path: Path) -> None:
         "zstd",
         "--compression-level",
         "12",
-        "--prune-python",
+        "--python-size",
         "minimal",
     ])
     cfg = CliApp._spec_from_pack_args(args)
     assert cfg.compression == "zstd"
     assert cfg.compression_level == 12
-    assert cfg.python.prune == "minimal"
+    assert cfg.python.size == "minimal"
 
     proj = tmp_path / "proj"
     proj.mkdir()
@@ -378,7 +380,7 @@ def test_cli_pack_compression_and_prune_flags(tmp_path: Path) -> None:
         CliApp._spec_from_pack_args(inferred_args)
 
 
-def test_cli_launcher_status_and_fetch(
+def test_cli_download_status_and_launchers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     launchers_dir = tmp_path / "launchers"
@@ -398,31 +400,278 @@ def test_cli_launcher_status_and_fetch(
 
     monkeypatch.setattr("vacpack.bundler._LAUNCHER_DIR", launchers_dir)
     monkeypatch.setattr("vacpack._download.urllib.request.build_opener", _FakeOpener)
-    monkeypatch.setenv("VACPACK_LAUNCHER_BASE_URL", "https://mirror.example/rel")
+    monkeypatch.setenv("VACPACK_LAUNCHER_URL", "https://mirror.example/rel")
 
-    assert main(["launcher", "status", "--cache-dir", str(cache_dir)]) == 0
+    assert main(["download", "--status", "--cache-dir", str(cache_dir)]) == 0
     status = json.loads(capsys.readouterr().out)
     by_name = {item["filename"]: item["status"] for item in status["launchers"]}
     assert len(by_name) == 6
     assert by_name["vacpack-launcher-linux-amd64"] == "bundled"
     assert by_name["vacpack-launcher-darwin-arm64"] == "missing"
 
-    assert main(["launcher", "status", "--all"]) == 1
-    assert "only valid with" in capsys.readouterr().err
+    assert main(["download", "--status", "--all"]) == 1
+    assert "cannot be combined" in capsys.readouterr().err
 
-    assert main(["launcher", "fetch", "--all", "--target", "linux-x64"]) == 1
+    assert main(["download", "--all"]) == 1
+    assert "only valid with --launchers" in capsys.readouterr().err
+
+    assert main(["download", "--launchers", "--all", "--target", "linux-x64"]) == 1
     assert "not both" in capsys.readouterr().err
 
-    assert main(["launcher", "fetch", "--target", "darwin-arm64", "--offline", "--cache-dir", str(cache_dir)]) == 1
+    assert main(["download", "--launchers", "--target", "macos-arm64", "--offline", "--cache-dir", str(cache_dir)]) == 1
     assert "Offline mode is enabled" in capsys.readouterr().err
 
-    assert main(["launcher", "fetch", "--target", "darwin-arm64", "--cache-dir", str(cache_dir)]) == 0
+    assert main(["download", "--launchers", "--target", "macos-arm64", "--cache-dir", str(cache_dir)]) == 0
     fetched = json.loads(capsys.readouterr().out)
     assert [(item["filename"], item["status"]) for item in fetched["launchers"]] == [
         ("vacpack-launcher-darwin-arm64", "cached")
     ]
 
-    assert main(["launcher", "fetch", "--all", "--cache-dir", str(cache_dir)]) == 0
+    assert main(["download", "--launchers", "--all", "--cache-dir", str(cache_dir)]) == 0
     all_fetched = json.loads(capsys.readouterr().out)
     assert len(all_fetched["launchers"]) == 6
-    assert all(item["status"] in {"bundled", "cached"} for item in all_fetched["launchers"])
+    launcher_cache = cache_dir / "launchers" / vacpack.__version__
+    assert sorted(p.name for p in launcher_cache.iterdir()) == filenames
+
+
+def test_cli_new_pack_flags_overrides_download_multi_target_and_sign(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / ".python-version").write_text("3.12.8\n", encoding="utf-8")
+    (proj / "pyproject.toml").write_text(
+        '[build-system]\nrequires = ["poetry-core"]\nbuild-backend = "poetry.core.masonry.api"\n'
+        '[tool.poetry]\nname = "demo"\n'
+        '[tool.poetry.scripts]\ndemo = { callable = "demo.cli:main" }\n',
+        encoding="utf-8",
+    )
+    zero_args = CliApp.build_parser().parse_args(["pack", "--project", str(proj)])
+    zero_cfg = CliApp._spec_from_pack_args(zero_args)
+    assert zero_cfg.name == "demo"
+    assert zero_cfg.entry_point == "demo.cli:main"
+    assert zero_cfg.python.version == "3.12"
+
+    (proj / "pyproject.toml").write_text(
+        '[project]\nname = "demo"\n'
+        '[tool.vacpack]\nmodule = "demo"\nextras = ["pg"]\n'
+        '[tool.vacpack.targets.macos-arm64]\nextras = ["redis"]\n'
+        '[tool.vacpack.targets.macos-arm64.sign]\nmode = "sign"\nidentity = "DevID"\nnotarize = true\n',
+        encoding="utf-8",
+    )
+    pack_args = CliApp.build_parser().parse_args([
+        "pack",
+        "--config",
+        str(proj),
+        "--extra",
+        "sqlite",
+        "--group",
+        "ops",
+        "--lockfile",
+        str(tmp_path / "pylock.toml"),
+        "--cache-dir",
+        str(tmp_path / "cache"),
+        "--index-url",
+        "https://idx.example/simple",
+        "--extra-index-url",
+        "https://extra.example/simple",
+        "--min-macos",
+        "15.0",
+        "--installer",
+        "pip",
+        "--builder",
+        "build",
+        "--sign-mode",
+        "adhoc",
+    ])
+    cfg = CliApp._spec_from_pack_args(pack_args)
+    mac = TargetSpec.resolve("macos-arm64")
+    assert cfg.effective_extras(mac) == ("sqlite",)
+    assert cfg.groups == ("ops",)
+    assert cfg.min_macos_version == (15, 0)
+    assert cfg.installer == "pip"
+    assert cfg.builder == "build"
+    assert cfg.index_url == "https://idx.example/simple"
+    assert cfg.extra_index_urls == ("https://extra.example/simple",)
+    assert cfg.effective_sign(mac).mode == "adhoc"
+    assert cfg.effective_sign(mac).notarize is False
+
+    seen_targets: list[str] = []
+
+    def _fake_download(self: object, *, include_python: bool = False) -> DownloadResult:
+        _ = include_python
+        spec = self._config
+        target = TargetSpec.resolve(spec.target)
+        seen_targets.append(target.target_triple)
+        return DownloadResult(spec.name, target, tmp_path / "cache", None, None, (), None, "uv", None, ())
+
+    monkeypatch.setattr("vacpack.cli.Packer.download", _fake_download)
+    assert (
+        main([
+            "download",
+            "--project",
+            str(proj),
+            "--target",
+            "linux-x64",
+            "--target",
+            "windows-x64",
+            "--cache-dir",
+            str(tmp_path / "cache"),
+        ])
+        == 0
+    )
+    assert seen_targets == ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
+    out = capsys.readouterr().out
+    assert "Downloaded demo (x86_64-unknown-linux-gnu)" in out
+    assert "Downloaded demo (x86_64-pc-windows-msvc)" in out
+
+    exe = tmp_path / "app.exe"
+    exe.write_bytes(_build_pe64_with_trailer(b"CODE"))
+    sidecar = tmp_path / "app.exe.sha256"
+    sidecar.write_text("0" * 64 + "  app.exe\n", encoding="utf-8")
+    seen_sign: dict[str, object] = {}
+
+    def _fake_sign(path: Path, target: TargetSpec, sign_cfg: object) -> SignatureReport:
+        seen_sign["target"] = target.target_triple
+        seen_sign["command"] = sign_cfg.command
+        path.write_bytes(path.read_bytes() + b"SIGNED")
+        return SignatureReport(
+            target_os="windows", signed=True, tool="command", details="ok", signature_path=None, verified=False
+        )
+
+    monkeypatch.setattr("vacpack.cli.ArtifactSigner.sign", _fake_sign)
+    assert main(["sign", str(exe), "--sign-command", "jsign --name app {file}"]) == 0
+    capsys.readouterr()
+    assert seen_sign["target"] == "x86_64-pc-windows-msvc"
+    assert seen_sign["command"] == ("jsign", "--name", "app", "{file}")
+    expected_sha = hashlib.sha256(exe.read_bytes()).hexdigest()
+    assert sidecar.read_text(encoding="utf-8") == f"{expected_sha}  app.exe\n"
+
+
+def test_cli_python_build_keeps_cwd_project_unless_name_given(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / "pyproject.toml").write_text(
+        '[build-system]\nrequires = []\nbuild-backend = "hatchling.build"\n'
+        '[project]\nname = "demo"\n[project.scripts]\ndemo = "demo:main"\n',
+        encoding="utf-8",
+    )
+    py_tar = tmp_path / "py.tar.gz"
+    py_tar.write_bytes(b"fake")
+    monkeypatch.chdir(proj)
+    parser = CliApp.build_parser()
+
+    auto_spec = CliApp._spec_from_pack_args(parser.parse_args(["pack", "--python-build", str(py_tar)]))
+    assert auto_spec.name == "demo"
+    assert auto_spec.project == proj.resolve()
+
+    bare_spec = CliApp._spec_from_pack_args(
+        parser.parse_args(["pack", "--name", "bare", "--module", "http.server", "--python-build", str(py_tar)])
+    )
+    assert bare_spec.name == "bare"
+    assert bare_spec.project is None
+
+    alt_spec = CliApp._spec_from_pack_args(
+        parser.parse_args(["pack", "--module", "demo.alt", "--python-build", str(py_tar)])
+    )
+    assert alt_spec.name == "demo"
+    assert alt_spec.module == "demo.alt"
+    assert alt_spec.project == proj.resolve()
+
+    lock_spec = CliApp._spec_from_pack_args(parser.parse_args(["pack", "--lockfile", "pylock.prod.toml"]))
+    assert lock_spec.name == "demo"
+    assert lock_spec.project == proj.resolve()
+
+
+def test_cli_download_overrides_bundle_clear_and_sign_command_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / "pyproject.toml").write_text(
+        '[build-system]\nrequires = []\nbuild-backend = "hatchling.build"\n'
+        '[project]\nname = "demo"\n'
+        '[tool.vacpack]\nlockfile = "pylock.prod.toml"\nrequire_hashes = true\n'
+        '[tool.vacpack.python]\ncache_dir = "old-py-cache"\n'
+        '[tool.vacpack.targets.macos-arm64]\nmin_macos_version = "15.0"\n',
+        encoding="utf-8",
+    )
+    parser = CliApp.build_parser()
+    dl_spec = CliApp._spec_from_pack_args(
+        parser.parse_args([
+            "download",
+            "--config",
+            str(proj),
+            "--cache-dir",
+            str(tmp_path / "c"),
+            "--min-macos",
+            "14.0",
+        ]),
+        for_download=True,
+    )
+    assert dl_spec.name == "demo"
+    assert dl_spec.module == "download"
+    assert dl_spec.project == proj.resolve()
+    assert dl_spec.python.cache_dir is None
+    assert dl_spec.effective_min_macos(TargetSpec.resolve("macos-arm64")) == (14, 0)
+
+    (proj / "pyproject.toml").write_text(
+        (proj / "pyproject.toml")
+        .read_text(encoding="utf-8")
+        .replace("[tool.vacpack]\n", '[tool.vacpack]\nmodule = "demo"\npackages = ["extra"]\n'),
+        encoding="utf-8",
+    )
+    bundle_spec = CliApp._spec_from_pack_args(
+        parser.parse_args(["pack", "--config", str(proj), "--bundle-dir", str(tmp_path)])
+    )
+    assert bundle_spec.project is None
+    assert bundle_spec.packages == ()
+    assert bundle_spec.lockfile is None
+    assert bundle_spec.require_hashes is False
+
+    seen_include: list[bool] = []
+
+    def _fake_dl(self: object, *, include_python: bool = False) -> DownloadResult:
+        seen_include.append(include_python)
+        target = TargetSpec.resolve(self._config.target)
+        return DownloadResult(self._config.name, target, tmp_path / "c", None, None, (), None, None, None, ())
+
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.chdir(empty)
+    monkeypatch.setattr("vacpack.cli.Packer.download", _fake_dl)
+    assert main(["download", "--python", "3.12", "--target", "windows-x64"]) == 0
+    assert seen_include == [True]
+    capsys.readouterr()
+
+    exe = tmp_path / "app.exe"
+    exe.write_bytes(_build_pe64_with_trailer(b"CODE"))
+    assert main(["sign", str(exe), "--sign-command", "   "]) == 1
+    assert "must not be empty" in capsys.readouterr().err
+    assert main(["sign", str(exe), "--sign-command", '"unterminated {file}']) == 1
+    assert "Invalid --sign-command" in capsys.readouterr().err
+
+
+def test_cli_download_plain_config_and_named_lockfile_ignores_cwd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / "pyproject.toml").write_text('[project]\nname = "plain"\nversion = "0.1.0"\n', encoding="utf-8")
+    parser = CliApp.build_parser()
+    cfg_spec = CliApp._spec_from_pack_args(
+        parser.parse_args(["download", "--config", str(proj / "pyproject.toml")]), for_download=True
+    )
+    assert cfg_spec.name == "plain"
+    assert cfg_spec.module == "download"
+
+    other_lock = tmp_path / "other" / "pylock.toml"
+    other_lock.parent.mkdir()
+    other_lock.write_text('lock-version = "1.0"\n', encoding="utf-8")
+    monkeypatch.chdir(proj)
+    bare_spec = CliApp._spec_from_pack_args(
+        parser.parse_args(["download", "--name", "bare", "--lockfile", str(other_lock)]), for_download=True
+    )
+    assert bare_spec.name == "bare"
+    assert bare_spec.project is None
+    assert bare_spec.lockfile == other_lock

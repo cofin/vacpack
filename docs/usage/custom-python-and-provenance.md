@@ -7,7 +7,7 @@ By default, `vacpack` stages SHA-256-pinned `python-build-standalone` runtimes a
 ## Offline Runtime vs. Offline Build
 
 - **Offline runtime**: Every `vacpack` executable is self-contained on end-user machines. It never downloads Python at runtime.
-- **Offline build**: You do not need to compile CPython to pack offline. Pre-populate the download cache and run with `--offline`, or pass a downloaded archive with `--python-build` and `--python-sha256`. Native host launchers ship in the platform wheel. For offline cross-target builds, run `vacpack launcher fetch` first or pass `--custom-launcher`. With `--offline`, `vacpack` fails if a required archive or launcher is missing from cache.
+- **Offline build**: You do not need to compile CPython to pack offline. Run `vacpack download --target <target>` (optionally with `--cache-dir ./cache`) to save the launcher, Python archive, companion runtimes, and target wheels, then run `vacpack pack --target <target> --offline` (repeating `--cache-dir ./cache` when used). You can also pass a downloaded archive with `--python-build` and `--python-sha256`, or pass `--custom-launcher`. Native host launchers ship in the platform wheel. With `--offline`, `vacpack` fails if a required archive, wheel, or launcher is missing from cache.
 
 ## Expected Python Runtime Layout
 
@@ -16,7 +16,7 @@ Unpacked directories passed to `--python-build` or `[tool.vacpack.python].path` 
 | Platform | Interpreter Path (in archive) | `site-packages` Path | What `CompatibilityChecker` Enforces |
 | :--- | :--- | :--- | :--- |
 | Linux (`gnu` / `musl`) | `python/bin/python3` | `python/lib/pythonX.Y/site-packages` | ELF64 arch, `GLIBC <= max_glibc` (default `2.28`), glibc vs. musl interpreter, musl `.so` files without `GLIBC_*` symbols, and no `/Users/`, `/home/`, `/opt/homebrew/`, or `/usr/local/Cellar/` `RUNPATH`/`RPATH` |
-| macOS (`x86_64` / `arm64`) | `python/bin/python3` | `python/lib/pythonX.Y/site-packages` | Thin and fat Mach-O arch, deployment target `<= 13.0`, and no `/Users/`, `/home/`, `/opt/homebrew/`, or `/usr/local/Cellar/` dylib paths |
+| macOS (`x86_64` / `arm64`) | `python/bin/python3` | `python/lib/pythonX.Y/site-packages` | Thin and fat Mach-O arch, deployment target `<= min_macos_version` (default `13.0`, configurable with `--min-macos`), and no `/Users/`, `/home/`, `/opt/homebrew/`, or `/usr/local/Cellar/` dylib paths |
 | Windows (`x86_64` / `arm64`) | `python/python.exe` | `python/Lib/site-packages` | PE32+ machine type (`AMD64` or `ARM64`); does not verify standard library or DLL completeness |
 
 `CompatibilityChecker` runs automatically before sealing your archive or executable. It checks only the four host-path prefixes listed above, not `/tmp/` or arbitrary `/usr/local/lib/` paths.
@@ -102,14 +102,19 @@ Build from verified CPython source with `PCbuild\build.bat -p x64` (or `-p ARM64
 
 ## Offline & Verification Flags Explained
 
-By default, `vacpack` downloads dependencies from PyPI through `uv`, including cross-platform target wheels. Use `--wheels-dir` or `--offline` for air-gapped builds or local `.whl` directories:
+By default, `vacpack` downloads dependencies from PyPI through `uv` (or `pip` when `uv` is not installed), including cross-platform target wheels. Use `--cache-dir`, `--wheels-dir`, or `--offline` for air-gapped builds or local `.whl` directories:
 
 | Flag / TOML Key | Behavior |
 | :--- | :--- |
-| `--offline` (`offline = true`) | Disables downloads in `vacpack` and `uv`. Fails if a required Python archive, companion runtime, or cross-target launcher is missing from cache. |
+| `--offline` (`offline = true`) | Disables downloads in `vacpack` and the package installer, including uncached `file://` mirrors. Fails if a required Python archive, companion runtime, wheel, or cross-target launcher is missing from cache. |
+| `--cache-dir` (`cache_dir = ...`) | Single folder for downloaded launchers, Python archives, companion runtimes, and wheels. Also configurable with `VACPACK_CACHE_DIR` (independent of `VACPACK_RUNTIME_HOME`). Keep the same installer when reusing a cache folder, because `uv` writes to `uv/` and `pip` writes to `wheels/`. |
 | `--wheels-dir` (`wheels_dir = ...`) | Local directory or list of directories holding `.whl` files. Automatically disables PyPI lookups when paired with `--offline`. |
-| `--no-pypi` (`no_pypi = true`) | Ignores PyPI and cached index metadata in `uv`. Resolves wheels only from `--wheels-dir`. |
-| `--require-hashes` (`require_hashes = true`) | Verifies every entry in `requirements.txt` against pinned `--hash=sha256:...` digests. |
+| `--no-pypi` (`no_pypi = true`) | Ignores PyPI and cached index metadata. Resolves wheels from `--wheels-dir` and local `.whl` paths in a lockfile, plus the `pip` wheel cache when using `pip`. To reuse a `uv` cache from `vacpack download`, pass `--offline` without `--no-pypi`. |
+| `--index-url` (`index_url = ...`) | Replaces the default package index URL when downloading wheels, or when building a project wheel with `uv` or `pip`. |
+| `--extra-index-url` (`extra_index_urls = [...]`) | Adds one or more extra package index URLs (repeatable on the CLI). |
+| `--require-hashes` (`require_hashes = true`) | Verifies every dependency in the lockfile or `requirements.txt` against pinned `--hash=sha256:...` digests. |
+
+Project wheel builds forward `--offline`, `--no-pypi`, `--wheels-dir`, `--index-url`, and `--extra-index-url` only with the `uv` and `pip` builders. Setting `builder = "auto"` picks `uv` or `pip` automatically when those options are set. Explicit `pdm`, `poetry`, `hatch`, and `build` builders are rejected with `--offline` or `--no-pypi`.
 
 ## Proving the Entire Build Chain End to End
 
@@ -117,7 +122,7 @@ Follow these steps to remove prebuilt binaries from your release pipeline.
 
 ### 1. Build the Static Executable Wrapper from Source (Optional)
 
-Each platform wheel ships the matching host wrapper, and the source distribution includes `src/go/launcher/` with no compiled binaries. To mirror prebuilt wrappers internally, set `VACPACK_LAUNCHER_BASE_URL` to your mirror URL. If policy requires building the wrapper from source, `src/go/launcher/` has zero external Go modules:
+Each platform wheel ships the matching host wrapper, and the source distribution includes `src/go/launcher/` with no compiled binaries. To mirror prebuilt wrappers internally, set `VACPACK_LAUNCHER_URL` to the full version path of your mirror (such as `https://mirror.example.com/vacpack/v0.2.0` or `file:///srv/vacpack/v0.2.0`), and run `vacpack download` before packing with `--offline` (or pass `--custom-launcher`). If policy requires building the wrapper from source, `src/go/launcher/` has zero external Go modules:
 
 ```bash
 mkdir -p dist
@@ -189,7 +194,7 @@ Omitting `project` expects the app wheel or package to be listed inside `require
 
 ### 3. Sign and Record Machine-Readable Verification Evidence
 
-Pass `--target` when signing cross-host artifacts. Supply `--key` (or `--certificate-identity` and `--certificate-oidc-issuer`) so `vacpack verify --check-signature` verifies detached `cosign` signatures cryptographically:
+When `--target` is omitted, `vacpack sign` detects the target from Mach-O, PE, or ELF headers (pass `--target` for archives or to override detection). After in-place signing, it refreshes an existing `<artifact>.sha256` sidecar. Supply `--key` (or `--certificate-identity` and `--certificate-oidc-issuer`) so `vacpack verify --check-signature` verifies detached `cosign` signatures cryptographically:
 
 ```bash
 vacpack sign dist/myapp --target linux-x64 --mode sign --tool cosign --identity cosign.key

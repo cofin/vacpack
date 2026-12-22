@@ -10,11 +10,13 @@ from vacpack.config import (
     AssetConfig,
     PackConfig,
     PythonConfig,
+    SignConfig,
     TargetOverride,
     TomlReader,
     format_tauri_sidecar_name,
     load_pack_config,
     parse_glibc_version,
+    parse_macos_version,
 )
 from vacpack.exceptions import VacpackError
 from vacpack.targets import TargetSpec
@@ -192,18 +194,20 @@ def test_toml_reader_errors_and_unknown_keys(tmp_path: Path, monkeypatch: pytest
         TomlReader.loads('a = "b"')
 
 
-@pytest.mark.parametrize("prune", ["none", "standard", "minimal"])
-def test_python_config_accepts_valid_prune_modes(tmp_path: Path, prune: str) -> None:
-    cfg = PackConfig.from_mapping({"name": "demo", "module": "demo", "python": {"prune": prune}}, base_dir=tmp_path)
-    assert cfg.python.prune == prune
+@pytest.mark.parametrize("size", ["full", "standard", "minimal"])
+def test_python_config_accepts_valid_sizes(tmp_path: Path, size: str) -> None:
+    cfg = PackConfig.from_mapping({"name": "demo", "module": "demo", "python": {"size": size}}, base_dir=tmp_path)
+    assert cfg.python.size == size
 
 
-def test_python_config_defaults_and_rejects_invalid_prune(tmp_path: Path) -> None:
-    assert PythonConfig().prune == "standard"
-    with pytest.raises(VacpackError, match=r"Invalid python\.prune"):
-        PackConfig.from_mapping({"name": "demo", "module": "demo", "python": {"prune": "all"}}, base_dir=tmp_path)
-    with pytest.raises(VacpackError, match=r"Invalid python\.prune"):
-        PackConfig(name="demo", module="demo", python=PythonConfig(prune=cast("Any", "bogus"))).validated()
+def test_python_config_defaults_and_rejects_invalid_size(tmp_path: Path) -> None:
+    assert PythonConfig().size == "standard"
+    with pytest.raises(VacpackError, match=r"Invalid python\.size"):
+        PackConfig.from_mapping({"name": "demo", "module": "demo", "python": {"size": "none"}}, base_dir=tmp_path)
+    with pytest.raises(VacpackError, match=r"Invalid python\.size"):
+        PackConfig(name="demo", module="demo", python=PythonConfig(size=cast("Any", "bogus"))).validated()
+    with pytest.raises(VacpackError, match="Unknown key"):
+        PackConfig.from_mapping({"name": "demo", "module": "demo", "python": {"prune": "standard"}}, base_dir=tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -254,3 +258,153 @@ def test_pack_config_rejects_archive_suffix_mismatch(tmp_path: Path, archive_nam
         PackConfig.from_mapping(
             {"name": "demo", "module": "demo", "archive": archive_name, "compression": compression}, base_dir=tmp_path
         )
+
+
+def test_pack_config_short_target_overrides_extras_macos_and_sign(tmp_path: Path) -> None:
+    cfg = PackConfig.from_mapping(
+        {
+            "name": "demo",
+            "module": "demo",
+            "extras": ["postgres", "redis"],
+            "groups": ["ops"],
+            "min_macos_version": "14.0",
+            "cache_dir": "cache",
+            "installer": "pip",
+            "builder": "hatch",
+            "targets": {
+                "linux-arm64": {"extras": ["postgres"], "max_glibc": "2.31"},
+                "windows-x64": {
+                    "extras": [],
+                    "sign": {"mode": "sign", "sign_inner_pe": True, "command": ["jsign", "{file}"]},
+                },
+                "macos-arm64": {
+                    "min_macos_version": "15.0",
+                    "sign": {
+                        "mode": "sign",
+                        "identity": "Developer ID Application: Example",
+                        "entitlements": "ent.plist",
+                        "notary_keychain": "ci.keychain-db",
+                    },
+                },
+            },
+        },
+        base_dir=tmp_path,
+    )
+    assert cfg.cache_dir == tmp_path / "cache"
+    assert cfg.installer == "pip"
+    assert cfg.builder == "hatch"
+    assert cfg.groups == ("ops",)
+    assert cfg.effective_extras(TargetSpec.resolve("linux-x64")) == ("postgres", "redis")
+    assert cfg.effective_extras(TargetSpec.resolve("linux-arm64")) == ("postgres",)
+    assert cfg.effective_extras(TargetSpec.resolve("windows-x64")) == ()
+    assert cfg.effective_min_macos(TargetSpec.resolve("macos-x64")) == (14, 0)
+    assert cfg.effective_min_macos(TargetSpec.resolve("macos-arm64")) == (15, 0)
+    assert cfg.effective_sign(TargetSpec.resolve("linux-x64")).mode == "auto"
+    win_sign = cfg.effective_sign(TargetSpec.resolve("windows-x64"))
+    assert win_sign.sign_inner_pe is True
+    assert win_sign.command == ("jsign", "{file}")
+    mac_sign = cfg.effective_sign(TargetSpec.resolve("macos-arm64"))
+    assert mac_sign.entitlements == tmp_path / "ent.plist"
+    assert mac_sign.notary_keychain == tmp_path / "ci.keychain-db"
+
+    all_cfg = PackConfig(
+        name="demo", module="demo", all_extras=True, target_overrides=(("linux-arm64", TargetOverride(extras=())),)
+    ).validated()
+    assert all_cfg.target_overrides[0][0] == "aarch64-unknown-linux-gnu"
+    assert all_cfg.effective_all_extras(TargetSpec.resolve("linux-x64")) is True
+    assert all_cfg.effective_all_extras(TargetSpec.resolve("linux-arm64")) is False
+    assert parse_macos_version("15.0") == (15, 0)
+    with pytest.raises(VacpackError, match="Invalid min_macos_version"):
+        parse_macos_version("15")
+
+
+@pytest.mark.parametrize("bad_key", ["host", "native", "HOST", "linux-riscv64"])
+def test_pack_config_rejects_invalid_target_override_keys(tmp_path: Path, bad_key: str) -> None:
+    with pytest.raises(VacpackError):
+        PackConfig.from_mapping({"name": "demo", "module": "demo", "targets": {bad_key: {}}}, base_dir=tmp_path)
+
+
+def test_pack_config_rejects_duplicate_target_overrides_and_conflicts(tmp_path: Path) -> None:
+    with pytest.raises(VacpackError, match="Duplicate target override"):
+        PackConfig.from_mapping(
+            {"name": "demo", "module": "demo", "targets": {"linux-arm64": {}, "aarch64-unknown-linux-gnu": {}}},
+            base_dir=tmp_path,
+        )
+    with pytest.raises(VacpackError, match="lockfile cannot be combined with requirements"):
+        PackConfig(
+            name="demo", module="demo", lockfile=tmp_path / "uv.lock", requirements=tmp_path / "r.txt"
+        ).validated()
+    with pytest.raises(VacpackError, match="lockfile cannot be combined with no_lock"):
+        PackConfig(name="demo", module="demo", lockfile=tmp_path / "uv.lock", no_lock=True).validated()
+    with pytest.raises(VacpackError, match="extras cannot be combined with all_extras"):
+        PackConfig(name="demo", module="demo", extras=("a",), all_extras=True).validated()
+    assert PackConfig(name="demo", module="demo", lockfile=tmp_path / "uv.lock", require_hashes=True).validated()
+    assert PackConfig(name="demo", module="demo", project=tmp_path, require_hashes=True).validated()
+
+    with pytest.raises(VacpackError, match=r"\{file\}"):
+        SignConfig(command=("jsign",)).validated()
+    with pytest.raises(VacpackError, match=r"cannot be combined with sign\.tool"):
+        SignConfig(command=("jsign", "{file}"), tool="signtool").validated()
+    assert SignConfig.from_mapping({"command": "jsign --name app {file}"}, base_dir=tmp_path).command == (
+        "jsign",
+        "--name",
+        "app",
+        "{file}",
+    )
+
+
+@pytest.mark.parametrize(
+    "kwargs", [{"lockfile": Path("uv.lock")}, {"extras": ("pg",)}, {"all_extras": True}, {"groups": ("dev",)}]
+)
+def test_pack_config_rejects_bundle_dir_with_new_inputs(tmp_path: Path, kwargs: dict[str, Any]) -> None:
+    with pytest.raises(VacpackError, match="bundle_dir cannot be combined"):
+        PackConfig(name="demo", module="demo", bundle_dir=tmp_path, **kwargs).validated()
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("3.12", "3.12"),
+        ("3.12.8", "3.12"),
+        ("3.14t", "3.14t"),
+        ("3.14.7t", "3.14t"),
+        ("cpython-3.13.15", "3.13"),
+        ("cpython@3.13", "3.13"),
+        ("cpython-3.14.7+freethreaded", "3.14t"),
+        ("cpython-3.15.0rc1+freethreaded-linux-x86_64-gnu", "3.15t"),
+        ("pypy-3.10", None),
+        ("system", None),
+    ],
+)
+def test_python_version_normalization(raw: str, expected: object) -> None:
+    assert PythonConfig.normalize_version(raw) == expected
+
+
+def test_from_pyproject_poetry_fallback_and_python_version_file(tmp_path: Path) -> None:
+    (tmp_path / ".python-version").write_text("# pinned\ncpython-3.14.7+freethreaded\n", encoding="utf-8")
+    (tmp_path / "pyproject.toml").write_text(
+        '[build-system]\nrequires = ["poetry-core"]\nbuild-backend = "poetry.core.masonry.api"\n'
+        '[tool.poetry]\nname = "poet-app"\n'
+        '[tool.poetry.scripts]\npoet-app = { callable = "poet_app.cli:main", extras = ["cli"] }\n',
+        encoding="utf-8",
+    )
+    cfg = PackConfig.from_pyproject(tmp_path)
+    assert cfg.name == "poet-app"
+    assert cfg.entry_point == "poet_app.cli:main"
+    assert cfg.python.version == "3.14t"
+    assert cfg.project == tmp_path.resolve()
+
+
+@pytest.mark.parametrize("bad_cmd", ["", "   ", [], (), ["", "{file}"], ["   ", "{file}"]])
+def test_sign_config_rejects_empty_command(tmp_path: Path, bad_cmd: object) -> None:
+    with pytest.raises(VacpackError, match="must not be empty"):
+        SignConfig.from_mapping({"command": bad_cmd}, base_dir=tmp_path)
+
+
+def test_sign_config_windows_command_quote_stripping(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with monkeypatch.context() as mp:
+        mp.setattr("vacpack.config.os.name", "nt")
+        parsed = SignConfig.from_mapping(
+            {"command": r'"C:\Program Files\signer.exe" --name="My App" {file}'}, base_dir=tmp_path
+        )
+    assert parsed.command == (r"C:\Program Files\signer.exe", "--name=My App", "{file}")

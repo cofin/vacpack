@@ -32,16 +32,24 @@ def test_target_specs_cover_all_eight_targets(triple: str, spec: object) -> None
         ("darwin-aarch64", "aarch64-apple-darwin"),
         ("macos-aarch64", "aarch64-apple-darwin"),
         ("linux-aarch64-musl", "aarch64-unknown-linux-musl"),
+        ("linux-amd64-musl", "x86_64-unknown-linux-musl"),
+        ("macos-amd64", "x86_64-apple-darwin"),
+        ("darwin-amd64", "x86_64-apple-darwin"),
         ("windows-arm64", "aarch64-pc-windows-msvc"),
     ],
 )
 def test_target_aliases(alias: str, expected: str) -> None:
+    assert len(TARGET_ALIASES) == 25
     assert resolve_target(alias).target_triple == expected
 
 
 def test_target_unknown_rejection() -> None:
-    with pytest.raises(VacpackError, match="Unsupported target"):
+    with pytest.raises(VacpackError, match="Unsupported target") as exc_info:
         resolve_target("freebsd-riscv64")
+    message = str(exc_info.value)
+    assert "linux-x64, linux-arm64, linux-x64-musl, linux-arm64-musl" in message
+    assert "macos-x64, macos-arm64, windows-x64, windows-arm64" in message
+    assert "full target triples also work" in message
 
 
 @pytest.mark.parametrize(

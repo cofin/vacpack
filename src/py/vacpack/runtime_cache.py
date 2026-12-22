@@ -119,20 +119,30 @@ class RuntimeCache:
         raw = os.environ.get(f"{prefix}_RUNTIME_HOME", "").strip()
         if raw:
             return cls._expand_home_override(raw)
+        return (cls._os_cache_dir(platform_name) / app_name / "runtime").resolve()
 
+    @classmethod
+    def default_download_root(cls, *, platform_name: Optional[str] = None) -> Path:
+        """Resolve the root folder for downloaded launchers, Python builds, runtimes, and wheels."""
+        raw = os.environ.get("VACPACK_CACHE_DIR", "").strip()
+        if raw:
+            return cls._expand_home_override(raw)
+        return (cls._os_cache_dir(platform_name) / "vacpack" / "downloads").resolve()
+
+    @staticmethod
+    def _os_cache_dir(platform_name: Optional[str] = None) -> Path:
         plat = (platform_name or sys.platform).lower()
         if plat == "darwin":
-            return (Path.home() / "Library" / "Caches" / app_name / "runtime").resolve()
+            return Path.home() / "Library" / "Caches"
         if plat.startswith("win"):
             local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
             if local_app_data:
-                return (Path(local_app_data) / app_name / "runtime").resolve()
-            return (Path.home() / "AppData" / "Local" / app_name / "runtime").resolve()
-
+                return Path(local_app_data)
+            return Path.home() / "AppData" / "Local"
         xdg_cache = os.environ.get("XDG_CACHE_HOME", "").strip()
         if xdg_cache and Path(xdg_cache).is_absolute():
-            return (Path(xdg_cache) / app_name / "runtime").resolve()
-        return (Path.home() / ".cache" / app_name / "runtime").resolve()
+            return Path(xdg_cache)
+        return Path.home() / ".cache"
 
     @staticmethod
     def _directory_size(path: Path) -> int:

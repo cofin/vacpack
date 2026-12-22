@@ -1,5 +1,6 @@
 """Unit tests for opt-in bun/node/custom companion runtime staging."""
 
+import hashlib
 import zipfile
 from pathlib import Path
 
@@ -66,3 +67,36 @@ def test_stage_companion_runtimes_from_local_archive_and_binary(tmp_path: Path) 
     outside.mkdir()
     (extract_dir / "link").symlink_to(outside)
     assert RuntimeStager._unwrap_single_root(extract_dir) == extract_dir
+
+
+def test_download_all_uses_cache_dir_and_verifies_local_and_file_url(tmp_path: Path) -> None:
+    target = TargetSpec.resolve("linux-x64")
+    local_bin = tmp_path / "mytool"
+    local_bin.write_bytes(b"tool-bytes")
+    local_sha = hashlib.sha256(b"tool-bytes").hexdigest()
+
+    mirror = tmp_path / "mirror"
+    mirror.mkdir()
+    remote_zip = mirror / "bun-custom.zip"
+    remote_zip.write_bytes(b"zip-bytes")
+    remote_sha = hashlib.sha256(b"zip-bytes").hexdigest()
+
+    cache_dir = tmp_path / "rt-cache"
+    paths = RuntimeStager.download_all(
+        [
+            RuntimeConfig(name="mytool", path=local_bin, sha256=local_sha),
+            RuntimeConfig(name="bun", url=remote_zip.as_uri(), sha256=remote_sha),
+        ],
+        target,
+        cache_dir=cache_dir,
+    )
+    assert paths == [local_bin.resolve(), (cache_dir / "bun-custom.zip").resolve()]
+    assert (cache_dir / "bun-custom.zip").read_bytes() == b"zip-bytes"
+
+    offline_paths = RuntimeStager.download_all(
+        [RuntimeConfig(name="bun", url=remote_zip.as_uri(), sha256=remote_sha)],
+        target,
+        cache_dir=cache_dir,
+        offline=True,
+    )
+    assert offline_paths == [(cache_dir / "bun-custom.zip").resolve()]

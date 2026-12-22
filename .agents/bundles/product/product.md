@@ -9,8 +9,8 @@ generated:
   at: "2026-12-20T18:36:00Z"
 verified:
   - by: "agent:bb-review"
-    at: "2026-12-20T23:55:00Z"
-    commit: "5e009ad"
+    at: "2026-12-22T15:05:00Z"
+    commit: "60d5fdc"
 sources:
   - id: readme
     resource: "repo:README.md"
@@ -24,8 +24,8 @@ sources:
 
 <!-- truth: start -->
 vacpack builds hermetic standalone Python executables and relocatable archives for Linux (gnu and musl), macOS, and Windows.
-One staging pipeline stages a pinned or local Python distribution (with `none`, `standard`, or `minimal` runtime pruning), locked `uv` dependencies, static frontend assets, and optional companion runtimes (`bun` or `node`) into a reproducible `.tar.gz` or `.tar.zst` archive and optionally seals that payload into a signed single-file executable.
-Downstream consumers package apps via CLI, Python API (`PackConfig`/`pack()`), `VacpackPlugin` entry points, or Hatch (`hatch build -t onefile`) without installing Go or Rust locally.
+One staging pipeline stages a pinned or local Python distribution (with `full`, `standard`, or `minimal` runtime sizing), locked or unlocked dependencies across `uv`, `pylock.toml`, `pdm`, `poetry`, `pipenv`, and `pip`, static frontend assets, and optional companion runtimes (`bun` or `node`) into a reproducible `.tar.gz` or `.tar.zst` archive (with `.sha256` sidecar) and optionally seals that payload into a signed single-file executable.
+Downstream consumers package and pre-download apps via CLI (`pack`, `download`, `verify`, `sign`, `runtime`), Python API (`PackConfig`/`pack()`/`download()`), `VacpackPlugin` entry points, or Hatch (`hatch build -t onefile`) without installing Go or Rust locally.
 <!-- truth: end -->
 
 ## Artifacts

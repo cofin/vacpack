@@ -20,6 +20,8 @@ Expected output:
 /path/to/dist/myapp False ()
 ```
 
+Call `download(config)` to fetch and verify the launcher, Python build, companion runtimes, and dependency wheels before an offline `pack()` call. It returns a `DownloadResult` with the resolved cache paths. When `archive` is configured, `pack()` also writes `<archive>.sha256` alongside the archive, matching `<output>.sha256`.
+
 ## Low-Level Assembly
 
 ```python
@@ -51,19 +53,19 @@ Expected output:
 
 ## Compression and Runtime Pruning
 
-Reduce executable size with `--compression` and `--prune-python` on `vacpack pack`:
+Reduce executable size with `--compression` and `--python-size` on `vacpack pack`:
 
 ```bash
-vacpack pack --project . --compression zstd --prune-python minimal --output dist/myapp
+vacpack pack --project . --compression zstd --python-size minimal --output dist/myapp
 ```
 
-- `none`: Keeps the full staged CPython distribution untouched.
-- `standard` (default): Removes preinstalled `pip` and `ensurepip`, C headers, `config-*`, `pkgconfig`, static `libpython*.a`, Windows `libs/`, IDLE, `turtledemo`, stdlib tests, `_test*` modules, man pages, `__pycache__`, and nested `vacpack` launcher binaries (except when `name` is `vacpack`). Preinstalled `pip` is removed before `uv pip install`, so explicit `pip` dependencies remain. Headers are removed after installation so source builds still compile.
+- `full`: Keeps the full staged CPython distribution untouched.
+- `standard` (default): Removes preinstalled `pip` and `ensurepip`, C headers, `config-*`, `pkgconfig`, static `libpython*.a`, Windows `libs/`, IDLE, `turtledemo`, stdlib tests, `_test*` modules, man pages, `__pycache__`, and nested `vacpack` launcher binaries (except when `name` is `vacpack`). Preinstalled `pip` is removed before installing dependencies, so explicit `pip` dependencies remain. Headers are removed after installation so source builds still compile.
 - `minimal`: Applies `standard`, then removes `tkinter`, `turtle.py`, Tcl/Tk (keeping Windows `zlib1.dll`), and `share/terminfo`. On Linux, it also removes `python/lib/libpython*.so*` after plugin `after_stage` hooks when every staged ELF has readable section headers and none lists `libpython` in `DT_NEEDED`.
 
 Pruning runs only when `vacpack` stages Python. Caller-supplied `bundle_dir` inputs stay untouched. Keep `standard` if your app uses `tkinter`, runs `curses` in containers without host terminfo, or loads `libpython` through `dlopen`.
 
-For offline cross-target builds, run `vacpack launcher fetch --target <target>` ahead of time or pass `--custom-launcher`.
+For offline cross-target builds, run `vacpack download --target <target>` ahead of time (or pass `--launchers` for launchers only, or `--custom-launcher`).
 
 ## Native Container & Signing Notes
 

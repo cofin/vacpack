@@ -11,17 +11,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - Publish six platform-tagged wheels (each containing only its host launcher and `SHA256SUMS`), a binary-free `py3-none-any` fallback wheel, and a clean source distribution carrying `src/go/launcher/` without compiled binaries.
-- Add pinned on-demand cross-target launcher resolution in `OnefileBundler.resolve_launcher` and `resolve_launcher_binary`, plus `OnefileBundler.load_launcher_manifest`, `OnefileBundler.launcher_status`, `LauncherStatus`, `VACPACK_LAUNCHER_BASE_URL`, and `vacpack launcher {status,fetch}`.
+- Add pinned on-demand cross-target launcher resolution in `OnefileBundler.resolve_launcher` (with `copy_bundled`) and `resolve_launcher_binary`, plus `OnefileBundler.load_launcher_manifest`, `OnefileBundler.launcher_status`, `LauncherStatus`, and `VACPACK_LAUNCHER_URL` (supporting `https://`, `http://`, and local `file://` mirrors, with `.gz` to raw fallback on HTTP 404 or missing files only).
+- Add `vacpack download` (with repeatable `--target`, `--launchers`, `--all`, `--status`, and `--offline`), `Packer.download`, `download`, `DownloadResult`, `DistributionStager.download_python`, `DistributionStager.download_dependencies`, `DistributionStager.detect_lockfile`, `RuntimeStager.download_all`, and `RuntimeCache.default_download_root` (`--cache-dir` and `VACPACK_CACHE_DIR`).
+- Add automatic lockfile detection (including parent `[tool.uv.workspace]` roots), tool-backed exporters, and pure-Python readers for `uv.lock`, `pylock.toml` (PEP 751), `pdm.lock`, `poetry.lock` 2.1, `Pipfile.lock`, `requirements.lock`, and `requirements.txt`, plus `--lockfile` and `--no-lock`.
+- Add multi-tool wheel building (`BuilderMode`, `--builder`: `auto`, `uv`, `pip`, `pdm`, `poetry`, `hatch`, `build`) and wheel installation (`InstallerMode`, `--installer`: `auto`, `uv`, `pip`) with pure-Python PEP 440/508/751 target marker evaluation, full `pip --platform` tag expansion, unlocked cross-target `pip` resolution, `--index-url`, and `--extra-index-url`.
+- Add optional dependency and group selection (`--extra`, `--all-extras`, `--group`, `PackConfig.extras`, `PackConfig.all_extras`, `PackConfig.groups`, `TargetOverride.extras`, `PackConfig.effective_extras`), `.python-version` reading (`PythonConfig.normalize_version`, `PythonConfig.read_version_file`), `[tool.poetry]` metadata fallback (`PackConfig.extract_project_table`), and non-package project skipping.
+- Add `linux-amd64-musl`, `macos-amd64`, and `darwin-amd64` aliases to `TARGET_ALIASES`, short-name and alias support in `[tool.vacpack.targets.<name>]`, and configurable `min_macos_version` (`parse_macos_version`, `PackConfig.effective_min_macos`, `TargetOverride.min_macos_version`, `--min-macos`, `MACOSX_DEPLOYMENT_TARGET` forwarding to `uv`, and `CompatibilityChecker.verify_staged`).
+- Add per-target `[tool.vacpack.targets.<name>.sign]` (`TargetOverride.sign`, `PackConfig.effective_sign`), `SignConfig.command` (`--sign-command`), `SignConfig.sign_inner_pe`, `SignConfig.notary_keychain` (`--notary-keychain`), `vacpack pack --sign-mode`, `ArtifactSigner.sign_staged_pe` (`sign_staged_pe_binaries`), `ArtifactSigner.collect_staged_macho`, `ArtifactSigner.find_signtool`, `ArtifactSigner.detect_target`, `MachOBinary.is_executable`, `PEBinary.has_signature`, and `PEBinary.strip_signature`.
+- Write `<archive>.sha256` sidecar files alongside `--archive` outputs in `Packer.run`.
 - Add `zstd` archive compression and extraction (`CompressionMode`, `PackConfig.compression`, `PackConfig.compression_level`, `PackConfig.resolve_compression`, `--compression`, `--compression-level`, and optional `vacpack[zstd]` extra using `backports.zstd` on Python 3.10 to 3.13). Both `OnefileBundler.assemble` and the Go launcher enforce an 8 MiB `zstd` window limit (including single-segment `Frame_Content_Size`).
-- Add staged CPython runtime pruning (`PruneMode`, `PythonConfig.prune`, `--prune-python` with `none`, `standard`, and `minimal`) through `DistributionStager.prune_preinstalled_pip`, `DistributionStager.prune_python`, and `DistributionStager.prune_unused_libpython`.
+- Add staged CPython runtime sizing (`PythonSize`, `PythonConfig.size`, `--python-size` with `full`, `standard`, and `minimal`) through `DistributionStager.prune_preinstalled_pip`, `DistributionStager.prune_python`, and `DistributionStager.prune_unused_libpython`.
 - Add `ElfInspector.extract_needed` and `ElfInspector.has_section_headers` for `DT_NEEDED` inspection on Linux ELF64 binaries.
 - Add `tools/scripts/build_wheels.py` (`manifest` and `stamp`), `verify_sdist`, `verify_distribution_set`, and `--require-full-set` in `tools/scripts/verify_wheels.py`.
 
 ### Changed
 
-- **Breaking**: Offline cross-target builds now require a pre-warmed cache (`vacpack launcher fetch`) or `--custom-launcher`. Native host builds continue to work offline from the platform wheel.
+- **Breaking**: Offline cross-target builds now require a pre-warmed cache (`vacpack download`) or `--custom-launcher`. Native host builds continue to work offline from the platform wheel.
 - **Breaking**: Raise `TargetSpec.min_macos_version` and macOS wheel tags to `13.0` (`macosx_13_0_x86_64`, `macosx_13_0_arm64`) to match Go 1.27's `LC_BUILD_VERSION` header.
-- Default `PythonConfig.prune` to `standard` for staged Python builds while leaving caller-supplied `bundle_dir` inputs untouched.
+- Default `PythonConfig.size` to `standard` for staged Python builds while leaving caller-supplied `bundle_dir` inputs untouched.
+- Reject unknown keys, `host`, `native`, and duplicate aliases in `[tool.vacpack.targets]`, and list the eight short target names in `TargetSpec.resolve` errors.
+- Keep `RuntimeCache.default_download_root` independent of `VACPACK_RUNTIME_HOME`, and scale the `zstd` CLI timeout with uncompressed tar size.
+- Simplify CLI help text and shorten the `Advanced / Custom Provenance` option group heading to `Advanced`.
 - Shrink the static Go launcher by replacing `encoding/json`, `debug/macho`, and `debug/pe` with direct `encoding/binary` header parsing and a reflection-free RFC 8259 `LaunchConfig` decoder, vendor Go 1.27.4's BSD-3-Clause `src/internal/zstd` decoder verbatim under `src/go/launcher/internal/zstd/`, and set the PEP 639 `license` expression to `MIT AND BSD-3-Clause`.
 - Build launchers with `-trimpath -buildvcs=false -ldflags="-s -w -buildid="` and emit reproducible `.gz` copies alongside `SHA256SUMS`.
 - Default the Hatch `archive` target in `HatchBuildRunner.run` to `.tar.zst` when `compression = "zstd"`.
@@ -30,7 +40,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - Pass an explicit `compresslevel` (default `9`) to `gzip.GzipFile` in `OnefileBundler.archive` so Python 3.15 matches Python 3.9 to 3.14.
-- Copy caller-supplied `bundle_dir` inputs before compiling bytecode in `Packer` so `compile_bytecode` never mutates `bundle_dir` in place.
+- Copy caller-supplied `bundle_dir` inputs before compiling bytecode or signing inner Mach-O/PE binaries in `Packer` so `bundle_dir` is never mutated in place.
+- Check `xcrun notarytool submit --output-format json --wait` for `status == "Accepted"`, fetch `notarytool log` on failure, reject ad-hoc notarization, and include signed inner Mach-O files in the notarization archive when `sign_inner_macho` is enabled.
+- Update `ArtifactSigner.sign_staged_macho` to honor `mode="adhoc"`, sign deepest paths first, restore read-only modes, and pass `--entitlements` only to `MH_EXECUTE` binaries.
+- Support `signtool` `/f` (`.pfx`/`.p12`), `/sha1` (40-hex thumbprint), Windows SDK lookup, and `VACPACK_SIGN_PASSWORD` (redacted on `signtool`, `0o600` `-readpass` file on `osslsigncode`), with `stdin=DEVNULL` on signing subprocesses.
+- Auto-detect binary targets in `vacpack sign`, refresh existing `<artifact>.sha256` sidecars after in-place signing, report `codesign -dvv` authority details in `ArtifactSigner.verify`, always recompute `PackResult.output_sha256` after in-place signing, and strip trailing Authenticode signatures from pre-signed PE launchers in `OnefileBundler.assemble`.
 - Skip all files under `/vacpack/_launchers/` in `CompatibilityChecker.verify_staged` across ELF, Mach-O, and PE targets.
 - Detect `zstd` tar payloads by leading magic bytes in `ArchiveExtractor.extract` and support `backports.zstd` before falling back to the `zstd` CLI.
 - Convert `urllib.error.URLError` failures in `ArchiveExtractor.download_verified` and launcher downloads into `VacpackError`.
