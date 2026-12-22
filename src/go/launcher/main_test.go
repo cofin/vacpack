@@ -8,7 +8,9 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -364,6 +366,221 @@ func TestResolveDefaultSSLCertFileNormalizesPythonMinor(t *testing.T) {
 		cfg := launchConfig{AppName: "demo", PythonModule: "demo", PythonMinor: tc.minor}
 		if got := resolveDefaultSSLCertFile(cfg, bundleRoot, nil); got != certPath {
 			t.Fatalf("minor=%s: got %q, want %q", tc.minor, got, certPath)
+		}
+	}
+}
+
+func makeTar(t *testing.T, files map[string]struct {
+	body string
+	mode int64
+}) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	for name, f := range files {
+		hdr := &tar.Header{
+			Name:     name,
+			Mode:     f.mode,
+			Size:     int64(len(f.body)),
+			Typeflag: tar.TypeReg,
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatalf("write header %s: %v", name, err)
+		}
+		if _, err := tw.Write([]byte(f.body)); err != nil {
+			t.Fatalf("write body %s: %v", name, err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatalf("close tar: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func buildZstdRawFrame(payload []byte, windowDesc byte, useWindowDesc bool) []byte {
+	var buf bytes.Buffer
+	var magic [4]byte
+	binary.LittleEndian.PutUint32(magic[:], zstdFrameMagic)
+	buf.Write(magic[:])
+	if useWindowDesc {
+		buf.WriteByte(0x00)
+		buf.WriteByte(windowDesc)
+	} else {
+		buf.WriteByte(0xA0)
+		var fcs [4]byte
+		binary.LittleEndian.PutUint32(fcs[:], uint32(len(payload)))
+		buf.Write(fcs[:])
+	}
+
+	const maxBlock = 128 << 10
+	if len(payload) == 0 {
+		buf.Write([]byte{0x01, 0x00, 0x00})
+		return buf.Bytes()
+	}
+	for off := 0; off < len(payload); off += maxBlock {
+		end := off + maxBlock
+		last := uint32(0)
+		if end >= len(payload) {
+			end = len(payload)
+			last = 1
+		}
+		chunk := payload[off:end]
+		hdr := (uint32(len(chunk)) << 3) | last
+		buf.WriteByte(byte(hdr))
+		buf.WriteByte(byte(hdr >> 8))
+		buf.WriteByte(byte(hdr >> 16))
+		buf.Write(chunk)
+	}
+	return buf.Bytes()
+}
+
+func buildZstdSkippableFrame(body []byte) []byte {
+	var buf bytes.Buffer
+	var hdr [8]byte
+	binary.LittleEndian.PutUint32(hdr[0:4], zstdSkipMagicMin)
+	binary.LittleEndian.PutUint32(hdr[4:8], uint32(len(body)))
+	buf.Write(hdr[:])
+	buf.Write(body)
+	return buf.Bytes()
+}
+
+func TestOpenPayloadReaderAndEnsureExtractedZstd(t *testing.T) {
+	files := map[string]struct {
+		body string
+		mode int64
+	}{
+		"demo/python/bin/python3": {body: "#!/bin/sh\necho zstd\n", mode: 0o755},
+	}
+	tarBytes := makeTar(t, files)
+	cfg := launchConfig{AppName: "demo", PythonModule: "demo", PythonMinor: "3.13", EnvPrefix: "DEMO"}
+
+	const eightMiBWindow = byte((13 << 3) | 0)
+	mid := len(tarBytes) / 2
+	multiFrame := append(
+		buildZstdRawFrame(tarBytes[:mid], eightMiBWindow, true),
+		buildZstdRawFrame(tarBytes[mid:], 0, false)...,
+	)
+	withSkippable := append(
+		buildZstdSkippableFrame([]byte("vacpack-meta")),
+		buildZstdRawFrame(tarBytes, eightMiBWindow, true)...,
+	)
+
+	cases := []struct {
+		name    string
+		payload []byte
+	}{
+		{name: "single raw frame 8MiB window", payload: buildZstdRawFrame(tarBytes, eightMiBWindow, true)},
+		{name: "single segment frame", payload: buildZstdRawFrame(tarBytes, 0, false)},
+		{name: "multi frame", payload: multiFrame},
+		{name: "leading skippable frame", payload: withSkippable},
+	}
+
+	if zstdPath, err := exec.LookPath("zstd"); err == nil {
+		cmd := exec.Command(zstdPath, "--check", "-q", "-c")
+		cmd.Stdin = bytes.NewReader(tarBytes)
+		compressed, runErr := cmd.Output()
+		if runErr != nil {
+			t.Fatalf("zstd CLI compression failed: %v", runErr)
+		}
+		cases = append(cases, struct {
+			name    string
+			payload []byte
+		}{name: "zstd CLI round trip", payload: compressed})
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			section := io.NewSectionReader(bytes.NewReader(tc.payload), 0, int64(len(tc.payload)))
+			r, closeFn, err := openPayloadReader(section)
+			if err != nil {
+				t.Fatalf("openPayloadReader: %v", err)
+			}
+			gotTar, err := io.ReadAll(r)
+			if err != nil {
+				_ = closeFn()
+				t.Fatalf("read zstd stream: %v", err)
+			}
+			if err := closeFn(); err != nil {
+				t.Fatalf("close zstd stream: %v", err)
+			}
+			if !bytes.Equal(gotTar, tarBytes) {
+				t.Fatalf("decompressed tar mismatch: got %d bytes, want %d bytes", len(gotTar), len(tarBytes))
+			}
+
+			bundle := buildTestBundle(t, []byte("STUB"), tc.payload, cfg)
+			tr, err := readTrailer(bytes.NewReader(bundle), int64(len(bundle)))
+			if err != nil {
+				t.Fatalf("readTrailer: %v", err)
+			}
+			targetDir, err := ensureExtracted(bytes.NewReader(bundle), tr, t.TempDir())
+			if err != nil {
+				t.Fatalf("ensureExtracted: %v", err)
+			}
+			gotFile, err := os.ReadFile(filepath.Join(targetDir, "demo/python/bin/python3"))
+			if err != nil {
+				t.Fatalf("read extracted file: %v", err)
+			}
+			if string(gotFile) != "#!/bin/sh\necho zstd\n" {
+				t.Fatalf("unexpected extracted content: %q", string(gotFile))
+			}
+		})
+	}
+}
+
+func TestOpenPayloadReaderZstdWindowAndFormatChecks(t *testing.T) {
+	const (
+		eightMiBWindow = byte((13 << 3) | 0)
+		nineMiBWindow  = byte((13 << 3) | 1)
+	)
+	accepted := buildZstdRawFrame([]byte("ok"), eightMiBWindow, true)
+	if _, closeFn, err := openPayloadReader(io.NewSectionReader(bytes.NewReader(accepted), 0, int64(len(accepted)))); err != nil {
+		t.Fatalf("expected 8 MiB window accepted, got %v", err)
+	} else {
+		_ = closeFn()
+	}
+
+	oversized := buildZstdRawFrame([]byte("too-big"), nineMiBWindow, true)
+	if _, _, err := openPayloadReader(io.NewSectionReader(bytes.NewReader(oversized), 0, int64(len(oversized)))); err == nil || !strings.Contains(err.Error(), "8 MiB") {
+		t.Fatalf("expected 8 MiB limit error for 9 MiB window, got %v", err)
+	}
+
+	skipOversized := append(buildZstdSkippableFrame([]byte("meta")), oversized...)
+	if _, _, err := openPayloadReader(io.NewSectionReader(bytes.NewReader(skipOversized), 0, int64(len(skipOversized)))); err == nil || !strings.Contains(err.Error(), "8 MiB") {
+		t.Fatalf("expected 8 MiB limit error after skippable frame, got %v", err)
+	}
+
+	var badSkip [8]byte
+	binary.LittleEndian.PutUint32(badSkip[0:4], zstdSkipMagicMin)
+	binary.LittleEndian.PutUint32(badSkip[4:8], 0xFFFFFFFF)
+	if _, _, err := openPayloadReader(io.NewSectionReader(bytes.NewReader(badSkip[:]), 0, int64(len(badSkip)))); err == nil {
+		t.Fatal("expected error for skippable frame exceeding payload bounds")
+	}
+
+	truncZstd := []byte{0x28, 0xb5, 0x2f, 0xfd, 0x00}
+	if _, _, err := openPayloadReader(io.NewSectionReader(bytes.NewReader(truncZstd), 0, int64(len(truncZstd)))); err == nil {
+		t.Fatal("expected error for truncated zstd window descriptor")
+	}
+
+	singleSegOK := []byte{0x28, 0xb5, 0x2f, 0xfd, 0xa0, 0x00, 0x00, 0x80, 0x00, 0x01, 0x00, 0x00}
+	if _, closeFn, err := openPayloadReader(io.NewSectionReader(bytes.NewReader(singleSegOK), 0, int64(len(singleSegOK)))); err != nil {
+		t.Fatalf("expected 8 MiB single-segment frame accepted, got %v", err)
+	} else {
+		_ = closeFn()
+	}
+
+	singleSegTooBig := []byte{0x28, 0xb5, 0x2f, 0xfd, 0xa0, 0x01, 0x00, 0x80, 0x00, 0x01, 0x00, 0x00}
+	if _, _, err := openPayloadReader(io.NewSectionReader(bytes.NewReader(singleSegTooBig), 0, int64(len(singleSegTooBig)))); err == nil || !strings.Contains(err.Error(), "8 MiB") {
+		t.Fatalf("expected 8 MiB limit error for single-segment frame > 8 MiB, got %v", err)
+	}
+
+	singleSegWithDictTooBig := []byte{0x28, 0xb5, 0x2f, 0xfd, 0xa2, 0x34, 0x12, 0x00, 0x00, 0x90, 0x00}
+	if _, _, err := openPayloadReader(io.NewSectionReader(bytes.NewReader(singleSegWithDictTooBig), 0, int64(len(singleSegWithDictTooBig)))); err == nil || !strings.Contains(err.Error(), "8 MiB") {
+		t.Fatalf("expected 8 MiB limit error for single-segment frame with dict ID > 8 MiB, got %v", err)
+	}
+
+	for _, bad := range [][]byte{{}, {0x28}, {0x28, 0xb5, 0x2f}, []byte("BZh9data"), {0x00, 0x00, 0x00, 0x00}} {
+		if _, _, err := openPayloadReader(io.NewSectionReader(bytes.NewReader(bad), 0, int64(len(bad)))); err == nil || !strings.Contains(err.Error(), "unsupported payload compression format") {
+			t.Fatalf("input %x: expected unsupported compression format error, got %v", bad, err)
 		}
 	}
 }

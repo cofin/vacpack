@@ -41,7 +41,9 @@ sources:
 - `LaunchConfig` is normalized identically in Python and Go (`MAX_CONFIG_SIZE = 65536` bytes), omitting empty v1-ext fields (`path_prepend`, `env`, `python_script`, `exec_relpath`, `working_dir`, `python_path`) for v1 wire parity.
 - Supported targets span 8 triples (`linux/{x86_64,aarch64}` gnu & musl, `darwin/{x86_64,aarch64}`, `windows/{x86_64,aarch64}`) with 22 friendly aliases, verified PBS `20260807` (`3.11`–`3.15t`), Bun `v1.5.0`, and Node `v22.14.0` pins.
 - Runtime extraction uses an OS-standard content-addressed cache matching Go `os.UserCacheDir()` (`$XDG_CACHE_HOME`/`~/.cache/<app>/runtime`, `~/Library/Caches/<app>/runtime`, `%LOCALAPPDATA%\<app>\runtime`) overridable via `<PREFIX>_RUNTIME_HOME`.
-- `VacpackIntegrityError` subclasses `VacpackError`; the CLI (`pack`, `verify`, `sign`, `runtime`) maps any `VacpackError` to stderr and exit code `1`.
+- `VacpackIntegrityError` subclasses `VacpackError`; the CLI (`pack`, `verify`, `sign`, `runtime`, `launcher`) maps any `VacpackError` to stderr and exit code `1`.
+- Platform wheels ship only the host launcher plus `SHA256SUMS`; `OnefileBundler.resolve_launcher` fetches missing cross-target launchers into `<cache>/vacpack/downloads/launchers/<version>/` (overridable via `VACPACK_LAUNCHER_BASE_URL`) and checks both `.gz` and raw SHA-256 digests.
+- `TargetSpec.min_macos_version` is `(13, 0)` on both macOS targets to match Go 1.27's `LC_BUILD_VERSION` header.
 <!-- truth: end -->
 
 ## Glossary & Invariants

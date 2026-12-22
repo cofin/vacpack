@@ -1,6 +1,6 @@
 # Relocatable Archives
 
-`vacpack` produces reproducible `.tar.gz` archives. It sorts directory walks, sets `uid=0` and `gid=0`, clears owner and group names, zeros gzip header timestamps, and sets `mtime` to `SOURCE_DATE_EPOCH` or `0`.
+`vacpack` produces reproducible `.tar.gz` and `.tar.zst` archives. It sorts directory walks, sets `uid=0` and `gid=0`, clears owner and group names, zeros gzip header timestamps, and sets `mtime` to `SOURCE_DATE_EPOCH` or `0`.
 
 ## High-Level API (`PackConfig` / `pack`)
 
@@ -48,3 +48,14 @@ Expected output:
 ```
 
 Because archive bytes are reproducible, identical staged inputs yield the same SHA-256 cache key across builds.
+
+## Compression Formats and Levels
+
+| Format | Default level | Allowed range | Encoder |
+| :--- | :--- | :--- | :--- |
+| `gzip` (default) | 9 | 1 to 9 | Python stdlib `gzip` (explicit level 9 on Python 3.9 to 3.15) |
+| `zstd` | 19 | 1 to 19 | `compression.zstd` (3.14+), `backports.zstd` (`vacpack[zstd]`), or `zstd` CLI |
+
+When `compression` is omitted, `PackConfig.from_mapping()` and `vacpack pack` infer `zstd` for `archive` paths ending in `.tar.zst` or `.tzst`. Mismatched suffixes such as `.tar.gz` with `compression = "zstd"` raise `VacpackError`.
+
+Pass `compression="zstd"` and an optional `compression_level` to `archive_distribution()` or `OnefileBundler.archive()`. Zstd encoding runs single-threaded with content checksums enabled. When embedding a prebuilt `.tar.zst` archive with `assemble_onefile()`, `vacpack` rejects frames whose window (including single-segment `Frame_Content_Size`) exceeds 8 MiB, so avoid `--ultra` and `--long`.

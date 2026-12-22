@@ -7,14 +7,17 @@ import subprocess
 import sys
 import tarfile
 import zipfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+from types import ModuleType
 
 import pytest
 
-from vacpack.config import PackConfig, PythonConfig
+from tests.conftest import build_synthetic_elf64_dynamic
+from vacpack.config import PackConfig, PruneMode, PythonConfig
 from vacpack.distro import (
     PBS_SUPPORTED_VERSIONS,
     ArchiveExtractor,
+    DistributionStager,
     compile_staged_bytecode,
     find_site_packages,
     install_dependencies,
@@ -114,7 +117,7 @@ def test_download_verified_enforces_offline_mode(tmp_path: Path, monkeypatch: py
         msg = "network call should not occur in offline mode"
         raise AssertionError(msg)
 
-    monkeypatch.setattr("vacpack.distro.urllib.request.build_opener", _forbid_network)
+    monkeypatch.setattr("vacpack._download.urllib.request.build_opener", _forbid_network)
 
     cached = tmp_path / "cpython.tar.gz"
     digest = _make_python_tar_gz(cached)
@@ -306,6 +309,7 @@ def test_distro_subprocess_timeouts_convert_to_vacpack_error(tmp_path: Path, mon
         compile_staged_bytecode(py_exe, tmp_path, mode="checked-hash")
 
     monkeypatch.setitem(sys.modules, "compression.zstd", None)
+    monkeypatch.setitem(sys.modules, "backports.zstd", None)
     zst_archive = tmp_path / "py.tar.zst"
     zst_archive.write_bytes(b"fake")
     with pytest.raises(VacpackError, match="zstd decompression timed out"):
@@ -457,3 +461,220 @@ def test_compile_staged_bytecode_strips_staging_prefix_and_handles_fixtures(tmp_
     broken_stage = _build_stage("stage_broken_app", break_app=True)
     with pytest.raises(VacpackError, match="Bytecode compilation failed"):
         compile_staged_bytecode(Path(sys.executable), broken_stage, mode="checked-hash")
+
+
+def _touch(path: Path, data: bytes = b"x") -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+
+
+@pytest.mark.parametrize("mode", ["none", "standard", "minimal"])
+def test_prune_python_posix_modes_and_vacpack_launchers(tmp_path: Path, mode: PruneMode) -> None:
+    target = TargetSpec.resolve("linux-x64")
+    py_root = tmp_path / "python"
+    stdlib = py_root / "lib" / "python3.14t"
+    sp = stdlib / "site-packages"
+    for rel in (
+        "bin/python3",
+        "bin/pip",
+        "bin/pip3",
+        "bin/pip3.14",
+        "bin/pipx",
+        "bin/idle3",
+        "bin/python3-config",
+        "include/python3.14t/Python.h",
+        "share/man/man1/python3.1",
+        "share/terminfo/x/xterm-256color",
+        "lib/pkgconfig/python3.pc",
+        "lib/libpython3.14t.a",
+        "lib/tcl8.6/init.tcl",
+        "lib/tk8.6/tk.tcl",
+        "lib/libtcl8.6.so",
+        "lib/libtk8.6.so",
+        "lib/python3.14t/os.py",
+        "lib/python3.14t/__pycache__/os.cpython-314.pyc",
+        "lib/python3.14t/test/test_os.py",
+        "lib/python3.14t/idlelib/idle.py",
+        "lib/python3.14t/turtledemo/clock.py",
+        "lib/python3.14t/ensurepip/__init__.py",
+        "lib/python3.14t/config-3.14t-x86_64/Makefile",
+        "lib/python3.14t/lib2to3/tests/test_main.py",
+        "lib/python3.14t/lib-dynload/_testcapi.so",
+        "lib/python3.14t/lib-dynload/_xxtestfuzz.so",
+        "lib/python3.14t/lib-dynload/_ssl.so",
+        "lib/python3.14t/lib-dynload/_tkinter.so",
+        "lib/python3.14t/tkinter/__init__.py",
+        "lib/python3.14t/turtle.py",
+        "lib/python3.14t/site-packages/pip/__init__.py",
+        "lib/python3.14t/site-packages/pip-25.0.dist-info/METADATA",
+        "lib/python3.14t/site-packages/vacpack/_launchers/vacpack-launcher-linux-amd64",
+        "lib/python3.14t/site-packages/vacpack/_launchers/SHA256SUMS",
+    ):
+        _touch(py_root / rel)
+
+    if mode != "none":
+        DistributionStager.prune_preinstalled_pip(py_root, sp, target)
+    DistributionStager.prune_python(py_root, sp, target, mode=mode)
+
+    keep_std = mode == "none"
+    keep_min = mode in {"none", "standard"}
+    assert (py_root / "bin" / "python3").is_file()
+    assert (stdlib / "os.py").is_file()
+    assert (stdlib / "lib-dynload" / "_ssl.so").is_file()
+    assert (sp / "vacpack" / "_launchers" / "SHA256SUMS").is_file()
+    assert (sp / "pip").exists() is keep_std
+    assert (py_root / "bin" / "pip3").exists() is keep_std
+    assert (py_root / "bin" / "pip3.14").exists() is keep_std
+    assert (py_root / "bin" / "pipx").is_file()
+    assert (py_root / "include").exists() is keep_std
+    assert (py_root / "share" / "man").exists() is keep_std
+    assert (py_root / "lib" / "libpython3.14t.a").exists() is keep_std
+    assert (stdlib / "test").exists() is keep_std
+    assert (stdlib / "idlelib").exists() is keep_std
+    assert (stdlib / "ensurepip").exists() is keep_std
+    assert (stdlib / "config-3.14t-x86_64").exists() is keep_std
+    assert (stdlib / "lib-dynload" / "_testcapi.so").exists() is keep_std
+    assert (stdlib / "__pycache__").exists() is keep_std
+    assert (sp / "vacpack" / "_launchers" / "vacpack-launcher-linux-amd64").exists() is keep_std
+    assert (stdlib / "tkinter").exists() is keep_min
+    assert (stdlib / "turtle.py").exists() is keep_min
+    assert (stdlib / "lib-dynload" / "_tkinter.so").exists() is keep_min
+    assert (py_root / "lib" / "tcl8.6").exists() is keep_min
+    assert (py_root / "share" / "terminfo").exists() is keep_min
+
+
+def test_prune_python_windows_keeps_zlib_and_respects_keep_vacpack_launchers(tmp_path: Path) -> None:
+    target = TargetSpec.resolve("windows-x64")
+    py_root = tmp_path / "python"
+    sp = py_root / "Lib" / "site-packages"
+    for rel in (
+        "python.exe",
+        "Scripts/pip.exe",
+        "Scripts/idle.pyw",
+        "libs/python313.lib",
+        "tcl/tcl8.6/init.tcl",
+        "DLLs/_tkinter.pyd",
+        "DLLs/tcl86t.dll",
+        "DLLs/tk86t.dll",
+        "DLLs/tix84.dll",
+        "DLLs/_testcapi.pyd",
+        "DLLs/zlib1.dll",
+        "Lib/tkinter/__init__.py",
+        "Lib/site-packages/pip/__init__.py",
+        "Lib/site-packages/vacpack/_launchers/vacpack-launcher-windows-amd64.exe",
+        "Lib/site-packages/vacpack/_launchers/SHA256SUMS",
+    ):
+        _touch(py_root / rel)
+
+    DistributionStager.prune_preinstalled_pip(py_root, sp, target)
+    DistributionStager.prune_python(py_root, sp, target, mode="minimal", keep_vacpack_launchers=True)
+
+    assert not (py_root / "Scripts" / "pip.exe").exists()
+    assert not (py_root / "Scripts" / "idle.pyw").exists()
+    assert not (py_root / "libs").exists()
+    assert not (py_root / "tcl").exists()
+    assert not (py_root / "DLLs" / "_tkinter.pyd").exists()
+    assert not (py_root / "DLLs" / "tcl86t.dll").exists()
+    assert not (py_root / "DLLs" / "_testcapi.pyd").exists()
+    assert (py_root / "DLLs" / "zlib1.dll").is_file()
+    assert (sp / "vacpack" / "_launchers" / "vacpack-launcher-windows-amd64.exe").is_file()
+    assert (sp / "vacpack" / "_launchers" / "SHA256SUMS").is_file()
+
+
+@pytest.mark.parametrize(
+    ("case", "expect_kept"),
+    [
+        ("unreferenced", False),
+        ("python_links", True),
+        ("embedder_links", True),
+        ("missing_shdrs", True),
+        ("non_elf_python", True),
+    ],
+)
+def test_prune_unused_libpython(tmp_path: Path, case: str, *, expect_kept: bool) -> None:
+    staging = tmp_path / "staging"
+    py_root = staging / "python"
+    lib_dir = py_root / "lib"
+    _touch(lib_dir / "libpython3.13.so.1.0", build_synthetic_elf64_dynamic(["libc.so.6"]))
+    _touch(lib_dir / "libpython3.so", build_synthetic_elf64_dynamic(["$ORIGIN/../lib/libpython3.13.so.1.0"]))
+    (lib_dir / "libpython3.13.so").symlink_to("libpython3.13.so.1.0")
+
+    if case == "non_elf_python":
+        _touch(py_root / "bin" / "python3", b"#!/bin/sh\n")
+    elif case == "python_links":
+        _touch(py_root / "bin" / "python3", build_synthetic_elf64_dynamic(["libpython3.13.so.1.0", "libc.so.6"]))
+    else:
+        _touch(py_root / "bin" / "python3.13", build_synthetic_elf64_dynamic(["libc.so.6"]))
+        (py_root / "bin" / "python3").symlink_to("python3.13")
+
+    if case == "embedder_links":
+        _touch(staging / "bin" / "embedder", build_synthetic_elf64_dynamic(["libpython3.13.so.1.0"]))
+    elif case == "missing_shdrs":
+        _touch(
+            staging / "bin" / "stripped",
+            build_synthetic_elf64_dynamic(with_section_headers=False, interp="/lib64/ld-linux-x86-64.so.2"),
+        )
+
+    DistributionStager.prune_unused_libpython(staging, py_root, TargetSpec.resolve("linux-x64"))
+    assert (lib_dir / "libpython3.13.so.1.0").exists() is expect_kept
+    assert (lib_dir / "libpython3.so").exists() is expect_kept
+    assert (lib_dir / "libpython3.13.so").is_symlink() is expect_kept
+
+
+@pytest.mark.parametrize("magic", [b"\x28\xb5\x2f\xfd", b"\x50\x2a\x4d\x18"])
+def test_extract_zstd_backports_fallback_and_magic_detection_without_read_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, magic: bytes
+) -> None:
+    raw_buf = io.BytesIO()
+    with tarfile.open(fileobj=raw_buf, mode="w") as tar:
+        data = b"hello-zstd"
+        info = tarfile.TarInfo(name="app/hello.txt")
+        info.size = len(data)
+        tar.addfile(info, io.BytesIO(data))
+    raw_tar = raw_buf.getvalue()
+
+    opened: list[Path] = []
+
+    class _FakeZstdModule(ModuleType):
+        @staticmethod
+        def open(path: Path, mode: str) -> io.BytesIO:
+            assert mode == "rb"
+            opened.append(Path(path))
+            return io.BytesIO(raw_tar)
+
+    fake_zstd = _FakeZstdModule("backports.zstd")
+    monkeypatch.setitem(sys.modules, "compression.zstd", None)
+    monkeypatch.setitem(sys.modules, "backports.zstd", fake_zstd)
+
+    disguised = tmp_path / "payload.tar.gz"
+    disguised.write_bytes(magic + b"fake-frame")
+
+    def _forbid_read_bytes(_self: Path) -> bytes:
+        msg = "Path.read_bytes should not be called during extraction"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(Path, "read_bytes", _forbid_read_bytes)
+    out_dir = tmp_path / "out"
+    ArchiveExtractor.extract(disguised, out_dir)
+    assert opened == [disguised]
+    assert (out_dir / "app" / "hello.txt").read_text(encoding="utf-8") == "hello-zstd"
+
+
+@pytest.mark.parametrize(
+    ("raw_target", "expected"),
+    [
+        (r"..\hop\..", ["..", "hop", ".."]),
+        (r"\\server\share", None),
+        (r"\rooted\path", None),
+        (r"C:\Windows\System32", None),
+    ],
+)
+def test_read_safe_symlink_normalizes_windows_separators(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, raw_target: str, expected: object
+) -> None:
+    monkeypatch.setattr(Path, "readlink", lambda _self: PureWindowsPath(raw_target))
+    if expected is None:
+        with pytest.raises(VacpackIntegrityError, match="Unsafe archive link target"):
+            ArchiveExtractor._read_safe_symlink(tmp_path / "link")
+    else:
+        assert ArchiveExtractor._read_safe_symlink(tmp_path / "link") == expected

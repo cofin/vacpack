@@ -143,3 +143,29 @@ def test_compat_checks_windows_pe_machine(tmp_path: Path) -> None:
     (bad_dir / "arm64.dll").write_bytes(_build_synthetic_pe(0xAA64))
     with pytest.raises(VacpackError, match="PE arch aarch64 does not match target x86_64"):
         verify_staged_compat(bad_dir, win_x64)
+
+
+@pytest.mark.parametrize("target_alias", ["linux-x64", "darwin-arm64", "windows-x64"])
+def test_compat_skips_bundled_vacpack_launchers_for_all_formats(tmp_path: Path, target_alias: str) -> None:
+    ldir = tmp_path / "python" / "lib" / "python3.13" / "site-packages" / "vacpack" / "_launchers"
+    ldir.mkdir(parents=True)
+    (ldir / "vacpack-launcher-linux-arm64").write_bytes(build_synthetic_elf64_verneed([], e_machine=0xB7))
+    (ldir / "vacpack-launcher-darwin-amd64").write_bytes(_build_synthetic_macho64(0x01000007, min_macos=(13, 0)))
+    (ldir / "vacpack-launcher-windows-arm64.exe").write_bytes(_build_synthetic_pe(0xAA64))
+    assert verify_staged_compat(tmp_path, TargetSpec.resolve(target_alias)) == []
+
+
+@pytest.mark.parametrize(("target_alias", "cputype"), [("darwin-x64", 0x01000007), ("darwin-arm64", 0x0100000C)])
+def test_compat_enforces_macos_13_floor(tmp_path: Path, target_alias: str, cputype: int) -> None:
+    target = TargetSpec.resolve(target_alias)
+    assert target.min_macos_version == (13, 0)
+    ok_dir = tmp_path / "ok"
+    ok_dir.mkdir()
+    (ok_dir / "ext.so").write_bytes(_build_synthetic_macho64(cputype, min_macos=(13, 0)))
+    assert verify_staged_compat(ok_dir, target) == []
+
+    too_new = tmp_path / "too_new"
+    too_new.mkdir()
+    (too_new / "ext.so").write_bytes(_build_synthetic_macho64(cputype, min_macos=(14, 0)))
+    with pytest.raises(VacpackError, match=r"requires macOS 14\.0 \(target floor 13\.0\)"):
+        verify_staged_compat(too_new, target)

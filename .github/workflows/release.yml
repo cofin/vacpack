@@ -27,12 +27,8 @@ jobs:
       - name: Install Go toolchain
         uses: ./.github/actions/setup-go
 
-      - name: Cross-compile static launchers
+      - name: Cross-compile static launchers and manifest
         run: make build-launchers
-
-      - name: Generate launcher checksums
-        working-directory: src/py/vacpack/_launchers
-        run: sha256sum vacpack-launcher-* > SHA256SUMS
 
       - name: Upload launcher artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -88,9 +84,9 @@ jobs:
       - name: Build Python wheel and sdist
         run: make build-wheel
 
-      - name: Verify wheel, smoke-test install, and twine check
+      - name: Verify wheels, sdist, smoke-test install, and twine check
         run: |
-          uv run --no-sync python tools/scripts/verify_wheels.py --require-launchers dist/*.whl
+          uv run --no-sync python tools/scripts/verify_wheels.py --require-launchers --require-full-set dist/*
           uv run --no-sync python -m tools.scripts.check_release --require-launchers
           uv run --no-sync twine check --strict dist/*
 

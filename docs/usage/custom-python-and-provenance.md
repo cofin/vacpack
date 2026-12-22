@@ -1,13 +1,13 @@
 # Custom Python & Build Provenance
 
-By default, `vacpack` stages SHA-256-pinned `python-build-standalone` runtimes and uses prebuilt static launchers from the wheel. Teams with supply-chain policies (SLSA, FedRAMP, FIPS OpenSSL, air-gapped builds, or custom `glibc` baselines) can build every input from audited source tarballs.
+By default, `vacpack` stages SHA-256-pinned `python-build-standalone` runtimes and uses the prebuilt static host launcher from its platform wheel. Cross-target launchers are fetched on demand and checked against the wheel's `SHA256SUMS` manifest. Teams with supply-chain policies (SLSA, FedRAMP, FIPS OpenSSL, air-gapped builds, or custom `glibc` baselines) can build every input from audited source tarballs.
 
 `vacpack` supports offline packing with `python-build-standalone` and source-built, air-gapped builds without changing your application code.
 
 ## Offline Runtime vs. Offline Build
 
 - **Offline runtime**: Every `vacpack` executable is self-contained on end-user machines. It never downloads Python at runtime.
-- **Offline build**: You do not need to compile CPython to pack offline. Pre-populate the download cache and run with `--offline`, or pass a downloaded archive with `--python-build` and `--python-sha256`. With `--offline`, `vacpack` fails if a required archive is missing from cache.
+- **Offline build**: You do not need to compile CPython to pack offline. Pre-populate the download cache and run with `--offline`, or pass a downloaded archive with `--python-build` and `--python-sha256`. Native host launchers ship in the platform wheel. For offline cross-target builds, run `vacpack launcher fetch` first or pass `--custom-launcher`. With `--offline`, `vacpack` fails if a required archive or launcher is missing from cache.
 
 ## Expected Python Runtime Layout
 
@@ -16,7 +16,7 @@ Unpacked directories passed to `--python-build` or `[tool.vacpack.python].path` 
 | Platform | Interpreter Path (in archive) | `site-packages` Path | What `CompatibilityChecker` Enforces |
 | :--- | :--- | :--- | :--- |
 | Linux (`gnu` / `musl`) | `python/bin/python3` | `python/lib/pythonX.Y/site-packages` | ELF64 arch, `GLIBC <= max_glibc` (default `2.28`), glibc vs. musl interpreter, musl `.so` files without `GLIBC_*` symbols, and no `/Users/`, `/home/`, `/opt/homebrew/`, or `/usr/local/Cellar/` `RUNPATH`/`RPATH` |
-| macOS (`x86_64` / `arm64`) | `python/bin/python3` | `python/lib/pythonX.Y/site-packages` | Thin and fat Mach-O arch, deployment target `<= 10.15` (`x86_64`) or `<= 11.0` (`arm64`), and no `/Users/`, `/home/`, `/opt/homebrew/`, or `/usr/local/Cellar/` dylib paths |
+| macOS (`x86_64` / `arm64`) | `python/bin/python3` | `python/lib/pythonX.Y/site-packages` | Thin and fat Mach-O arch, deployment target `<= 13.0`, and no `/Users/`, `/home/`, `/opt/homebrew/`, or `/usr/local/Cellar/` dylib paths |
 | Windows (`x86_64` / `arm64`) | `python/python.exe` | `python/Lib/site-packages` | PE32+ machine type (`AMD64` or `ARM64`); does not verify standard library or DLL completeness |
 
 `CompatibilityChecker` runs automatically before sealing your archive or executable. It checks only the four host-path prefixes listed above, not `/tmp/` or arbitrary `/usr/local/lib/` paths.
@@ -83,10 +83,10 @@ Use this path when policy requires compiling directly from upstream CPython rele
 
 ### macOS (Relocatable Build)
 
-Set `MACOSX_DEPLOYMENT_TARGET` (`11.0` for Apple Silicon or `10.15` for Intel). Rewrite `libpython`'s install name to `@executable_path/../lib/...` so `otool -L` shows only system libraries and relative paths:
+Set `MACOSX_DEPLOYMENT_TARGET` to `13.0` or lower (for example `11.0` on Apple Silicon or `10.15` on Intel when sharing archives with older macOS hosts). Rewrite `libpython`'s install name to `@executable_path/../lib/...` so `otool -L` shows only system libraries and relative paths:
 
 ```bash
-export MACOSX_DEPLOYMENT_TARGET=11.0
+export MACOSX_DEPLOYMENT_TARGET=13.0
 ./configure --prefix=/python --enable-shared --with-ensurepip=install
 make -j"$(sysctl -n hw.ncpu)"
 make install DESTDIR=/tmp/cpython-stage
@@ -106,7 +106,7 @@ By default, `vacpack` downloads dependencies from PyPI through `uv`, including c
 
 | Flag / TOML Key | Behavior |
 | :--- | :--- |
-| `--offline` (`offline = true`) | Disables downloads in `vacpack` and `uv`. Fails if a required Python or companion runtime archive is missing from cache. |
+| `--offline` (`offline = true`) | Disables downloads in `vacpack` and `uv`. Fails if a required Python archive, companion runtime, or cross-target launcher is missing from cache. |
 | `--wheels-dir` (`wheels_dir = ...`) | Local directory or list of directories holding `.whl` files. Automatically disables PyPI lookups when paired with `--offline`. |
 | `--no-pypi` (`no_pypi = true`) | Ignores PyPI and cached index metadata in `uv`. Resolves wheels only from `--wheels-dir`. |
 | `--require-hashes` (`require_hashes = true`) | Verifies every entry in `requirements.txt` against pinned `--hash=sha256:...` digests. |
@@ -117,14 +117,14 @@ Follow these steps to remove prebuilt binaries from your release pipeline.
 
 ### 1. Build the Static Executable Wrapper from Source (Optional)
 
-`vacpack` ships all 6 static wrappers in its wheel. If policy requires building the wrapper from source, `src/go/launcher/` uses only the Go standard library:
+Each platform wheel ships the matching host wrapper, and the source distribution includes `src/go/launcher/` with no compiled binaries. To mirror prebuilt wrappers internally, set `VACPACK_LAUNCHER_BASE_URL` to your mirror URL. If policy requires building the wrapper from source, `src/go/launcher/` has zero external Go modules:
 
 ```bash
 mkdir -p dist
 (
   cd src/go/launcher
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
-    go build -trimpath -ldflags="-s -w" -o ../../../dist/vacpack-launcher-linux-amd64 .
+    go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o ../../../dist/vacpack-launcher-linux-amd64 .
 )
 ```
 

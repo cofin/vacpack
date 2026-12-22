@@ -3,7 +3,7 @@ description: "Provision a verified Go 1.24+ toolchain for building and testing v
 
 inputs:
   go-version:
-    description: "Go release to install on Linux runners"
+    description: "Go release to install on Linux and macOS runners"
     required: false
     default: "1.27.5"
   sha256-amd64:
@@ -14,12 +14,20 @@ inputs:
     description: "SHA-256 of go<version>.linux-arm64.tar.gz"
     required: false
     default: "6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb"
+  sha256-darwin-amd64:
+    description: "SHA-256 of go<version>.darwin-amd64.tar.gz"
+    required: false
+    default: "830cfc7aa9cac957f03908131bee2a0e0e5d5b22f1596e2b5dcdd8740e1ee597"
+  sha256-darwin-arm64:
+    description: "SHA-256 of go<version>.darwin-arm64.tar.gz"
+    required: false
+    default: "fc3e42ad253316ca380b8c79650e5949a2070035240bcba14020400eef19d2b0"
 
 runs:
   using: "composite"
   steps:
-    - name: Validate Go version input (Linux)
-      if: runner.os == 'Linux'
+    - name: Validate Go version input (Linux / macOS)
+      if: runner.os == 'Linux' || runner.os == 'macOS'
       shell: bash
       env:
         GO_VERSION: ${{ inputs.go-version }}
@@ -30,40 +38,53 @@ runs:
           exit 1
         fi
 
-    - name: Cache Go toolchain (Linux)
-      if: runner.os == 'Linux'
+    - name: Cache Go toolchain (Linux / macOS)
+      if: runner.os == 'Linux' || runner.os == 'macOS'
       id: cache-go
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: ~/.local/go-${{ inputs.go-version }}
-        key: go-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ inputs.go-version }}-${{ inputs.sha256-amd64 }}-${{ inputs.sha256-arm64 }}
+        key: go-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ inputs.go-version }}-${{ runner.os == 'macOS' && format('{0}-{1}', inputs.sha256-darwin-amd64, inputs.sha256-darwin-arm64) || format('{0}-{1}', inputs.sha256-amd64, inputs.sha256-arm64) }}
 
-    - name: Install SHA-256-pinned Go toolchain (Linux)
-      if: runner.os == 'Linux' && steps.cache-go.outputs.cache-hit != 'true'
+    - name: Install SHA-256-pinned Go toolchain (Linux / macOS)
+      if: (runner.os == 'Linux' || runner.os == 'macOS') && steps.cache-go.outputs.cache-hit != 'true'
       shell: bash
       env:
         GO_VERSION: ${{ inputs.go-version }}
         GO_SHA256_AMD64: ${{ inputs.sha256-amd64 }}
         GO_SHA256_ARM64: ${{ inputs.sha256-arm64 }}
+        GO_SHA256_DARWIN_AMD64: ${{ inputs.sha256-darwin-amd64 }}
+        GO_SHA256_DARWIN_ARM64: ${{ inputs.sha256-darwin-arm64 }}
       run: |
         set -euo pipefail
-        case "$(uname -m)" in
-          x86_64|amd64) GO_ARCH="amd64"; GO_SHA256="${GO_SHA256_AMD64}" ;;
-          aarch64|arm64) GO_ARCH="arm64"; GO_SHA256="${GO_SHA256_ARM64}" ;;
-          *) echo "Unsupported runner architecture: $(uname -m)" >&2; exit 1 ;;
+        case "$(uname -s)" in
+          Linux) GO_OS="linux" ;;
+          Darwin) GO_OS="darwin" ;;
+          *) echo "Unsupported runner OS: $(uname -s)" >&2; exit 1 ;;
         esac
-        ARCHIVE="go${GO_VERSION}.linux-${GO_ARCH}.tar.gz"
+        case "${GO_OS}/$(uname -m)" in
+          linux/x86_64|linux/amd64) GO_ARCH="amd64"; GO_SHA256="${GO_SHA256_AMD64}" ;;
+          linux/aarch64|linux/arm64) GO_ARCH="arm64"; GO_SHA256="${GO_SHA256_ARM64}" ;;
+          darwin/x86_64|darwin/amd64) GO_ARCH="amd64"; GO_SHA256="${GO_SHA256_DARWIN_AMD64}" ;;
+          darwin/aarch64|darwin/arm64) GO_ARCH="arm64"; GO_SHA256="${GO_SHA256_DARWIN_ARM64}" ;;
+          *) echo "Unsupported runner platform: ${GO_OS}/$(uname -m)" >&2; exit 1 ;;
+        esac
+        ARCHIVE="go${GO_VERSION}.${GO_OS}-${GO_ARCH}.tar.gz"
         INSTALL_DIR="${HOME}/.local/go-${GO_VERSION}"
         TMP_DIR="$(mktemp -d)"
         trap 'rm -rf "${TMP_DIR}"' EXIT
         curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "${TMP_DIR}/${ARCHIVE}" "https://go.dev/dl/${ARCHIVE}"
-        echo "${GO_SHA256}  ${TMP_DIR}/${ARCHIVE}" | sha256sum -c -
+        if command -v sha256sum >/dev/null 2>&1; then
+          echo "${GO_SHA256}  ${TMP_DIR}/${ARCHIVE}" | sha256sum -c -
+        else
+          echo "${GO_SHA256}  ${TMP_DIR}/${ARCHIVE}" | shasum -a 256 -c -
+        fi
         rm -rf "${INSTALL_DIR}"
         mkdir -p "${INSTALL_DIR}"
         tar -xzf "${TMP_DIR}/${ARCHIVE}" -C "${INSTALL_DIR}" --strip-components=1
 
-    - name: Add Go to PATH (Linux)
-      if: runner.os == 'Linux'
+    - name: Add Go to PATH (Linux / macOS)
+      if: runner.os == 'Linux' || runner.os == 'macOS'
       shell: bash
       env:
         GO_VERSION: ${{ inputs.go-version }}
@@ -71,8 +92,8 @@ runs:
         echo "${HOME}/.local/go-${GO_VERSION}/bin" >> "$GITHUB_PATH"
         "${HOME}/.local/go-${GO_VERSION}/bin/go" version
 
-    - name: Verify preinstalled Go 1.24+ toolchain (macOS / Windows)
-      if: runner.os != 'Linux'
+    - name: Verify preinstalled Go 1.24+ toolchain (Windows)
+      if: runner.os == 'Windows'
       shell: bash
       run: |
         set -euo pipefail

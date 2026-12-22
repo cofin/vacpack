@@ -27,8 +27,8 @@ make lint-all      # lint + prek + zizmor
 make type-check    # Strict zuban on src/py/vacpack (3.9) and tools (3.11)
 make test          # Pytest (unit + integration) + go test (skips go when absent)
 make docs          # Build and verify Zensical docs site
-make build-launchers # Cross-compile static native launchers into src/py/vacpack/_launchers
-make build-wheel   # Build wheel and sdist into dist/
-make verify-wheels # Verify wheel metadata, py.typed, and absence of leaks
+make build-launchers # Cross-compile static native launchers, .gz copies, and SHA256SUMS
+make build-wheel   # Build py3-none-any wheel, sdist, and (when launchers exist) 6 platform wheels
+make verify-wheels # Verify wheel and sdist metadata, RECORD, py.typed, and absence of leaks
 make check         # lint + test
 ```

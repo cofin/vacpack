@@ -1,5 +1,10 @@
 # Lifecycle Log
 
+## 2026-12-22
+
+- 2026-12-22 `archive`: smaller-payloads (Reduce vacpack Package and Output Payload Sizes) — 7 task(s) closed; removed from specs/
+- 2026-12-22 `spec`: Created smaller-payloads (Reduce vacpack Package and Output Payload Sizes).
+
 ## 2026-12-20
 
 - 2026-12-20 `review`: Ran 5-reviewer `bb-review` over `54ade0f..5e009ad` (3 critical, 17 unique important, 10 minor groups, and 14 equivalent simplify cuts). Promoted `branding-and-readme-conventions` into `knowledge/` and refreshed bundle hygiene.

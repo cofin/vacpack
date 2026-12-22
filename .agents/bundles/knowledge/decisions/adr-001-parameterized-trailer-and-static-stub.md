@@ -29,8 +29,8 @@ sources:
 # ADR-001: Parameterized VACPCK01 Trailer and Prebuilt Static Go Stub
 
 <!-- truth: start -->
-- One prebuilt static Go stub (`CGO_ENABLED=0`, Go 1.24+ stdlib only) per OS/arch serves any Python app.
-- Launch settings live in a compact UTF-8 JSON block + 4-byte LE length + 48-byte `VACPCK01` trailer behind a byte-identical `.tar.gz` payload.
+- One prebuilt static Go stub (`CGO_ENABLED=0`, Go 1.24+, zero external modules) per OS/arch serves any Python app. Each platform wheel bundles only its host stub plus `SHA256SUMS`, and cross-target stubs download on demand with SHA-256 verification.
+- Launch settings live in a compact UTF-8 JSON block + 4-byte LE length + 48-byte `VACPCK01` trailer behind a byte-identical `.tar.gz` or `.tar.zst` payload.
 - Downstream packagers ship standalone executables without installing Go or Rust locally.
 <!-- truth: end -->
 
@@ -40,9 +40,9 @@ Packaging standalone Python executables typically requires compiling a native la
 
 ## Decision
 
-1. Prebuild one static Go 1.24+ standard-library launcher stub per target OS/architecture (`CGO_ENABLED=0 -trimpath -ldflags="-s -w"`) and ship those stubs inside the vacpack wheel.[^gomod]
-2. Assemble onefile binaries by concatenating `[Go stub][.tar.gz payload][UTF-8 LaunchConfig JSON][uint32 LE config_size][48-byte VACPCK01 trailer]` (`magic + uint64 LE payload_size + 32-byte raw SHA-256`).[^py_trailer][^go_trailer]
-3. Keep the embedded `.tar.gz` byte-identical to the standalone relocatable archive so one staging pipeline serves both distribution formats.[^readme]
+1. Prebuild one static Go 1.24+ launcher stub per target OS/architecture (`CGO_ENABLED=0 -trimpath -buildvcs=false -ldflags="-s -w -buildid="`) with zero external modules. Ship each stub in its own platform-tagged wheel alongside `SHA256SUMS`, provide a binary-free `py3-none-any` fallback wheel and clean sdist (with `src/go/launcher/`), and fetch cross-target stubs on demand from GitHub Releases (preferring `.gz` with dual SHA-256 verification).[^gomod]
+2. Assemble onefile binaries by concatenating `[Go stub][payload][UTF-8 LaunchConfig JSON][uint32 LE config_size][48-byte VACPCK01 trailer]` (`magic + uint64 LE payload_size + 32-byte raw SHA-256`). Decode `LaunchConfig` with a reflection-free RFC 8259 parser (`config_json.go`) instead of `encoding/json`, and select `gzip` or `zstd` (verbatim Go 1.27.4 BSD-3-Clause `internal/zstd`, 8 MiB window limit) from payload magic bytes.[^py_trailer][^go_trailer]
+3. Keep the embedded `.tar.gz` or `.tar.zst` byte-identical to the standalone relocatable archive so one staging pipeline serves both distribution formats.[^readme]
 
 ## Consequences
 
@@ -54,3 +54,5 @@ Packaging standalone Python executables typically requires compiling a native la
 - **Per-app Go/Rust compilation at package time**: Rejected because it forces every downstream CI and developer machine to install and pin a native compiler toolchain.
 - **Compile-time `-ldflags -X` constants**: Rejected because baking `app_name` or `python_module` into the stub prevents reusing one prebuilt stub across applications.
 - **Custom ELF sections for payload embedding**: Rejected because ELF section rewriting complicates pure-Python assembly and breaks direct byte-identical `.tar.gz` appending.
+- **Bundling all 6 stubs in one `py3-none-any` wheel or a companion PyPI package**: Rejected because shipping all 6 stubs inflates every install (~8 MiB compressed / 19 MiB unpacked), while a companion package requires a second PyPI project and Trusted Publisher.
+- **`klauspost/compress/zstd`, `bzip2`, or `GOEXPERIMENT=nojsonv2`**: Rejected because `klauspost` adds an external Go module and ~0.5 to 1.5 MiB, `bzip2` is 8x slower than `zstd` and larger than `zstd -12`, and `GOEXPERIMENT=nojsonv2` is temporary and breaks Go 1.24.

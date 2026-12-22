@@ -27,6 +27,7 @@ _ELF64_SHDR_MIN_SIZE: Final[int] = 64
 _PT_INTERP: Final[int] = 3
 _SHT_DYNAMIC: Final[int] = 6
 _SHT_GNU_VERNEED: Final[int] = 0x6FFFFFFE
+_DT_NEEDED: Final[int] = 1
 _DT_RPATH: Final[int] = 15
 _DT_RUNPATH: Final[int] = 29
 _GLIBC_VERSION_RE: Final[re.Pattern[str]] = re.compile(r"^GLIBC_(\d+)\.(\d+)(?:\.\d+)?$")
@@ -146,8 +147,7 @@ class ElfInspector:
         return None
 
     @classmethod
-    def extract_runpaths(cls, path: Path) -> list[str]:
-        """Return ``DT_RUNPATH`` and ``DT_RPATH`` entries from an ELF64 binary."""
+    def _extract_dynamic_strings(cls, path: Path, tags: frozenset[int]) -> list[str]:
         if not path.is_file():
             return []
         file_size = path.stat().st_size
@@ -157,7 +157,7 @@ class ElfInspector:
             if endian is None:
                 return []
             sections = cls._read_sections(stream, header, endian, file_size)
-            runpaths: list[str] = []
+            values: list[str] = []
             for sh_type, sh_offset, sh_size, sh_link, _ in sections:
                 if sh_type != _SHT_DYNAMIC or sh_link >= len(sections):
                     continue
@@ -170,10 +170,43 @@ class ElfInspector:
                     pos += 16
                     if d_tag == 0:
                         break
-                    if d_tag in {_DT_RPATH, _DT_RUNPATH}:
+                    if d_tag in tags:
                         value = cls._read_c_string(strtab, d_val)
                         if value:
-                            runpaths.extend(part for part in value.split(":") if part)
+                            values.append(value)
+        return values
+
+    @classmethod
+    def has_section_headers(cls, path: Path) -> bool:
+        """Return whether ``path`` is an ELF64 binary with a complete section header table."""
+        if not path.is_file():
+            return False
+        file_size = path.stat().st_size
+        with path.open("rb") as stream:
+            header = stream.read(_ELF64_HEADER_SIZE)
+        endian = cls._detect_endian(header)
+        if endian is None:
+            return False
+        e_shoff: int = struct.unpack_from(f"{endian}Q", header, 40)[0]
+        e_shentsize, e_shnum = struct.unpack_from(f"{endian}HH", header, 58)
+        return bool(
+            e_shoff != 0
+            and e_shentsize >= _ELF64_SHDR_MIN_SIZE
+            and e_shnum > 0
+            and e_shoff + e_shentsize * e_shnum <= file_size
+        )
+
+    @classmethod
+    def extract_needed(cls, path: Path) -> list[str]:
+        """Return ``DT_NEEDED`` shared library entries from an ELF64 binary."""
+        return cls._extract_dynamic_strings(path, frozenset({_DT_NEEDED}))
+
+    @classmethod
+    def extract_runpaths(cls, path: Path) -> list[str]:
+        """Return ``DT_RUNPATH`` and ``DT_RPATH`` entries from an ELF64 binary."""
+        runpaths: list[str] = []
+        for value in cls._extract_dynamic_strings(path, frozenset({_DT_RPATH, _DT_RUNPATH})):
+            runpaths.extend(part for part in value.split(":") if part)
         return runpaths
 
     @classmethod

@@ -81,6 +81,7 @@ def test_prune_skips_locked_cache_and_staging_dirs(tmp_path: Path, monkeypatch: 
 
 def test_default_runtime_base_os_parity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.delenv("DEMO_RUNTIME_HOME", raising=False)
     monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
     monkeypatch.delenv("LOCALAPPDATA", raising=False)

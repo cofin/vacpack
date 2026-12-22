@@ -11,11 +11,14 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Final, Optional, TextIO, cast
 
+from vacpack.bundler import OnefileBundler
 from vacpack.config import (
     AssetConfig,
     BytecodeMode,
+    CompressionMode,
     PackConfig,
     PackResult,
+    PruneMode,
     PythonConfig,
     RuntimeConfig,
     SignConfig,
@@ -27,7 +30,7 @@ from vacpack.exceptions import VacpackError
 from vacpack.packer import Packer
 from vacpack.runtime_cache import RuntimeCache
 from vacpack.signing import ArtifactSigner, SignatureReport
-from vacpack.targets import TargetSpec
+from vacpack.targets import TARGET_SPECS, TargetSpec
 from vacpack.trailer import TrailerCodec, TrailerInfo
 
 __all__ = ("CliApp", "main")
@@ -81,8 +84,29 @@ class CliApp:
             "--python", dest="python_version", default=None, help="Bundled CPython version (for example 3.13 or 3.14t)."
         )
         outputs.add_argument("--output", type=Path, default=None, help="Output standalone executable path.")
-        outputs.add_argument("--archive", type=Path, default=None, help="Output relocatable .tar.gz archive path.")
+        outputs.add_argument(
+            "--archive", type=Path, default=None, help="Output relocatable .tar.gz or .tar.zst archive path."
+        )
         outputs.add_argument("--directory", type=Path, default=None, help="Output unpacked runtime directory path.")
+        outputs.add_argument(
+            "--compression",
+            choices=("gzip", "zstd"),
+            default=None,
+            help="Archive compression format (default: gzip, or zstd for .tar.zst and .tzst archives).",
+        )
+        outputs.add_argument(
+            "--compression-level",
+            type=int,
+            metavar="LEVEL",
+            default=None,
+            help="Archive compression level (1-9 for gzip, 1-19 for zstd).",
+        )
+        outputs.add_argument(
+            "--prune-python",
+            choices=("none", "standard", "minimal"),
+            default=None,
+            help="Trim unused files from staged CPython builds (default: standard).",
+        )
         outputs.add_argument(
             "--tauri-sidecar", action="store_true", help="Format default output filename as a Tauri externalBin."
         )
@@ -177,6 +201,25 @@ class CliApp:
             "--dry-run", action="store_true", help="Preview cache deletions without removing files."
         )
 
+    @staticmethod
+    def _configure_launcher_parser(launcher_cmd: argparse.ArgumentParser) -> None:
+        launcher_cmd.add_argument("action", choices=("status", "fetch"))
+        launcher_cmd.add_argument(
+            "--target",
+            action="append",
+            default=[],
+            help="Target OS/arch alias or triple to fetch (repeatable; defaults to active host).",
+        )
+        launcher_cmd.add_argument(
+            "--all", dest="fetch_all", action="store_true", help="Fetch all 6 supported native launchers."
+        )
+        launcher_cmd.add_argument(
+            "--cache-dir", type=Path, default=None, help="Override the launcher download cache directory."
+        )
+        launcher_cmd.add_argument(
+            "--offline", action="store_true", help="Verify bundled or cached launchers without downloading."
+        )
+
     @classmethod
     def build_parser(cls) -> argparse.ArgumentParser:
         """Construct the top-level ``vacpack`` argument parser."""
@@ -196,7 +239,10 @@ class CliApp:
         )
         verify_cmd.add_argument("binary", type=Path, help="Path to the standalone executable.")
         verify_cmd.add_argument(
-            "--extract-archive", type=Path, default=None, help="Write the embedded .tar.gz archive to this path."
+            "--extract-archive",
+            type=Path,
+            default=None,
+            help="Write the embedded .tar.gz or .tar.zst archive to this path.",
         )
         verify_cmd.add_argument(
             "--check-signature", action="store_true", help="Also verify the native or detached signature."
@@ -222,6 +268,9 @@ class CliApp:
 
         cls._configure_sign_parser(sub.add_parser("sign", help="Sign a standalone executable or release artifact."))
         cls._configure_runtime_parser(sub.add_parser("runtime", help="Inspect or prune extracted runtime caches."))
+        cls._configure_launcher_parser(
+            sub.add_parser("launcher", help="Inspect or pre-fetch pinned native launcher binaries.")
+        )
         return parser
 
     @staticmethod
@@ -280,24 +329,39 @@ class CliApp:
             return str(project_table["name"]).strip()
         return ""
 
+    @staticmethod
+    def _has_explicit_compression(config_path: Path) -> bool:
+        resolved = config_path.resolve()
+        toml_path = resolved / "pyproject.toml" if resolved.is_dir() else resolved
+        if not toml_path.is_file():
+            return False
+        raw = TomlReader.load(toml_path)
+        tool_table = raw.get("tool")
+        vacpack_table = tool_table.get("vacpack") if isinstance(tool_table, Mapping) else None
+        return isinstance(vacpack_table, Mapping) and vacpack_table.get("compression") is not None
+
     @classmethod
-    def _resolve_base_and_project(cls, args: argparse.Namespace) -> tuple[Optional[PackConfig], Optional[Path]]:
+    def _resolve_base_and_project(cls, args: argparse.Namespace) -> tuple[Optional[PackConfig], Optional[Path], bool]:
         if args.config is not None:
-            return PackConfig.from_pyproject(args.config), args.project
+            return PackConfig.from_pyproject(args.config), args.project, cls._has_explicit_compression(args.config)
         if args.project is not None:
             _proj_table, has_vacpack = cls._read_project_toml(args.project)
             if has_vacpack:
-                return PackConfig.from_pyproject(args.project), args.project
-            return None, args.project
+                return (
+                    PackConfig.from_pyproject(args.project),
+                    args.project,
+                    cls._has_explicit_compression(args.project),
+                )
+            return None, args.project, False
         has_any_input = bool(
             args.package or args.wheel or args.requirements or args.bundle_dir or args.python_build or args.python_url
         )
         if not has_any_input and (Path.cwd() / "pyproject.toml").is_file():
             _proj_table, has_vacpack = cls._read_project_toml(Path.cwd())
             if has_vacpack:
-                return PackConfig.from_pyproject(Path.cwd()), None
-            return None, Path.cwd()
-        return None, None
+                return PackConfig.from_pyproject(Path.cwd()), None, cls._has_explicit_compression(Path.cwd())
+            return None, Path.cwd(), False
+        return None, None, False
 
     @staticmethod
     def _resolve_entrypoints(
@@ -327,7 +391,7 @@ class CliApp:
 
     @classmethod
     def _spec_from_pack_args(cls, args: argparse.Namespace) -> PackConfig:
-        base_spec, auto_project = cls._resolve_base_and_project(args)
+        base_spec, auto_project, explicit_compression = cls._resolve_base_and_project(args)
         packages = tuple(args.package) if args.package else (base_spec.packages if base_spec else ())
         project_dir = auto_project if auto_project is not None else (base_spec.project if base_spec else None)
         if args.bundle_dir is not None and args.project is None:
@@ -341,6 +405,7 @@ class CliApp:
         base = base_spec if base_spec is not None else PackConfig(name=name)
         entry_point, module, script, command = cls._resolve_entrypoints(args, base_spec, project_table, packages, name)
 
+        prune = cast("PruneMode", args.prune_python if args.prune_python is not None else base.python.prune)
         py_spec = PythonConfig(
             version=args.python_version or base.python.version,
             path=args.python_build if args.python_build is not None else base.python.path,
@@ -348,6 +413,7 @@ class CliApp:
             sha256=args.python_sha256 if args.python_sha256 is not None else base.python.sha256,
             cache_dir=base.python.cache_dir,
             refresh=base.python.refresh,
+            prune=prune,
         )
         merged_runtimes = cls._parse_runtimes(args.runtime, args.runtime_path) or base.runtimes
         merged_assets = cls._parse_assets(args.assets_cmd, args.assets_mount, base.assets)
@@ -355,6 +421,8 @@ class CliApp:
         bytecode = cast(
             "BytecodeMode", args.compile_bytecode if args.compile_bytecode is not None else base.compile_bytecode
         )
+        compression = cls._resolve_compression_arg(args, base, explicit_compression=explicit_compression)
+        compression_level = args.compression_level if args.compression_level is not None else base.compression_level
         return base.with_overrides(
             name=name,
             entry_point=entry_point,
@@ -382,6 +450,8 @@ class CliApp:
             no_pypi=args.no_pypi or base.no_pypi,
             require_hashes=args.require_hashes or base.require_hashes,
             compile_bytecode=bytecode,
+            compression=compression,
+            compression_level=compression_level,
             wheel_platform=args.wheel_platform if args.wheel_platform is not None else base.wheel_platform,
             max_glibc=max_glibc,
         )
@@ -495,6 +565,47 @@ class CliApp:
                 f"{_ANSI_DIM}({sig_report.details}){_ANSI_RESET}"
             )
 
+    @staticmethod
+    def _resolve_compression_arg(
+        args: argparse.Namespace, base: PackConfig, *, explicit_compression: bool
+    ) -> CompressionMode:
+        if args.compression is not None:
+            return cast("CompressionMode", args.compression)
+        if not explicit_compression and args.archive is not None:
+            return "zstd" if args.archive.name.lower().endswith((".tar.zst", ".tzst")) else "gzip"
+        return base.compression
+
+    @classmethod
+    def _run_launcher(cls, args: argparse.Namespace) -> int:
+        cache_dir: Optional[Path] = args.cache_dir
+        resolved_cache = (cache_dir if cache_dir is not None else OnefileBundler.default_launcher_cache_dir()).resolve()
+        if args.action == "status":
+            if args.target or args.fetch_all or args.offline:
+                msg = "--target, --all, and --offline are only valid with 'vacpack launcher fetch'."
+                raise VacpackError(msg)
+            statuses = OnefileBundler.launcher_status(cache_dir=cache_dir)
+            cls._emit_json({"cache_dir": str(resolved_cache), "launchers": [asdict(item) for item in statuses]})
+            return 0
+
+        if args.fetch_all and args.target:
+            msg = "Pass either --all or --target, not both."
+            raise VacpackError(msg)
+        if args.fetch_all:
+            raw_targets = list(TARGET_SPECS.values())
+        elif args.target:
+            raw_targets = [TargetSpec.resolve(item) for item in args.target]
+        else:
+            raw_targets = [TargetSpec.resolve()]
+        by_filename: dict[str, TargetSpec] = {}
+        for spec in raw_targets:
+            by_filename.setdefault(spec.launcher_filename, spec)
+        for filename in sorted(by_filename):
+            OnefileBundler(by_filename[filename], offline=args.offline, launcher_cache_dir=cache_dir).resolve_launcher()
+        selected = set(by_filename)
+        statuses = [item for item in OnefileBundler.launcher_status(cache_dir=cache_dir) if item.filename in selected]
+        cls._emit_json({"cache_dir": str(resolved_cache), "launchers": [asdict(item) for item in statuses]})
+        return 0
+
     @classmethod
     def _run_verify(cls, args: argparse.Namespace) -> int:
         if not args.check_signature and (args.key or args.certificate_identity or args.certificate_oidc_issuer):
@@ -526,10 +637,9 @@ class CliApp:
             if args.command == "pack":
                 result = Packer(cls._spec_from_pack_args(args)).run()
                 cls._emit_pack_result(result)
-                return 0
-            if args.command == "verify":
+            elif args.command == "verify":
                 return cls._run_verify(args)
-            if args.command == "sign":
+            elif args.command == "sign":
                 target = TargetSpec.resolve(args.target)
                 sign_cfg = SignConfig(
                     mode=cast("SignMode", args.mode),
@@ -542,12 +652,12 @@ class CliApp:
                 )
                 sig_report = ArtifactSigner.sign(args.artifact, target, sign_cfg)
                 cls._emit_json(asdict(sig_report))
-                return 0
-            if args.command == "runtime":
+            elif args.command == "runtime":
                 cache = RuntimeCache(args.name, env_prefix=args.env_prefix)
                 report = cache.inspect() if args.action == "status" else cache.prune(dry_run=args.dry_run)
                 cls._emit_json(asdict(report))
-                return 0
+            elif args.command == "launcher":
+                return cls._run_launcher(args)
         except VacpackError as exc:
             print(f"vacpack error: {exc}", file=sys.stderr)
             return 1

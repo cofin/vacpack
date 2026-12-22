@@ -1,14 +1,32 @@
 """Unit tests for staging archives, checksum verification, glibc checks, and launcher resolution."""
 
+import gzip
+import hashlib
+import io
+import os
+import struct
+import subprocess
+import sys
 import tarfile
+import urllib.error
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from typing import Any
 
 import pytest
 
 from tests.conftest import build_synthetic_elf64_verneed
-from vacpack.bundler import archive_distribution, check_staged_glibc, resolve_launcher_binary, verify_file_sha256
+from vacpack.bundler import (
+    OnefileBundler,
+    archive_distribution,
+    assemble_onefile,
+    check_staged_glibc,
+    resolve_launcher_binary,
+    verify_file_sha256,
+)
 from vacpack.exceptions import VacpackError, VacpackIntegrityError
 from vacpack.targets import resolve_target
+from vacpack.trailer import LaunchConfig
 
 
 def test_archive_distribution_is_deterministic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -97,3 +115,232 @@ def test_archive_distribution_rejects_windows_symlinks_and_preserves_posix_exec_
     (staging / "link").symlink_to(py_bin)
     with pytest.raises(VacpackError, match="Symlinks are not supported when targeting Windows"):
         archive_distribution(staging, tmp_path / "win.tar.gz", root_name="demo", target=resolve_target("windows-x64"))
+
+
+def _install_fake_opener(monkeypatch: pytest.MonkeyPatch, payloads: dict[str, object]) -> list[str]:
+    seen_urls: list[str] = []
+
+    class _FakeOpener:
+        def open(self, req: object, timeout: float = 0) -> io.BytesIO:
+            _ = timeout
+            url = req.full_url if hasattr(req, "full_url") else str(req)
+            seen_urls.append(url)
+            value = payloads[url]
+            if isinstance(value, Exception):
+                raise value
+            assert isinstance(value, bytes)
+            return io.BytesIO(value)
+
+    monkeypatch.setattr("vacpack._download.urllib.request.build_opener", _FakeOpener)
+    return seen_urls
+
+
+def test_resolve_launcher_cache_offline_and_manifest_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    launchers_dir = tmp_path / "launchers"
+    launchers_dir.mkdir()
+    cache_dir = tmp_path / "cache"
+    monkeypatch.setattr("vacpack.bundler._LAUNCHER_DIR", launchers_dir)
+    monkeypatch.setenv("VACPACK_LAUNCHER_BASE_URL", "https://mirror.example/launchers/")
+
+    spec = resolve_target("darwin-arm64")
+    raw = b"macho-launcher-bytes"
+    raw_sha = hashlib.sha256(raw).hexdigest()
+    gz = gzip.compress(raw, compresslevel=9, mtime=0)
+    gz_sha = hashlib.sha256(gz).hexdigest()
+
+    (launchers_dir / "SHA256SUMS").write_text("not-a-valid-line\n", encoding="utf-8")
+    with pytest.raises(VacpackIntegrityError, match="Malformed launcher manifest"):
+        OnefileBundler.load_launcher_manifest()
+
+    (launchers_dir / "SHA256SUMS").write_text(f"{raw_sha}  {spec.launcher_filename}\n", encoding="utf-8")
+    with pytest.raises(VacpackError, match=r"No prebuilt launcher found.*make build-launchers"):
+        resolve_launcher_binary(resolve_target("windows-x64"), cache_dir=cache_dir)
+
+    with pytest.raises(VacpackError, match=r"Offline mode is enabled.*vacpack launcher fetch.*--custom-launcher"):
+        resolve_launcher_binary(spec, offline=True, cache_dir=cache_dir)
+
+    (launchers_dir / "SHA256SUMS").write_text(
+        f"{raw_sha}  {spec.launcher_filename}\n{gz_sha}  {spec.launcher_filename}.gz\n", encoding="utf-8"
+    )
+    cache_dir.mkdir()
+    (cache_dir / spec.launcher_filename).write_bytes(b"corrupt-cache")
+    status_before = {item.filename: item for item in OnefileBundler.launcher_status(cache_dir=cache_dir)}
+    assert len(status_before) == 6
+    assert status_before[spec.launcher_filename].status == "missing"
+    assert (cache_dir / spec.launcher_filename).is_file()
+
+    with pytest.raises(VacpackError, match="Offline mode is enabled"):
+        resolve_launcher_binary(spec, offline=True, cache_dir=cache_dir)
+    assert (cache_dir / spec.launcher_filename).read_bytes() == b"corrupt-cache"
+
+    seen = _install_fake_opener(monkeypatch, {f"https://mirror.example/launchers/{spec.launcher_filename}.gz": gz})
+    resolved = resolve_launcher_binary(spec, cache_dir=cache_dir)
+    assert resolved == (cache_dir / spec.launcher_filename).resolve()
+    assert resolved.read_bytes() == raw
+    assert seen == [f"https://mirror.example/launchers/{spec.launcher_filename}.gz"]
+    assert [p.name for p in cache_dir.iterdir()] == [spec.launcher_filename]
+    if sys.platform != "win32":
+        assert os.access(resolved, os.X_OK)
+
+    assert resolve_launcher_binary(spec, offline=True, cache_dir=cache_dir) == resolved
+    assert len(seen) == 1
+
+    bundled_spec = resolve_target("linux-x64")
+    bundled_file = launchers_dir / bundled_spec.launcher_filename
+    bundled_file.write_bytes(b"bundled-linux")
+    assert resolve_launcher_binary(bundled_spec, offline=True, cache_dir=cache_dir) == bundled_file
+
+    status_after = {item.filename: item for item in OnefileBundler.launcher_status(cache_dir=cache_dir)}
+    assert status_after[bundled_spec.launcher_filename].status == "bundled"
+    assert status_after[spec.launcher_filename].status == "cached"
+    assert status_after["vacpack-launcher-windows-amd64.exe"].status == "missing"
+
+
+def test_resolve_launcher_raw_fallback_integrity_and_url_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    launchers_dir = tmp_path / "launchers"
+    launchers_dir.mkdir()
+    cache_dir = tmp_path / "cache"
+    monkeypatch.setattr("vacpack.bundler._LAUNCHER_DIR", launchers_dir)
+    monkeypatch.setenv("VACPACK_LAUNCHER_BASE_URL", "https://mirror.example/v1")
+
+    spec = resolve_target("windows-x64")
+    raw = b"MZ-launcher"
+    raw_sha = hashlib.sha256(raw).hexdigest()
+    (launchers_dir / "SHA256SUMS").write_text(f"{raw_sha}  {spec.launcher_filename}\n", encoding="utf-8")
+    seen = _install_fake_opener(monkeypatch, {f"https://mirror.example/v1/{spec.launcher_filename}": raw})
+    assert resolve_launcher_binary(spec, cache_dir=cache_dir).read_bytes() == raw
+    assert seen == [f"https://mirror.example/v1/{spec.launcher_filename}"]
+
+    bad_raw_gz = gzip.compress(b"different-binary", mtime=0)
+    bad_raw_gz_sha = hashlib.sha256(bad_raw_gz).hexdigest()
+    (launchers_dir / "SHA256SUMS").write_text(
+        f"{raw_sha}  {spec.launcher_filename}\n{bad_raw_gz_sha}  {spec.launcher_filename}.gz\n", encoding="utf-8"
+    )
+    bad_cache = tmp_path / "bad-cache"
+    _install_fake_opener(monkeypatch, {f"https://mirror.example/v1/{spec.launcher_filename}.gz": bad_raw_gz})
+    with pytest.raises(VacpackIntegrityError, match="SHA-256 mismatch"):
+        resolve_launcher_binary(spec, cache_dir=bad_cache)
+    assert list(bad_cache.iterdir()) == []
+
+    _install_fake_opener(monkeypatch, {f"https://mirror.example/v1/{spec.launcher_filename}.gz": b"wrong-gz"})
+    with pytest.raises(VacpackIntegrityError, match="SHA-256 mismatch"):
+        resolve_launcher_binary(spec, cache_dir=bad_cache)
+
+    corrupt_deflate = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03\xff\xff\xff\xff"
+    corrupt_sha = hashlib.sha256(corrupt_deflate).hexdigest()
+    (launchers_dir / "SHA256SUMS").write_text(
+        f"{raw_sha}  {spec.launcher_filename}\n{corrupt_sha}  {spec.launcher_filename}.gz\n", encoding="utf-8"
+    )
+    _install_fake_opener(monkeypatch, {f"https://mirror.example/v1/{spec.launcher_filename}.gz": corrupt_deflate})
+    with pytest.raises(VacpackIntegrityError, match="Failed to decompress"):
+        resolve_launcher_binary(spec, cache_dir=bad_cache)
+
+    _install_fake_opener(
+        monkeypatch,
+        {f"https://mirror.example/v1/{spec.launcher_filename}.gz": urllib.error.URLError("connection refused")},
+    )
+    with pytest.raises(VacpackError, match=r"Failed to download .*connection refused"):
+        resolve_launcher_binary(spec, cache_dir=bad_cache)
+
+
+def test_archive_distribution_passes_explicit_gzip_level(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    (staging / "hello.txt").write_text("hello", encoding="utf-8")
+
+    real_gzip = gzip.GzipFile
+    seen_levels: list[object] = []
+
+    def _recording_gzip(*args: Any, **kwargs: Any) -> gzip.GzipFile:
+        seen_levels.append(kwargs.get("compresslevel"))
+        return real_gzip(*args, **kwargs)
+
+    monkeypatch.setattr("vacpack.bundler.gzip.GzipFile", _recording_gzip)
+    archive_distribution(staging, tmp_path / "default.tar.gz")
+    archive_distribution(staging, tmp_path / "fast.tar.gz", compression="gzip", compression_level=3)
+    assert seen_levels == [9, 3]
+
+
+def test_archive_distribution_zstd_module_and_cli_fallback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    (staging / "hello.txt").write_text("hello", encoding="utf-8")
+
+    seen_options: list[dict[object, object]] = []
+
+    class _FakeZstdModule(ModuleType):
+        CompressionParameter = SimpleNamespace(compression_level="lvl", checksum_flag="chk")
+
+        @staticmethod
+        def open(path: Path, mode: str, *, options: dict[object, object]) -> Any:
+            seen_options.append(options)
+            return Path(path).open(mode)
+
+    fake_zstd = _FakeZstdModule("backports.zstd")
+    monkeypatch.setitem(sys.modules, "compression.zstd", None)
+    monkeypatch.setitem(sys.modules, "backports.zstd", fake_zstd)
+    out_mod, _ = archive_distribution(staging, tmp_path / "mod.tar.zst", compression="zstd")
+    assert out_mod.is_file()
+    assert seen_options == [{"lvl": 19, "chk": 1}]
+
+    monkeypatch.setitem(sys.modules, "backports.zstd", None)
+    recorded_cmds: list[list[str]] = []
+
+    def _fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        assert kwargs.get("timeout") == 600.0
+        recorded_cmds.append(cmd)
+        Path(cmd[cmd.index("-o") + 1]).write_bytes(b"\x28\xb5\x2f\xfd\x20\x00")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr("vacpack.bundler.shutil.which", lambda name: "/usr/bin/zstd" if name == "zstd" else None)
+    monkeypatch.setattr("vacpack.bundler.subprocess.run", _fake_run)
+    out_cli, _ = archive_distribution(staging, tmp_path / "cli.tar.zst", compression="zstd", compression_level=12)
+    assert out_cli.is_file()
+    assert recorded_cmds[0][:7] == ["/usr/bin/zstd", "-12", "-T1", "--check", "-q", "-f", "-o"]
+
+    monkeypatch.setattr("vacpack.bundler.shutil.which", lambda _name: None)
+    with pytest.raises(VacpackError, match=r"vacpack\[zstd\]"):
+        archive_distribution(staging, tmp_path / "none.tar.zst", compression="zstd")
+
+
+@pytest.mark.parametrize(
+    ("payload", "should_fail"),
+    [
+        (b"\x28\xb5\x2f\xfd\x00" + bytes([13 << 3]) + b"\x01\x00\x00", False),
+        (b"\x28\xb5\x2f\xfd\x00" + bytes([(13 << 3) | 1]) + b"\x01\x00\x00", True),
+        (b"\x28\xb5\x2f\xfd\x00" + bytes([14 << 3]) + b"\x01\x00\x00", True),
+        (b"\x28\xb5\x2f\xfd\x20\x00\x01\x00\x00", False),
+        (b"\x28\xb5\x2f\xfd\xa0" + struct.pack("<I", 8 * 1024 * 1024) + b"\x01\x00\x00", False),
+        (b"\x28\xb5\x2f\xfd\xa0" + struct.pack("<I", 8 * 1024 * 1024 + 1) + b"\x01\x00\x00", True),
+        (b"\x28\xb5\x2f\xfd\xa2\x34\x12" + struct.pack("<I", 9 * 1024 * 1024), True),
+        (b"\x28\xb5\x2f\xfd\xa0\x00", True),
+        (
+            b"\x50\x2a\x4d\x18"
+            + struct.pack("<I", 2)
+            + b"ok"
+            + b"\x28\xb5\x2f\xfd\x00"
+            + bytes([(13 << 3) | 1])
+            + b"\x01\x00\x00",
+            True,
+        ),
+        (b"\x50\x2a\x4d\x18" + struct.pack("<I", 0), True),
+        (b"\x50\x2a\x4d\x18" + struct.pack("<I", 0) + b"NOPE", True),
+        (b"\x28\xb5\x2f\xfd\x00", True),
+    ],
+)
+def test_assemble_validates_zstd_window_limit(tmp_path: Path, payload: bytes, *, should_fail: bool) -> None:
+    archive = tmp_path / "payload.tar.zst"
+    archive.write_bytes(payload)
+    launcher = tmp_path / "launcher"
+    launcher.write_bytes(b"\x7fELF-FAKE")
+    cfg = LaunchConfig(app_name="demo", python_module="demo")
+    if should_fail:
+        with pytest.raises(VacpackError, match=r"8 MiB|Truncated zstd|Missing zstd|Invalid zstd"):
+            assemble_onefile(archive, tmp_path / "out", cfg, launcher_path=launcher, target="linux-x64")
+    else:
+        out, _ = assemble_onefile(archive, tmp_path / "out", cfg, launcher_path=launcher, target="linux-x64")
+        assert out.is_file()

@@ -14,8 +14,9 @@ description: "Use when implementing or modifying the static Go launcher, contain
 
 ## Scope
 
-- `src/go/launcher/{go.mod,main.go,lock_unix.go,lock_windows.go,platform_unix.go,platform_windows.go,tar_extract.go,trailer_format.go}`
-- `src/go/launcher/{main_test.go,lock_test.go,tar_extract_test.go,trailer_format_test.go}`
+- `src/go/launcher/{go.mod,main.go,config_json.go,lock_unix.go,lock_windows.go,platform_unix.go,platform_windows.go,tar_extract.go,trailer_format.go}`
+- `src/go/launcher/internal/zstd/` (verbatim Go 1.27.4 BSD-3-Clause decoder, `LICENSE`, `README.md`)
+- `src/go/launcher/{main_test.go,config_json_test.go,lock_test.go,tar_extract_test.go,trailer_format_test.go}`
 
 ## References
 

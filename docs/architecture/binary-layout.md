@@ -1,10 +1,10 @@
 # Binary Layout (`VACPCK01`)
 
-A `vacpack` single-file executable stores a relocatable `.tar.gz` archive, a compact JSON `LaunchConfig`, a 4-byte little-endian config length, and a 48-byte `VACPCK01` trailer inside each OS executable format.
+A `vacpack` single-file executable stores a relocatable `.tar.gz` or `.tar.zst` archive, a compact JSON `LaunchConfig`, a 4-byte little-endian config length, and a 48-byte `VACPCK01` trailer inside each OS executable format.
 
 ```mermaid
 flowchart LR
-    Launcher["Native Launcher (ELF / Mach-O / PE)"] --> Payload["Payload (.tar.gz)"]
+    Launcher["Native Launcher (ELF / Mach-O / PE)"] --> Payload["Payload (.tar.gz or .tar.zst)"]
     Payload --> Config["LaunchConfig JSON (<= 64 KiB)"]
     Config --> Len["config_size (uint32 LE, 4 B)"]
     Len --> Trailer["VACPCK01 Trailer (48 B: magic + size + SHA-256)"]
@@ -23,3 +23,4 @@ flowchart LR
 3. Read `config_size` (`uint32 LE`) at `trailer_end - 52`; reject `0`, values above `65536`, or values exceeding available bytes.
 4. Decode the UTF-8 `LaunchConfig` JSON (`app_name`, `entry_point`, `python_module`, `python_script`, `exec_relpath`, `python_minor`, `env_prefix`, `python_relpath`, `extension_subdir`, `working_dir`, `python_path`, `path_prepend`, and `env`).
 5. Check `payload_size > 0` and `payload_size <= config_start`. Hash `[config_start - payload_size, config_start)` and compare with the 32-byte SHA-256 digest in the trailer.
+6. Select the payload decoder from the leading magic bytes (`0x1f 0x8b` for gzip, or `0x28 0xb5 0x2f 0xfd` and skippable frames `0x50..0x5f 0x2a 0x4d 0x18` for zstd). The 48-byte `VACPCK01` trailer and `LaunchConfig` wire format stay identical for both codecs.

@@ -1,5 +1,7 @@
 """Unit tests for the lazy Hatchling builder extension."""
 
+import importlib.util
+import shutil
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -100,3 +102,19 @@ def test_hatch_builders_build_onefile_and_archive(tmp_path: Path, monkeypatch: p
     bad_builder = names["onefile"](str(tmp_path), {"bogus_vacpack_key": True})
     with pytest.raises(VacpackError, match="bogus_vacpack_key"):
         bad_builder.get_version_api()["standard"](str(dist_dir))
+
+    has_zstd = (
+        (
+            importlib.util.find_spec("compression") is not None
+            and importlib.util.find_spec("compression.zstd") is not None
+        )
+        or (
+            importlib.util.find_spec("backports") is not None and importlib.util.find_spec("backports.zstd") is not None
+        )
+        or shutil.which("zstd") is not None
+    )
+    if has_zstd:
+        zstd_builder = names["vacpack"](str(tmp_path), {"compression": "zstd", "compression_level": 3})
+        zstd_out = Path(zstd_builder.get_version_api()["archive"](str(dist_dir)))
+        assert zstd_out.is_file()
+        assert zstd_out.name == "hatch-demo-x86_64-unknown-linux-gnu.tar.zst"

@@ -41,8 +41,9 @@ sources:
 # Launcher & Trailer Architecture
 
 <!-- truth: start -->
-- Framing: Linux ELF appends `[.tar.gz][JSON][u32][48B VACPCK01]` at EOF; macOS Mach-O embeds it inside `LC_SEGMENT_64(__VACPACK)`/`section_64(__payload)` before `__LINKEDIT` with ad-hoc or Developer ID `LC_CODE_SIGNATURE`; Windows PE32+ appends it before the Authenticode Certificate Table (`DataDirectory[4]`).
-- Both Python `TrailerCodec` and Go `locateTrailerBounds` probe PE `DataDirectory[4]` with `pad` in `0..7` checking both zero padding bytes and `VACPCK01` magic so digests ending in `0x00` are preserved.
+- Framing: Linux ELF appends `[payload][JSON][u32][48B VACPCK01]` (`.tar.gz` or `.tar.zst`) at EOF; macOS Mach-O embeds it inside `LC_SEGMENT_64(__VACPACK)`/`section_64(__payload)` before `__LINKEDIT` with ad-hoc or Developer ID `LC_CODE_SIGNATURE`; Windows PE32+ appends it before the Authenticode Certificate Table (`DataDirectory[4]`).
+- Both Python `TrailerCodec` and Go `locateTrailerBounds` parse Mach-O 64-bit and PE32+ headers directly (no `debug/macho` or `debug/pe` in Go) and probe PE `DataDirectory[4]` with `pad` in `0..7` checking both zero padding bytes and `VACPCK01` magic so digests ending in `0x00` are preserved.
+- Go decodes `LaunchConfig` JSON with reflection-free `config_json.go` (no `encoding/json`) and selects gzip or zstd (verbatim Go 1.27.4 `internal/zstd`, 8 MiB window cap) from payload magic bytes over a 64 KiB buffered reader.
 - Extraction uses exclusive locking (`flock` on Unix, Win32 `LockFileEx` on Windows), SHA-256 verification, atomic staging rename (with Defender retry on Windows), and `os.OpenRoot` confinement.
 - Warm starts stat `.complete` and the target executable before `exec` (Unix `syscall.Exec`, Windows Job Object child exec).
 <!-- truth: end -->

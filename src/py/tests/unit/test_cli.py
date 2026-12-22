@@ -1,6 +1,8 @@
 """Unit tests for the vacpack CLI, module entrypoint, metadata, and clean-break exceptions."""
 
+import hashlib
 import importlib.resources
+import io
 import json
 import subprocess
 import sys
@@ -11,7 +13,9 @@ import pytest
 import vacpack
 from vacpack import __metadata__
 from vacpack.cli import CliApp, main
+from vacpack.exceptions import VacpackError
 from vacpack.signing import SignatureReport
+from vacpack.targets import TARGET_SPECS
 from vacpack.trailer import verify_onefile_trailer
 
 
@@ -320,3 +324,105 @@ def test_cli_tty_formatting_warnings_no_color_and_json_flag(
     assert main(["verify", str(binary_out)]) == 0
     no_color_payload = json.loads(capsys.readouterr().out)
     assert no_color_payload["config"]["app_name"] == "tty-demo"
+
+
+def test_cli_pack_compression_and_prune_flags(tmp_path: Path) -> None:
+    args = CliApp.build_parser().parse_args([
+        "pack",
+        "--name",
+        "demo",
+        "--module",
+        "demo",
+        "--compression",
+        "zstd",
+        "--compression-level",
+        "12",
+        "--prune-python",
+        "minimal",
+    ])
+    cfg = CliApp._spec_from_pack_args(args)
+    assert cfg.compression == "zstd"
+    assert cfg.compression_level == 12
+    assert cfg.python.prune == "minimal"
+
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / "pyproject.toml").write_text(
+        '[project]\nname = "demo"\n[tool.vacpack]\nmodule = "demo"\n', encoding="utf-8"
+    )
+    inferred_args = CliApp.build_parser().parse_args([
+        "pack",
+        "--config",
+        str(proj),
+        "--archive",
+        str(tmp_path / "demo.tar.zst"),
+    ])
+    assert CliApp._spec_from_pack_args(inferred_args).compression == "zstd"
+
+    (proj / "pyproject.toml").write_text(
+        '[project]\nname = "demo"\n[tool.vacpack]\nmodule = "demo"\narchive = "dist/demo.tar.zst"\n', encoding="utf-8"
+    )
+    gz_override_args = CliApp.build_parser().parse_args([
+        "pack",
+        "--config",
+        str(proj),
+        "--archive",
+        str(tmp_path / "demo.tar.gz"),
+    ])
+    assert CliApp._spec_from_pack_args(gz_override_args).compression == "gzip"
+
+    (proj / "pyproject.toml").write_text(
+        '[project]\nname = "demo"\n[tool.vacpack]\nmodule = "demo"\ncompression = "gzip"\n', encoding="utf-8"
+    )
+    with pytest.raises(VacpackError, match="conflicts with compression"):
+        CliApp._spec_from_pack_args(inferred_args)
+
+
+def test_cli_launcher_status_and_fetch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    launchers_dir = tmp_path / "launchers"
+    launchers_dir.mkdir()
+    cache_dir = tmp_path / "cache"
+    filenames = sorted({spec.launcher_filename for spec in TARGET_SPECS.values()})
+    payloads = {name: f"stub-{name}".encode() for name in filenames}
+    manifest = "".join(f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in payloads.items())
+    (launchers_dir / "SHA256SUMS").write_text(manifest, encoding="utf-8")
+    (launchers_dir / "vacpack-launcher-linux-amd64").write_bytes(payloads["vacpack-launcher-linux-amd64"])
+
+    class _FakeOpener:
+        def open(self, req: object, timeout: float = 0) -> io.BytesIO:
+            _ = timeout
+            url = req.full_url if hasattr(req, "full_url") else str(req)
+            return io.BytesIO(payloads[url.rsplit("/", 1)[-1]])
+
+    monkeypatch.setattr("vacpack.bundler._LAUNCHER_DIR", launchers_dir)
+    monkeypatch.setattr("vacpack._download.urllib.request.build_opener", _FakeOpener)
+    monkeypatch.setenv("VACPACK_LAUNCHER_BASE_URL", "https://mirror.example/rel")
+
+    assert main(["launcher", "status", "--cache-dir", str(cache_dir)]) == 0
+    status = json.loads(capsys.readouterr().out)
+    by_name = {item["filename"]: item["status"] for item in status["launchers"]}
+    assert len(by_name) == 6
+    assert by_name["vacpack-launcher-linux-amd64"] == "bundled"
+    assert by_name["vacpack-launcher-darwin-arm64"] == "missing"
+
+    assert main(["launcher", "status", "--all"]) == 1
+    assert "only valid with" in capsys.readouterr().err
+
+    assert main(["launcher", "fetch", "--all", "--target", "linux-x64"]) == 1
+    assert "not both" in capsys.readouterr().err
+
+    assert main(["launcher", "fetch", "--target", "darwin-arm64", "--offline", "--cache-dir", str(cache_dir)]) == 1
+    assert "Offline mode is enabled" in capsys.readouterr().err
+
+    assert main(["launcher", "fetch", "--target", "darwin-arm64", "--cache-dir", str(cache_dir)]) == 0
+    fetched = json.loads(capsys.readouterr().out)
+    assert [(item["filename"], item["status"]) for item in fetched["launchers"]] == [
+        ("vacpack-launcher-darwin-arm64", "cached")
+    ]
+
+    assert main(["launcher", "fetch", "--all", "--cache-dir", str(cache_dir)]) == 0
+    all_fetched = json.loads(capsys.readouterr().out)
+    assert len(all_fetched["launchers"]) == 6
+    assert all(item["status"] in {"bundled", "cached"} for item in all_fetched["launchers"])

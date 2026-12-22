@@ -49,6 +49,22 @@ Expected output:
 /path/to/dist/myapp <64-hex-sha256>
 ```
 
+## Compression and Runtime Pruning
+
+Reduce executable size with `--compression` and `--prune-python` on `vacpack pack`:
+
+```bash
+vacpack pack --project . --compression zstd --prune-python minimal --output dist/myapp
+```
+
+- `none`: Keeps the full staged CPython distribution untouched.
+- `standard` (default): Removes preinstalled `pip` and `ensurepip`, C headers, `config-*`, `pkgconfig`, static `libpython*.a`, Windows `libs/`, IDLE, `turtledemo`, stdlib tests, `_test*` modules, man pages, `__pycache__`, and nested `vacpack` launcher binaries (except when `name` is `vacpack`). Preinstalled `pip` is removed before `uv pip install`, so explicit `pip` dependencies remain. Headers are removed after installation so source builds still compile.
+- `minimal`: Applies `standard`, then removes `tkinter`, `turtle.py`, Tcl/Tk (keeping Windows `zlib1.dll`), and `share/terminfo`. On Linux, it also removes `python/lib/libpython*.so*` after plugin `after_stage` hooks when every staged ELF has readable section headers and none lists `libpython` in `DT_NEEDED`.
+
+Pruning runs only when `vacpack` stages Python. Caller-supplied `bundle_dir` inputs stay untouched. Keep `standard` if your app uses `tkinter`, runs `curses` in containers without host terminfo, or loads `libpython` through `dlopen`.
+
+For offline cross-target builds, run `vacpack launcher fetch --target <target>` ahead of time or pass `--custom-launcher`.
+
 ## Native Container & Signing Notes
 
 - **Linux (ELF)**: Payload and `VACPCK01` trailer sit at EOF. Do not run `strip` or `objcopy` on the assembled executable. Sign with detached `cosign` or `gpg` signatures using `vacpack sign`.

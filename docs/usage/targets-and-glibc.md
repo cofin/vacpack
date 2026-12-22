@@ -8,8 +8,8 @@
 | `aarch64-unknown-linux-gnu` | `linux-arm64`, `linux-aarch64` | Linux / aarch64 | ELF64 `EM_AARCH64`, `GLIBC <= 2.28`, rejects musl interpreter |
 | `x86_64-unknown-linux-musl` | `linux-x64-musl`, `linux-x86_64-musl` | Linux / x86_64 | ELF64 `EM_X86_64`, musl interpreter, rejects `GLIBC_*` symbols |
 | `aarch64-unknown-linux-musl` | `linux-arm64-musl`, `linux-aarch64-musl` | Linux / aarch64 | ELF64 `EM_AARCH64`, musl interpreter, rejects `GLIBC_*` symbols |
-| `x86_64-apple-darwin` | `macos-x64`, `macos-x86_64`, `darwin-x64` | macOS / x86_64 | Mach-O `x86_64`, `min_macos <= 10.15`, relocatable dylibs |
-| `aarch64-apple-darwin` | `macos-arm64`, `macos-aarch64`, `darwin-arm64` | macOS / arm64 | Mach-O `arm64`, `min_macos <= 11.0`, relocatable dylibs |
+| `x86_64-apple-darwin` | `macos-x64`, `macos-x86_64`, `darwin-x64` | macOS / x86_64 | Mach-O `x86_64`, `min_macos <= 13.0`, relocatable dylibs |
+| `aarch64-apple-darwin` | `macos-arm64`, `macos-aarch64`, `darwin-arm64` | macOS / arm64 | Mach-O `arm64`, `min_macos <= 13.0`, relocatable dylibs |
 | `x86_64-pc-windows-msvc` | `windows-x64`, `windows-amd64`, `windows-x86_64` | Windows / x86_64 | PE32+ `AMD64` (`0x8664`) |
 | `aarch64-pc-windows-msvc` | `windows-arm64`, `windows-aarch64` | Windows / arm64 | PE32+ `ARM64` (`0xAA64`) |
 
@@ -18,8 +18,9 @@
 Before archiving, `CompatibilityChecker` (and `verify_staged_compat(staging_dir, target)`) inspects every staged binary in pure Python without external tools:
 
 - **Linux ELF**: Checks ELF64 machine type and `RUNPATH`/`RPATH` leaks for `/Users/`, `/home/`, `/opt/homebrew/`, and `/usr/local/Cellar/`. On `gnu` targets, checks `SHT_GNU_VERNEED` `GLIBC` versions against `max_glibc` (default `(2, 28)`) and rejects binaries with a `musl` interpreter. On `musl` targets, rejects non-musl interpreters and ELF64 shared objects carrying `GLIBC_*` symbols.
-- **macOS Mach-O**: Checks each architecture in thin and fat binaries, minimum macOS deployment target (`LC_BUILD_VERSION` or `LC_VERSION_MIN_MACOSX`), and dylib paths starting with `/Users/`, `/home/`, `/opt/homebrew/`, or `/usr/local/Cellar/`.
+- **macOS Mach-O**: Checks each architecture in thin and fat binaries, minimum macOS deployment target (`LC_BUILD_VERSION` or `LC_VERSION_MIN_MACOSX`), and dylib paths starting with `/Users/`, `/home/`, `/opt/homebrew/`, or `/usr/local/Cellar/`. The `13.0` target floor matches the Go 1.27 launcher's `LC_BUILD_VERSION` header. Relocatable archives that do not use the launcher can still run on older macOS versions when their Python runtime and wheels target a lower version.
 - **Windows PE**: Checks PE32+ machine type (`AMD64` or `ARM64`).
+- **Bundled launcher templates**: Skips `.exe` stubs inside `distlib` and `setuptools`, and skips all files under `/vacpack/_launchers/` so packing `vacpack` itself or keeping `prune = "none"` does not trigger cross-platform errors.
 
 ## Per-Project & Per-Target Overrides
 

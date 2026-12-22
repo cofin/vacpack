@@ -6,6 +6,37 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
+### Added
+
+- Publish six platform-tagged wheels (each containing only its host launcher and `SHA256SUMS`), a binary-free `py3-none-any` fallback wheel, and a clean source distribution carrying `src/go/launcher/` without compiled binaries.
+- Add pinned on-demand cross-target launcher resolution in `OnefileBundler.resolve_launcher` and `resolve_launcher_binary`, plus `OnefileBundler.load_launcher_manifest`, `OnefileBundler.launcher_status`, `LauncherStatus`, `VACPACK_LAUNCHER_BASE_URL`, and `vacpack launcher {status,fetch}`.
+- Add `zstd` archive compression and extraction (`CompressionMode`, `PackConfig.compression`, `PackConfig.compression_level`, `PackConfig.resolve_compression`, `--compression`, `--compression-level`, and optional `vacpack[zstd]` extra using `backports.zstd` on Python 3.10 to 3.13). Both `OnefileBundler.assemble` and the Go launcher enforce an 8 MiB `zstd` window limit (including single-segment `Frame_Content_Size`).
+- Add staged CPython runtime pruning (`PruneMode`, `PythonConfig.prune`, `--prune-python` with `none`, `standard`, and `minimal`) through `DistributionStager.prune_preinstalled_pip`, `DistributionStager.prune_python`, and `DistributionStager.prune_unused_libpython`.
+- Add `ElfInspector.extract_needed` and `ElfInspector.has_section_headers` for `DT_NEEDED` inspection on Linux ELF64 binaries.
+- Add `tools/scripts/build_wheels.py` (`manifest` and `stamp`), `verify_sdist`, `verify_distribution_set`, and `--require-full-set` in `tools/scripts/verify_wheels.py`.
+
+### Changed
+
+- **Breaking**: Offline cross-target builds now require a pre-warmed cache (`vacpack launcher fetch`) or `--custom-launcher`. Native host builds continue to work offline from the platform wheel.
+- **Breaking**: Raise `TargetSpec.min_macos_version` and macOS wheel tags to `13.0` (`macosx_13_0_x86_64`, `macosx_13_0_arm64`) to match Go 1.27's `LC_BUILD_VERSION` header.
+- Default `PythonConfig.prune` to `standard` for staged Python builds while leaving caller-supplied `bundle_dir` inputs untouched.
+- Shrink the static Go launcher by replacing `encoding/json`, `debug/macho`, and `debug/pe` with direct `encoding/binary` header parsing and a reflection-free RFC 8259 `LaunchConfig` decoder, vendor Go 1.27.4's BSD-3-Clause `src/internal/zstd` decoder verbatim under `src/go/launcher/internal/zstd/`, and set the PEP 639 `license` expression to `MIT AND BSD-3-Clause`.
+- Build launchers with `-trimpath -buildvcs=false -ldflags="-s -w -buildid="` and emit reproducible `.gz` copies alongside `SHA256SUMS`.
+- Default the Hatch `archive` target in `HatchBuildRunner.run` to `.tar.zst` when `compression = "zstd"`.
+- Resolve the target launcher in `Packer.run` before staging Python when producing an executable.
+
+### Fixed
+
+- Pass an explicit `compresslevel` (default `9`) to `gzip.GzipFile` in `OnefileBundler.archive` so Python 3.15 matches Python 3.9 to 3.14.
+- Copy caller-supplied `bundle_dir` inputs before compiling bytecode in `Packer` so `compile_bytecode` never mutates `bundle_dir` in place.
+- Skip all files under `/vacpack/_launchers/` in `CompatibilityChecker.verify_staged` across ELF, Mach-O, and PE targets.
+- Detect `zstd` tar payloads by leading magic bytes in `ArchiveExtractor.extract` and support `backports.zstd` before falling back to the `zstd` CLI.
+- Convert `urllib.error.URLError` failures in `ArchiveExtractor.download_verified` and launcher downloads into `VacpackError`.
+- Pass `--no-cache` during `tools/scripts/check_release.py` `--find-links` smoke installs so rebuilt wheels at the same version are never served from cache.
+- Normalize symlink targets with `as_posix()` in `ArchiveExtractor` when checking extracted symlinks on Windows, and install SHA-256-pinned Go 1.27.5 on macOS runners in `.github/actions/setup-go/action.yml`.
+
 ## [0.1.1] - 2026-12-20
 
 ### Fixed

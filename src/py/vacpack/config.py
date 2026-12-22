@@ -15,8 +15,10 @@ from vacpack.trailer import ENTRY_POINT_RE, validate_rel_posix
 __all__ = (
     "AssetConfig",
     "BytecodeMode",
+    "CompressionMode",
     "PackConfig",
     "PackResult",
+    "PruneMode",
     "PythonConfig",
     "RuntimeConfig",
     "SignConfig",
@@ -31,6 +33,13 @@ __all__ = (
 
 SignMode = Literal["auto", "adhoc", "sign", "none"]
 BytecodeMode = Literal["none", "checked-hash", "unchecked-hash"]
+CompressionMode = Literal["gzip", "zstd"]
+PruneMode = Literal["none", "standard", "minimal"]
+
+_VALID_PRUNE_MODES: Final[frozenset[str]] = frozenset({"none", "standard", "minimal"})
+_COMPRESSION_BOUNDS: Final[dict[str, tuple[int, int, int]]] = {"gzip": (1, 9, 9), "zstd": (1, 19, 19)}
+_GZIP_ARCHIVE_SUFFIXES: Final[tuple[str, ...]] = (".tar.gz", ".tgz")
+_ZSTD_ARCHIVE_SUFFIXES: Final[tuple[str, ...]] = (".tar.zst", ".tzst")
 
 _SAFE_BASENAME_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _WINDOWS_RESERVED_NAMES: Final[frozenset[str]] = frozenset({
@@ -149,7 +158,15 @@ class TargetOverride:
 class PythonConfig:
     """Base Python distribution selection for staging."""
 
-    _VALID_KEYS: ClassVar[frozenset[str]] = frozenset({"cache_dir", "path", "refresh", "sha256", "url", "version"})
+    _VALID_KEYS: ClassVar[frozenset[str]] = frozenset({
+        "cache_dir",
+        "path",
+        "prune",
+        "refresh",
+        "sha256",
+        "url",
+        "version",
+    })
 
     version: str = "3.13"
     path: Optional[Path] = None
@@ -157,11 +174,16 @@ class PythonConfig:
     sha256: Optional[str] = None
     cache_dir: Optional[Path] = None
     refresh: bool = False
+    prune: PruneMode = "standard"
 
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any], *, base_dir: Path) -> "PythonConfig":
         """Construct a ``PythonConfig`` from ``[tool.vacpack.python]``."""
         _check_keys(data, cls._VALID_KEYS, "[tool.vacpack.python]")
+        prune = str(data.get("prune", "standard"))
+        if prune not in _VALID_PRUNE_MODES:
+            msg = f"Invalid python.prune value: {prune!r} (expected 'none', 'standard', or 'minimal')"
+            raise VacpackError(msg)
         return cls(
             version=str(data.get("version", "3.13")),
             path=_resolve_opt_path(data.get("path"), base_dir),
@@ -169,6 +191,7 @@ class PythonConfig:
             sha256=str(data["sha256"]) if data.get("sha256") else None,
             cache_dir=_resolve_opt_path(data.get("cache_dir"), base_dir),
             refresh=bool(data.get("refresh", False)),
+            prune=cast("PruneMode", prune),
         )
 
 
@@ -312,6 +335,8 @@ class PackConfig:
         "bundle_dir",
         "command",
         "compile_bytecode",
+        "compression",
+        "compression_level",
         "custom_launcher",
         "directory",
         "discover_plugins",
@@ -384,6 +409,8 @@ class PackConfig:
     wheel_platform: Optional[str] = None
     max_glibc: Optional[tuple[int, int]] = None
     target_overrides: tuple[tuple[str, TargetOverride], ...] = ()
+    compression: CompressionMode = "gzip"
+    compression_level: Optional[int] = None
 
     @property
     def effective_no_pypi(self) -> bool:
@@ -505,6 +532,8 @@ class PackConfig:
         extra_env = cls._parse_extra_env(data.get("extra_env", {}))
         wheels_dir = cls._parse_wheels_dir(data.get("wheels_dir"), base_dir)
         max_glibc = parse_glibc_version(data["max_glibc"]) if data.get("max_glibc") is not None else None
+        archive_path = _resolve_opt_path(data.get("archive"), base_dir)
+        compression, compression_level = cls._parse_compression(data, archive_path)
 
         return cls(
             name=name,
@@ -520,7 +549,7 @@ class PackConfig:
             assets=asset_spec,
             runtimes=runtimes,
             directory=_resolve_opt_path(data.get("directory"), base_dir),
-            archive=_resolve_opt_path(data.get("archive"), base_dir),
+            archive=archive_path,
             output=_resolve_opt_path(data.get("output"), base_dir),
             custom_launcher=_resolve_opt_path(data.get("custom_launcher"), base_dir),
             env_prefix=str(data.get("env_prefix", "")),
@@ -545,6 +574,8 @@ class PackConfig:
             wheel_platform=str(data["wheel_platform"]) if data.get("wheel_platform") else None,
             max_glibc=max_glibc,
             target_overrides=target_overrides,
+            compression=compression,
+            compression_level=compression_level,
         ).validated()
 
     @classmethod
@@ -608,6 +639,7 @@ class PackConfig:
         if self.require_hashes and self.requirements is None:
             msg = "require_hashes requires a hash-pinned requirements file"
             raise VacpackError(msg)
+        self._validate_compression_and_prune()
         self._validate_relative_paths()
         if self.tauri_sidecar:
             _validate_tauri_basename(self.name)
@@ -630,6 +662,53 @@ class PackConfig:
     def sidecar_filename(self, target: TargetSpec) -> str:
         """Return the Tauri ``externalBin`` sidecar filename for ``self.name`` and ``target``."""
         return format_tauri_sidecar_name(self.name, target)
+
+    @staticmethod
+    def resolve_compression(compression: object, compression_level: object = None) -> tuple[CompressionMode, int]:
+        """Validate ``compression`` and ``compression_level`` and return ``(mode, effective_level)``."""
+        if not isinstance(compression, str) or compression not in _COMPRESSION_BOUNDS:
+            msg = f"Invalid compression value: {compression!r} (expected 'gzip' or 'zstd')"
+            raise VacpackError(msg)
+        min_level, max_level, default_level = _COMPRESSION_BOUNDS[compression]
+        if compression_level is None:
+            return cast("CompressionMode", compression), default_level
+        if isinstance(compression_level, bool) or not isinstance(compression_level, int):
+            msg = f"Invalid compression_level value: {compression_level!r} (expected an integer)"
+            raise VacpackError(msg)
+        if not min_level <= compression_level <= max_level:
+            msg = f"Invalid compression_level {compression_level} for {compression} (expected {min_level}..{max_level})"
+            raise VacpackError(msg)
+        return cast("CompressionMode", compression), compression_level
+
+    @staticmethod
+    def _parse_compression(
+        data: Mapping[str, Any], archive_path: Optional[Path]
+    ) -> tuple[CompressionMode, Optional[int]]:
+        raw_compression = data.get("compression")
+        if raw_compression is None:
+            is_zstd = archive_path is not None and archive_path.name.lower().endswith(_ZSTD_ARCHIVE_SUFFIXES)
+            mode_obj: object = "zstd" if is_zstd else "gzip"
+        else:
+            mode_obj = raw_compression
+        raw_level = data.get("compression_level")
+        mode, _ = PackConfig.resolve_compression(mode_obj, raw_level)
+        return mode, cast("Optional[int]", raw_level)
+
+    def _validate_compression_and_prune(self) -> None:
+        prune_obj: object = self.python.prune
+        if not isinstance(prune_obj, str) or prune_obj not in _VALID_PRUNE_MODES:
+            msg = f"Invalid python.prune value: {prune_obj!r} (expected 'none', 'standard', or 'minimal')"
+            raise VacpackError(msg)
+        mode, _ = self.resolve_compression(self.compression, self.compression_level)
+        if self.archive is None:
+            return
+        lower_name = self.archive.name.lower()
+        if mode == "zstd" and lower_name.endswith(_GZIP_ARCHIVE_SUFFIXES):
+            msg = f"Archive path {self.archive.name!r} uses a gzip suffix, which conflicts with compression='zstd'"
+            raise VacpackError(msg)
+        if mode == "gzip" and lower_name.endswith(_ZSTD_ARCHIVE_SUFFIXES):
+            msg = f"Archive path {self.archive.name!r} uses a zstd suffix, which conflicts with compression='gzip'"
+            raise VacpackError(msg)
 
     def _validate_relative_paths(self) -> None:
         validate_rel_posix(self.script, "script")

@@ -102,7 +102,8 @@ class HatchBuildRunner:
         out_dir.mkdir(parents=True, exist_ok=True)
 
         if version == "archive":
-            archive_dest = spec.archive or (out_dir / f"{spec.name}-{target.target_triple}.tar.gz")
+            suffix = ".tar.zst" if spec.compression == "zstd" else ".tar.gz"
+            archive_dest = spec.archive or (out_dir / f"{spec.name}-{target.target_triple}{suffix}")
             result = pack(spec.with_overrides(archive=archive_dest, output=None))
             return str(result.archive_path or archive_dest)
 

@@ -244,13 +244,13 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .venv
-          key: venv-test-${{ runner.os }}-py3.13-${{ hashFiles('pyproject.toml', 'uv.lock') }}
+          key: venv-test-zstd-${{ runner.os }}-py3.13-${{ hashFiles('pyproject.toml', 'uv.lock') }}
           restore-keys: |
-            venv-test-${{ runner.os }}-py3.13-
+            venv-test-zstd-${{ runner.os }}-py3.13-
 
       - name: Install test dependencies
         if: steps.venv-cache.outputs.cache-hit != 'true'
-        run: uv sync --frozen --no-default-groups --group test
+        run: uv sync --frozen --no-default-groups --group test --extra zstd
 
       - name: Run Python 3.13 unit tests
         run: uv run --no-sync pytest src/py/tests/unit -q --tb=short
@@ -268,7 +268,7 @@ jobs:
           for pair in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
             os="${pair%/*}"
             arch="${pair#*/}"
-            CGO_ENABLED=0 GOOS="${os}" GOARCH="${arch}" go build -trimpath -ldflags="-s -w" -o /dev/null .
+            CGO_ENABLED=0 GOOS="${os}" GOARCH="${arch}" go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o /dev/null .
           done
 
       - name: Run Linux integration roundtrip tests
@@ -346,9 +346,10 @@ jobs:
       - name: Set up Python
         run: uv python install 3.13
 
-      - name: Build static native launchers and run release smoke
+      - name: Build static native launchers, wheels, and run release smoke
         run: |
-          make build-launchers
+          make build
+          uv run --no-project --python 3.13 python tools/scripts/verify_wheels.py --require-launchers --require-full-set dist/*
           uv run --no-project --python 3.13 python -m tools.scripts.check_release --require-launchers
 
   ci-required:

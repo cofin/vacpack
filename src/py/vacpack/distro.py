@@ -1,7 +1,6 @@
 """Base Python distribution staging, confined archive extraction, and ``uv`` wheel installation."""
 
 import contextlib
-import hashlib
 import importlib
 import os
 import shutil
@@ -10,14 +9,15 @@ import subprocess
 import tarfile
 import tempfile
 import urllib.parse
-import urllib.request
 import zipfile
 from pathlib import Path
+from types import ModuleType
 from typing import Final, Optional
-from urllib.request import Request
 
+from vacpack._download import download_verified as _download_verified
 from vacpack.bundler import OnefileBundler
-from vacpack.config import BytecodeMode, PackConfig, PythonConfig
+from vacpack.config import BytecodeMode, PackConfig, PruneMode, PythonConfig
+from vacpack.elf import ElfInspector
 from vacpack.exceptions import VacpackError, VacpackIntegrityError
 from vacpack.runtime_cache import RuntimeCache
 from vacpack.targets import PBS_RELEASE_TAG, ArtifactPin, TargetSpec
@@ -36,9 +36,24 @@ __all__ = (
 
 PBS_SUPPORTED_VERSIONS: Final[tuple[str, ...]] = ("3.11", "3.12", "3.13", "3.14", "3.14t", "3.15", "3.15t")
 _PBS_BASE_URL: Final[str] = f"https://github.com/astral-sh/python-build-standalone/releases/download/{PBS_RELEASE_TAG}"
-_DOWNLOAD_CHUNK_SIZE: Final[int] = 1024 * 1024
 _MAX_SYMLINK_HOPS: Final[int] = 40
 _DEFAULT_TOOL_TIMEOUT_SECS: Final[float] = 600.0
+_ZSTD_MAGIC: Final[bytes] = b"\x28\xb5\x2f\xfd"
+_ZSTD_SKIPPABLE_MIN: Final[int] = 0x50
+_ZSTD_SKIPPABLE_MAX: Final[int] = 0x5F
+_ZSTD_SKIPPABLE_TAIL: Final[bytes] = b"\x2a\x4d\x18"
+_ZSTD_MAGIC_LEN: Final[int] = 4
+_MINIMAL_POSIX_LIB_GLOBS: Final[tuple[str, ...]] = ("tcl*", "tk*", "Tix*", "itcl*", "thread*", "libtcl*", "libtk*")
+_MINIMAL_WINDOWS_DLL_GLOBS: Final[tuple[str, ...]] = ("tcl*.dll", "tk*.dll", "tix*.dll")
+_POSIX_PIP_SCRIPT_GLOBS: Final[tuple[str, ...]] = ("pip", "pip3", "pip3.*")
+_WINDOWS_PIP_SCRIPT_GLOBS: Final[tuple[str, ...]] = (
+    "pip.exe",
+    "pip3.exe",
+    "pip3.*.exe",
+    "pip-script.py",
+    "pip3-script.py",
+    "pip3.*-script.py",
+)
 
 _PBS_FULL_VERSIONS: Final[dict[str, tuple[str, str]]] = {
     "3.11": ("3.11.15", ""),
@@ -171,7 +186,7 @@ class ArchiveExtractor:
 
     @staticmethod
     def _read_safe_symlink(path: Path) -> list[str]:
-        link_target = str(path.readlink())
+        link_target = path.readlink().as_posix()
         if (
             not link_target
             or link_target.startswith("/")
@@ -285,11 +300,22 @@ class ArchiveExtractor:
             cls._cleanup_created_entries(created_entries)
             raise
 
+    @staticmethod
+    def _is_zstd_magic(header: bytes) -> bool:
+        if len(header) < _ZSTD_MAGIC_LEN:
+            return False
+        if header[:_ZSTD_MAGIC_LEN] == _ZSTD_MAGIC:
+            return True
+        return _ZSTD_SKIPPABLE_MIN <= header[0] <= _ZSTD_SKIPPABLE_MAX and header[1:4] == _ZSTD_SKIPPABLE_TAIL
+
     @classmethod
     def _extract_tar_zst_via_cli(cls, archive_path: Path, dest_root: Path) -> None:
         zstd_bin = shutil.which("zstd")
         if zstd_bin is None:
-            msg = "Extracting .tar.zst on Python <3.14 requires the 'zstd' CLI on PATH."
+            msg = (
+                "Extracting .tar.zst on Python <3.14 requires the optional 'vacpack[zstd]' extra "
+                "(Python 3.10-3.13) or the 'zstd' CLI on PATH."
+            )
             raise VacpackError(msg)
         with tempfile.TemporaryDirectory(prefix="vacpack-zst-") as tmp:
             raw_tar = Path(tmp) / "archive.tar"
@@ -310,17 +336,24 @@ class ArchiveExtractor:
             with tarfile.open(raw_tar, "r:") as tar:
                 cls._extract_tar(tar, dest_root)
 
+    @staticmethod
+    def _load_zstd_module() -> Optional[ModuleType]:
+        with contextlib.suppress(ModuleNotFoundError):
+            return importlib.import_module("compression.zstd")
+        with contextlib.suppress(ModuleNotFoundError):
+            return importlib.import_module("backports.zstd")
+        return None
+
     @classmethod
     def _extract_tar_zst(cls, archive_path: Path, dest_root: Path) -> None:
-        try:
-            zstd_mod = importlib.import_module("compression.zstd")
-        except ModuleNotFoundError:
+        zstd_mod = cls._load_zstd_module()
+        if zstd_mod is None:
             cls._extract_tar_zst_via_cli(archive_path, dest_root)
             return
         created_entries: list[Path] = []
         created_symlinks: list[Path] = []
         try:
-            with zstd_mod.open(archive_path, "rb") as stream, tarfile.open(fileobj=stream, mode="r|*") as tar:
+            with zstd_mod.open(archive_path, "rb") as stream, tarfile.open(fileobj=stream, mode="r|") as tar:
                 for member in tar:
                     sym = cls._write_tar_member(tar, member, dest_root, created_entries)
                     if sym is not None:
@@ -363,8 +396,13 @@ class ArchiveExtractor:
         elif lower_name.endswith((".tar.zst", ".tzst")):
             cls._extract_tar_zst(archive_path, dest_root)
         elif lower_name.endswith((".tar.gz", ".tgz", ".tar")):
-            with tarfile.open(archive_path, "r:*") as tar:
-                cls._extract_tar(tar, dest_root)
+            with archive_path.open("rb") as stream:
+                magic = stream.read(_ZSTD_MAGIC_LEN)
+            if cls._is_zstd_magic(magic):
+                cls._extract_tar_zst(archive_path, dest_root)
+            else:
+                with tarfile.open(archive_path, "r:*") as tar:
+                    cls._extract_tar(tar, dest_root)
         else:
             msg = f"Unsupported archive format: {archive_path.name}"
             raise VacpackError(msg)
@@ -380,52 +418,9 @@ class ArchiveExtractor:
         offline_hint: str = "Pre-populate the download cache or pass --python-build / python.path.",
     ) -> Path:
         """Download ``url`` into ``destination`` atomically and verify its SHA-256 digest."""
-        parsed = urllib.parse.urlparse(url)
-        if parsed.scheme not in {"https", "http"}:
-            msg = f"Unsupported download URL scheme {parsed.scheme!r} for {url}"
-            raise VacpackError(msg)
-        dest = destination.resolve()
-        if dest.is_file() and not refresh:
-            try:
-                OnefileBundler.verify_sha256(dest, expected_sha256)
-            except VacpackIntegrityError:
-                dest.unlink()
-            else:
-                return dest
-
-        if offline:
-            msg = f"Offline mode is enabled, but verified archive is not cached at {dest}. {offline_hint}"
-            raise VacpackError(msg)
-
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        opener = urllib.request.build_opener()
-        req = Request(url, headers={"User-Agent": "vacpack"})
-        hasher = hashlib.sha256()
-        with tempfile.NamedTemporaryFile(
-            dir=str(dest.parent), prefix=f".{dest.name}.", suffix=".tmp", delete=False
-        ) as sink:
-            tmp_path = Path(sink.name)
-            try:
-                with opener.open(req, timeout=120) as response:
-                    while chunk := response.read(_DOWNLOAD_CHUNK_SIZE):
-                        sink.write(chunk)
-                        hasher.update(chunk)
-            except BaseException:
-                sink.close()
-                tmp_path.unlink(missing_ok=True)
-                raise
-        digest = hasher.hexdigest()
-        expected = expected_sha256.strip().lower()
-        if digest != expected:
-            tmp_path.unlink(missing_ok=True)
-            msg = f"SHA-256 mismatch for {url}: expected {expected}, got {digest}"
-            raise VacpackIntegrityError(msg)
-        try:
-            tmp_path.replace(dest)
-        except BaseException:
-            tmp_path.unlink(missing_ok=True)
-            raise
-        return dest
+        return _download_verified(
+            url, destination, expected_sha256, refresh=refresh, offline=offline, offline_hint=offline_hint
+        )
 
 
 class DistributionStager:
@@ -548,6 +543,124 @@ class DistributionStager:
             raise VacpackError(msg)
         site_packages = cls.find_site_packages(python_dest, target, spec.version)
         return python_dest, site_packages
+
+    @staticmethod
+    def _remove_path(path: Path) -> None:
+        if path.is_symlink():
+            path.unlink(missing_ok=True)
+        elif path.is_dir():
+            shutil.rmtree(path)
+        elif path.exists():
+            path.unlink(missing_ok=True)
+
+    @classmethod
+    def _remove_glob(cls, directory: Path, pattern: str) -> None:
+        if not directory.is_dir():
+            return
+        for match in sorted(directory.glob(pattern)):
+            cls._remove_path(match)
+
+    @classmethod
+    def prune_preinstalled_pip(cls, python_root: Path, site_packages: Path, target: TargetSpec) -> None:
+        """Remove preinstalled ``pip`` and its launcher scripts before installing project dependencies."""
+        cls._remove_path(site_packages / "pip")
+        cls._remove_glob(site_packages, "pip-*.dist-info")
+        scripts_dir = python_root / ("Scripts" if target.os_name == "windows" else "bin")
+        patterns = _WINDOWS_PIP_SCRIPT_GLOBS if target.os_name == "windows" else _POSIX_PIP_SCRIPT_GLOBS
+        for pattern in patterns:
+            cls._remove_glob(scripts_dir, pattern)
+
+    @classmethod
+    def prune_python(
+        cls,
+        python_root: Path,
+        site_packages: Path,
+        target: TargetSpec,
+        *,
+        mode: PruneMode,
+        keep_vacpack_launchers: bool = False,
+    ) -> None:
+        """Trim unused developer, test, and optional GUI files from a staged CPython distribution."""
+        if mode == "none":
+            return
+        stdlib = site_packages.parent
+        direct_paths = [
+            python_root / "include",
+            python_root / "share" / "man",
+            python_root / "lib" / "pkgconfig",
+            python_root / "libs",
+            stdlib / "test",
+            stdlib / "idlelib",
+            stdlib / "turtledemo",
+            stdlib / "ensurepip",
+            stdlib / "lib2to3" / "tests",
+        ]
+        glob_targets: list[tuple[Path, str]] = [
+            (python_root / "lib", "libpython*.a"),
+            (stdlib, "config-*"),
+            (stdlib / "lib-dynload", "_test*"),
+            (stdlib / "lib-dynload", "_xxtestfuzz*"),
+            (python_root / "DLLs", "_test*"),
+            (python_root / "DLLs", "_xxtestfuzz*"),
+        ]
+        if target.os_name == "windows":
+            glob_targets.append((python_root / "Scripts", "idle*"))
+        else:
+            glob_targets.extend([(python_root / "bin", "idle*"), (python_root / "bin", "python*-config")])
+        if not keep_vacpack_launchers:
+            glob_targets.append((site_packages / "vacpack" / "_launchers", "vacpack-launcher-*"))
+
+        if mode == "minimal":
+            direct_paths.extend([stdlib / "tkinter", stdlib / "turtle.py", python_root / "share" / "terminfo"])
+            if target.os_name == "windows":
+                direct_paths.extend([python_root / "tcl", python_root / "DLLs" / "_tkinter.pyd"])
+                glob_targets.extend((python_root / "DLLs", pattern) for pattern in _MINIMAL_WINDOWS_DLL_GLOBS)
+            else:
+                glob_targets.append((stdlib / "lib-dynload", "_tkinter*"))
+                glob_targets.extend((python_root / "lib", pattern) for pattern in _MINIMAL_POSIX_LIB_GLOBS)
+
+        for entry in direct_paths:
+            cls._remove_path(entry)
+        for directory, pattern in glob_targets:
+            cls._remove_glob(directory, pattern)
+        for cache_dir in sorted(python_root.rglob("__pycache__")):
+            cls._remove_path(cache_dir)
+
+    @staticmethod
+    def _elf_requires_libpython(path: Path) -> bool:
+        if ElfInspector.extract_machine(path) is None:
+            return False
+        if not ElfInspector.has_section_headers(path):
+            return True
+        return any(needed.rsplit("/", 1)[-1].startswith("libpython") for needed in ElfInspector.extract_needed(path))
+
+    @classmethod
+    def prune_unused_libpython(cls, staging_dir: Path, python_root: Path, target: TargetSpec) -> None:
+        """Remove ``python/lib/libpython*.so*`` on Linux when no staged ELF binary links against it."""
+        lib_dir = python_root / "lib"
+        if target.os_name != "linux" or not lib_dir.is_dir():
+            return
+        candidates = sorted(p for p in lib_dir.glob("libpython*.so*") if p.exists() or p.is_symlink())
+        python_exe = staging_dir / target.python_relpath
+        if (
+            not candidates
+            or not ElfInspector.has_section_headers(python_exe)
+            or cls._elf_requires_libpython(python_exe)
+        ):
+            return
+        resolved_lib = lib_dir.resolve()
+        resolved_candidates = {p.resolve() for p in candidates if p.exists()}
+        for path in sorted(staging_dir.rglob("*")):
+            if path.is_symlink() or not path.is_file():
+                continue
+            resolved_path = path.resolve()
+            is_libpython = resolved_path in resolved_candidates or (
+                resolved_path.parent == resolved_lib and resolved_path.name.startswith("libpython")
+            )
+            if not is_libpython and cls._elf_requires_libpython(path):
+                return
+        for candidate in candidates:
+            cls._remove_path(candidate)
 
     @staticmethod
     def _validate_wheel_target_compatibility(wheel_path: Path, target: TargetSpec) -> None:
