@@ -439,9 +439,7 @@ class Packer:
             python_path = DistributionStager.download_python(
                 spec.python, target, offline=spec.offline, cache_dir=python_cache
             )
-            dep_result = DistributionStager.download_dependencies(
-                target, spec, uv_platform=effective_wheel_platform, cache_dir=spec.cache_dir
-            )
+            dep_result = DistributionStager.download_dependencies(target, spec, uv_platform=effective_wheel_platform)
             installer = dep_result.installer
             lockfile = dep_result.lockfile
             wheels_dir = dep_result.wheels_dir

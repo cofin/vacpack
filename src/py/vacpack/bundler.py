@@ -19,12 +19,12 @@ from types import ModuleType
 from typing import Final, Literal, Optional, Union
 
 from vacpack.__metadata__ import __version__
-from vacpack._download import DownloadNotFoundError, download_verified, replace_verified
+from vacpack._download import download_verified, replace_verified
 from vacpack._download import sha256_bytes as _sha256_bytes
 from vacpack._download import verify_sha256 as _verify_sha256
 from vacpack.config import CompressionMode, PackConfig
 from vacpack.elf import ElfInspector
-from vacpack.exceptions import VacpackError, VacpackIntegrityError
+from vacpack.exceptions import DownloadNotFoundError, VacpackError, VacpackIntegrityError
 from vacpack.macho import MachOBinary
 from vacpack.pe import PEBinary
 from vacpack.runtime_cache import RuntimeCache

@@ -85,6 +85,7 @@ class CliApp:
         )
         inputs.add_argument("--name", default=None, help="Application name (defaults to project or package name).")
         if not include_entrypoints:
+            cmd.set_defaults(entry_point=None, module=None, script=None, exec_command=None)
             return
         inputs.add_argument(
             "--entry-point",
@@ -124,7 +125,7 @@ class CliApp:
             help="Local folder of .whl files (repeatable; skips PyPI when paired with --offline).",
         )
         offline.add_argument(
-            "--no-pypi", action="store_true", help="Skip PyPI and use wheels only from --wheels-dir or cache."
+            "--no-pypi", action="store_true", help="Skip PyPI and use --wheels-dir (plus the pip wheel cache for pip)."
         )
         offline.add_argument("--index-url", metavar="URL", default=None, help="Custom package index URL.")
         offline.add_argument(
@@ -172,6 +173,9 @@ class CliApp:
             help="Choose which tool builds your wheel (default: auto).",
         )
         if not include_pack_only:
+            cmd.set_defaults(
+                bundle_dir=None, compile_bytecode=None, env_prefix=None, sign_mode=None, skip_compat_check=False
+            )
             return
         advanced.add_argument("--bundle-dir", type=Path, default=None, help="Pre-assembled runtime folder to pack.")
         advanced.add_argument(
@@ -290,6 +294,17 @@ class CliApp:
         )
 
         cls._add_advanced_args(dl_cmd, include_pack_only=False)
+        dl_cmd.set_defaults(
+            output=None,
+            archive=None,
+            directory=None,
+            compression=None,
+            compression_level=None,
+            python_size=None,
+            tauri_sidecar=False,
+            assets_cmd=(),
+            assets_mount=(),
+        )
 
     @staticmethod
     def _configure_sign_parser(sign_cmd: argparse.ArgumentParser) -> None:
@@ -399,7 +414,7 @@ class CliApp:
         return tuple(specs.values())
 
     @staticmethod
-    def _parse_assets(cmds: list[str], mounts: list[str], base: Optional[AssetConfig]) -> Optional[AssetConfig]:
+    def _parse_assets(cmds: Sequence[str], mounts: Sequence[str], base: Optional[AssetConfig]) -> Optional[AssetConfig]:
         if not cmds and not mounts:
             return base
         parsed_cmds = tuple(tuple(shlex.split(cmd)) for cmd in cmds)
@@ -441,79 +456,58 @@ class CliApp:
         return ""
 
     @staticmethod
-    def _has_explicit_compression(config_path: Path) -> bool:
+    def _load_pyproject(config_path: Path, *, for_download: bool) -> tuple[PackConfig, bool]:
         resolved = config_path.resolve()
         toml_path = resolved / "pyproject.toml" if resolved.is_dir() else resolved
         if not toml_path.is_file():
-            return False
+            return PackConfig.from_pyproject(config_path), False
         raw = TomlReader.load(toml_path)
         tool_table = raw.get("tool")
         vacpack_table = tool_table.get("vacpack") if isinstance(tool_table, Mapping) else None
-        return isinstance(vacpack_table, Mapping) and vacpack_table.get("compression") is not None
-
-    @staticmethod
-    def _load_pyproject(config_path: Path, *, for_download: bool) -> PackConfig:
-        if not for_download:
-            return PackConfig.from_pyproject(config_path)
-        resolved = config_path.resolve()
-        toml_path = resolved / "pyproject.toml" if resolved.is_dir() else resolved
-        if not toml_path.is_file():
-            return PackConfig.from_pyproject(config_path)
-        raw = TomlReader.load(toml_path)
+        explicit_compression = isinstance(vacpack_table, Mapping) and vacpack_table.get("compression") is not None
+        if not for_download or (vacpack_table is not None and not isinstance(vacpack_table, Mapping)):
+            return PackConfig.from_pyproject(config_path), explicit_compression
+        table: Mapping[str, Any] = vacpack_table if isinstance(vacpack_table, Mapping) else {}
         project_table = PackConfig.extract_project_table(raw)
-        tool_table = raw.get("tool")
-        vacpack_table = tool_table.get("vacpack") if isinstance(tool_table, Mapping) else None
-        if not isinstance(vacpack_table, Mapping):
-            return PackConfig.from_pyproject(config_path)
         overrides: dict[str, object] = {}
-        name = str(vacpack_table.get("name") or project_table.get("name") or "").strip()
+        name = str(table.get("name") or project_table.get("name") or "").strip()
         if not name:
             name = "download"
             overrides["name"] = name
-        has_ep = any(vacpack_table.get(key) for key in ("entry_point", "module", "script", "command"))
+        has_ep = any(table.get(key) for key in ("entry_point", "module", "script", "command"))
         if not has_ep and not PackConfig.infer_project_entry_point(project_table, name):
             overrides["module"] = "download"
-        return PackConfig.from_pyproject(config_path, overrides=overrides or None)
+        return PackConfig.from_pyproject(config_path, overrides=overrides or None), explicit_compression
 
     @classmethod
     def _resolve_base_and_project(
         cls, args: argparse.Namespace, *, for_download: bool = False
     ) -> tuple[Optional[PackConfig], Optional[Path], bool]:
         if args.config is not None:
-            return (
-                cls._load_pyproject(args.config, for_download=for_download),
-                args.project,
-                cls._has_explicit_compression(args.config),
-            )
+            cfg, explicit = cls._load_pyproject(args.config, for_download=for_download)
+            return cfg, args.project, explicit
         if args.project is not None:
             _proj_table, has_vacpack = cls._read_project_toml(args.project)
             if has_vacpack:
-                return (
-                    cls._load_pyproject(args.project, for_download=for_download),
-                    args.project,
-                    cls._has_explicit_compression(args.project),
-                )
+                cfg, explicit = cls._load_pyproject(args.project, for_download=for_download)
+                return cfg, args.project, explicit
             return None, args.project, False
-        bundle_dir = getattr(args, "bundle_dir", None)
         has_cli_entrypoint = any(
-            getattr(args, key, None) is not None for key in ("entry_point", "module", "script", "exec_command")
+            val is not None for val in (args.entry_point, args.module, args.script, args.exec_command)
         )
-        has_cli_identity = bool(args.name and has_cli_entrypoint)
+        has_cli_identity = bool(args.name and (has_cli_entrypoint or for_download))
         has_any_input = bool(
             args.package
             or args.wheel
             or args.requirements
-            or bundle_dir
+            or args.bundle_dir
             or ((args.lockfile or args.python_build or args.python_url) and has_cli_identity)
         )
         if not has_any_input and (Path.cwd() / "pyproject.toml").is_file():
             _proj_table, has_vacpack = cls._read_project_toml(Path.cwd())
             if has_vacpack:
-                return (
-                    cls._load_pyproject(Path.cwd(), for_download=for_download),
-                    None,
-                    cls._has_explicit_compression(Path.cwd()),
-                )
+                cfg, explicit = cls._load_pyproject(Path.cwd(), for_download=for_download)
+                return cfg, None, explicit
             return None, Path.cwd(), False
         return None, None, False
 
@@ -525,15 +519,11 @@ class CliApp:
         packages: Sequence[str],
         name: str,
     ) -> tuple[str, str, str, str]:
-        cli_ep = getattr(args, "entry_point", None)
-        cli_mod = getattr(args, "module", None)
-        cli_script = getattr(args, "script", None)
-        cli_cmd = getattr(args, "exec_command", None)
-        if any(val is not None for val in (cli_ep, cli_mod, cli_script, cli_cmd)):
-            entry_point = cli_ep or ""
-            module = cli_mod or ""
-            script = cli_script or ""
-            command = cli_cmd or ""
+        if any(val is not None for val in (args.entry_point, args.module, args.script, args.exec_command)):
+            entry_point = args.entry_point or ""
+            module = args.module or ""
+            script = args.script or ""
+            command = args.exec_command or ""
         else:
             entry_point = base_spec.entry_point if base_spec else ""
             module = base_spec.module if base_spec else ""
@@ -555,13 +545,9 @@ class CliApp:
         if args.extra and args.all_extras:
             msg = "extras cannot be combined with all_extras"
             raise VacpackError(msg)
-        if args.extra:
+        if args.extra or args.all_extras:
             extras: tuple[str, ...] = tuple(args.extra)
-            all_extras = False
-            overrides = tuple((k, replace(ov, extras=None)) for k, ov in overrides)
-        elif args.all_extras:
-            extras = ()
-            all_extras = True
+            all_extras = bool(args.all_extras)
             overrides = tuple((k, replace(ov, extras=None)) for k, ov in overrides)
         elif clear_for_bundle:
             extras = ()
@@ -595,7 +581,7 @@ class CliApp:
     @classmethod
     def _spec_from_pack_args(cls, args: argparse.Namespace, *, for_download: bool = False) -> PackConfig:
         base_spec, auto_project, explicit_compression = cls._resolve_base_and_project(args, for_download=for_download)
-        bundle_arg: Optional[Path] = getattr(args, "bundle_dir", None)
+        bundle_arg: Optional[Path] = args.bundle_dir
         clear_for_bundle = bundle_arg is not None and args.project is None
         base_packages = () if clear_for_bundle or base_spec is None else base_spec.packages
         packages = tuple(args.package) if args.package else base_packages
@@ -621,8 +607,7 @@ class CliApp:
             if base_spec is None
             else base.python.version
         )
-        raw_size = getattr(args, "python_size", None)
-        py_size = cast("PythonSize", raw_size if raw_size is not None else base.python.size)
+        py_size = cast("PythonSize", args.python_size if args.python_size is not None else base.python.size)
         py_spec = PythonConfig(
             version=args.python_version or default_py,
             path=args.python_build
@@ -639,7 +624,7 @@ class CliApp:
         )
         if args.min_macos:
             overrides = tuple((k, replace(ov, min_macos_version=None)) for k, ov in overrides)
-        sign_cfg, overrides = cls._apply_sign_mode(getattr(args, "sign_mode", None), base.sign, overrides)
+        sign_cfg, overrides = cls._apply_sign_mode(args.sign_mode, base.sign, overrides)
         if args.lockfile is not None:
             lockfile: Optional[Path] = args.lockfile
         elif args.no_lock or clear_for_bundle:
@@ -648,17 +633,8 @@ class CliApp:
             lockfile = base.lockfile
         no_lock = args.no_lock or (base.no_lock and args.lockfile is None)
         merged_runtimes = cls._parse_runtimes(args.runtime, args.runtime_path) or base.runtimes
-        merged_assets = cls._parse_assets(
-            getattr(args, "assets_cmd", []), getattr(args, "assets_mount", []), base.assets
-        )
+        merged_assets = cls._parse_assets(args.assets_cmd, args.assets_mount, base.assets)
         raw_target = None if for_download else args.target
-        raw_bytecode = getattr(args, "compile_bytecode", None)
-        raw_level = getattr(args, "compression_level", None)
-        raw_dir = getattr(args, "directory", None)
-        raw_archive = getattr(args, "archive", None)
-        raw_output = getattr(args, "output", None)
-        raw_env_prefix = getattr(args, "env_prefix", None)
-        skip_compat = bool(getattr(args, "skip_compat_check", False))
         return base.with_overrides(
             name=name,
             entry_point=entry_point,
@@ -683,14 +659,14 @@ class CliApp:
             python=py_spec,
             assets=merged_assets,
             runtimes=merged_runtimes,
-            directory=raw_dir if raw_dir is not None else base.directory,
-            archive=raw_archive if raw_archive is not None else base.archive,
-            output=raw_output if raw_output is not None else base.output,
+            directory=args.directory if args.directory is not None else base.directory,
+            archive=args.archive if args.archive is not None else base.archive,
+            output=args.output if args.output is not None else base.output,
             custom_launcher=args.custom_launcher if args.custom_launcher is not None else base.custom_launcher,
-            env_prefix=raw_env_prefix if raw_env_prefix is not None else base.env_prefix,
+            env_prefix=args.env_prefix if args.env_prefix is not None else base.env_prefix,
             sign=sign_cfg,
-            verify_compat=False if skip_compat else base.verify_compat,
-            tauri_sidecar=bool(getattr(args, "tauri_sidecar", False)) or base.tauri_sidecar,
+            verify_compat=False if args.skip_compat_check else base.verify_compat,
+            tauri_sidecar=bool(args.tauri_sidecar) or base.tauri_sidecar,
             cache_dir=args.cache_dir if args.cache_dir is not None else base.cache_dir,
             wheels_dir=tuple(args.wheels_dir) if args.wheels_dir else base.wheels_dir,
             offline=args.offline or base.offline,
@@ -698,9 +674,11 @@ class CliApp:
             index_url=args.index_url if args.index_url is not None else base.index_url,
             extra_index_urls=tuple(args.extra_index_url) if args.extra_index_url else base.extra_index_urls,
             require_hashes=args.require_hashes or (base.require_hashes and not clear_for_bundle),
-            compile_bytecode=cast("BytecodeMode", raw_bytecode if raw_bytecode is not None else base.compile_bytecode),
+            compile_bytecode=cast(
+                "BytecodeMode", args.compile_bytecode if args.compile_bytecode is not None else base.compile_bytecode
+            ),
             compression=cls._resolve_compression_arg(args, base, explicit_compression=explicit_compression),
-            compression_level=raw_level if raw_level is not None else base.compression_level,
+            compression_level=args.compression_level if args.compression_level is not None else base.compression_level,
             wheel_platform=args.wheel_platform if args.wheel_platform is not None else base.wheel_platform,
             max_glibc=parse_glibc_version(args.max_glibc) if args.max_glibc else base.max_glibc,
             min_macos_version=parse_macos_version(args.min_macos) if args.min_macos else base.min_macos_version,
@@ -822,10 +800,9 @@ class CliApp:
     def _resolve_compression_arg(
         args: argparse.Namespace, base: PackConfig, *, explicit_compression: bool
     ) -> CompressionMode:
-        raw_compression = getattr(args, "compression", None)
-        if raw_compression is not None:
-            return cast("CompressionMode", raw_compression)
-        raw_archive: Optional[Path] = getattr(args, "archive", None)
+        if args.compression is not None:
+            return cast("CompressionMode", args.compression)
+        raw_archive: Optional[Path] = args.archive
         if not explicit_compression and raw_archive is not None:
             return "zstd" if raw_archive.name.lower().endswith((".tar.zst", ".tzst")) else "gzip"
         return base.compression

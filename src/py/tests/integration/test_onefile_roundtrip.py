@@ -94,7 +94,7 @@ def _verify_windows_self_signed_roundtrip(binary_path: Path, archive_sha: str, t
     signtool = ArtifactSigner.find_signtool()
     pwsh = shutil.which("powershell") or shutil.which("pwsh")
     if signtool is None or pwsh is None:
-        return
+        pytest.skip("signtool and PowerShell are required for the Windows self-signed round-trip")
     create_cmd = [
         pwsh,
         "-NoProfile",
@@ -245,22 +245,43 @@ def test_compile_go_launcher_and_verify_onefile(
     if host_target is not None and spec.os_name == "darwin" and shutil.which("codesign"):
         _verify_macos_codesign(binary_path, archive_sha, tmp_path, resign=(codec == "gzip"))
 
-    if host_target is not None and platform.system().lower() == "windows":
+    host_os = platform.system().lower()
+    if host_target is not None and host_os in {"linux", "darwin", "windows"}:
         runtime_home = tmp_path / "runtime-home"
         env = {**os.environ, "VACPACK_ITEST_RUNTIME_HOME": str(runtime_home)}
         result = subprocess.run([str(binary_path)], check=False, capture_output=True, text=True, env=env)
         assert result.returncode == 0, result.stderr
         assert "vacpack-roundtrip-ok" in result.stdout
         assert (runtime_home / archive_sha / ".complete").is_file()
-        if codec == "gzip":
-            _verify_windows_self_signed_roundtrip(binary_path, archive_sha, tmp_path)
-
-    if host_target is not None and platform.system().lower() in {"linux", "darwin"}:
-        runtime_home = tmp_path / "runtime-home"
-        env = {**os.environ, "VACPACK_ITEST_RUNTIME_HOME": str(runtime_home)}
-        result = subprocess.run([str(binary_path)], check=False, capture_output=True, text=True, env=env)
-        assert result.returncode == 0, result.stderr
-        assert "vacpack-roundtrip-ok" in result.stdout
-        assert (runtime_home / archive_sha / ".complete").is_file()
-        if codec == "gzip":
+        if codec == "gzip" and host_os != "windows":
             _verify_entry_point_roundtrip(tmp_path, spec, launcher_path)
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(platform.system().lower() != "windows", reason="Windows-only Authenticode round-trip")
+def test_windows_self_signed_onefile_roundtrip(
+    tmp_path: Path, compiled_launcher: tuple[Optional[str], TargetSpec, Path]
+) -> None:
+    host_target, spec, launcher_path = compiled_launcher
+    if host_target is None or spec.os_name != "windows":
+        pytest.skip("Requires a native Windows host target")
+    staging = tmp_path / "staging"
+    py_bin = staging / "python" / "python.exe"
+    py_bin.parent.mkdir(parents=True)
+    shutil.copy2(_compile_windows_python_stub(tmp_path, spec.go_arch), py_bin)
+    archive_path, archive_sha = archive_distribution(
+        staging, tmp_path / "itest.tar.gz", root_name="vacpack-itest", target=spec
+    )
+    binary_path, _ = assemble_onefile(
+        archive_path,
+        tmp_path / "vacpack-itest-bin.exe",
+        LaunchConfig(
+            app_name="vacpack-itest",
+            python_module="vacpack_itest",
+            env_prefix="VACPACK_ITEST",
+            python_relpath=spec.python_relpath,
+        ),
+        launcher_path=launcher_path,
+        target=spec,
+    )
+    _verify_windows_self_signed_roundtrip(binary_path, archive_sha, tmp_path)

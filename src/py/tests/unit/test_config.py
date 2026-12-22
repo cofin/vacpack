@@ -393,3 +393,18 @@ def test_from_pyproject_poetry_fallback_and_python_version_file(tmp_path: Path) 
     assert cfg.entry_point == "poet_app.cli:main"
     assert cfg.python.version == "3.14t"
     assert cfg.project == tmp_path.resolve()
+
+
+@pytest.mark.parametrize("bad_cmd", ["", "   ", [], (), ["", "{file}"], ["   ", "{file}"]])
+def test_sign_config_rejects_empty_command(tmp_path: Path, bad_cmd: object) -> None:
+    with pytest.raises(VacpackError, match="must not be empty"):
+        SignConfig.from_mapping({"command": bad_cmd}, base_dir=tmp_path)
+
+
+def test_sign_config_windows_command_quote_stripping(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with monkeypatch.context() as mp:
+        mp.setattr("vacpack.config.os.name", "nt")
+        parsed = SignConfig.from_mapping(
+            {"command": r'"C:\Program Files\signer.exe" --name="My App" {file}'}, base_dir=tmp_path
+        )
+    assert parsed.command == (r"C:\Program Files\signer.exe", "--name=My App", "{file}")

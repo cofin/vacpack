@@ -24,7 +24,7 @@ from vacpack._markers import (
     version_matches_specifiers,
 )
 from vacpack._tooling import classify_lockfile, expand_dependency_groups, is_non_package_project
-from vacpack.config import InstallerMode, PackConfig, PythonConfig, PythonSize
+from vacpack.config import BuilderMode, InstallerMode, PackConfig, PythonConfig, PythonSize
 from vacpack.distro import (
     PBS_SUPPORTED_VERSIONS,
     ArchiveExtractor,
@@ -186,8 +186,7 @@ def test_install_dependencies_constructs_uv_command_and_checks_cross_target(
     site_packages.mkdir()
     req_file = tmp_path / "requirements.txt"
     req_file.write_text("demo==1.0.0\n", encoding="utf-8")
-    wheel_file = tmp_path / "demo-1.0.0-py3-none-any.whl"
-    wheel_file.write_bytes(b"PK\x03\x04")
+    wheel_file, _ = _write_test_wheel(tmp_path, "demo", "1.0.0")
 
     recorded: list[list[str]] = []
 
@@ -195,7 +194,7 @@ def test_install_dependencies_constructs_uv_command_and_checks_cross_target(
         recorded.append(cmd)
         if len(cmd) >= 2 and cmd[1] == "build":
             out_dir = Path(cmd[cmd.index("--out-dir") + 1])
-            (out_dir / "demo-1.0.0-py3-none-any.whl").write_bytes(b"PK\x03\x04")
+            _write_test_wheel(out_dir, "demo", "1.0.0")
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
     monkeypatch.setattr("vacpack.distro.shutil.which", lambda name: "/usr/bin/uv" if name == "uv" else None)
@@ -256,7 +255,7 @@ def test_build_project_wheel_forwards_index_urls(tmp_path: Path, monkeypatch: py
         recorded.append(cmd)
         if len(cmd) >= 2 and cmd[1] == "build":
             out_dir = Path(cmd[cmd.index("--out-dir") + 1])
-            (out_dir / "demo-1.0.0-py3-none-any.whl").write_bytes(b"PK\x03\x04")
+            _write_test_wheel(out_dir, "demo", "1.0.0")
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
     monkeypatch.setattr("vacpack.distro.shutil.which", lambda name: "/usr/bin/uv" if name == "uv" else None)
@@ -906,8 +905,7 @@ def test_uv_workspace_export_and_zero_matching_deps(tmp_path: Path, monkeypatch:
     (ws / "pyproject.toml").write_text('[tool.uv.workspace]\nmembers = ["app"]\n', encoding="utf-8")
     (ws / "uv.lock").write_text("version = 1\n", encoding="utf-8")
     (member / "pyproject.toml").write_text('[project]\nname = "member-app"\n', encoding="utf-8")
-    whl = tmp_path / "member_app-1.0.0-py3-none-any.whl"
-    whl.write_bytes(b"PK\x03\x04")
+    whl, _ = _write_test_wheel(tmp_path, "member-app", "1.0.0")
 
     recorded: list[tuple[list[str], object]] = []
 
@@ -1059,13 +1057,15 @@ def test_pure_python_lockfile_readers_and_poetry_fallback(tmp_path: Path, monkey
     assert captured_reqs[-1].strip() == "eps==5.0.0 --hash=sha256:eee"
 
 
-def test_macos_15_auto_switches_to_pip_builder_selection_and_groups(
+def test_macos_15_uv_deployment_target_builder_selection_and_groups(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     recorded: list[list[str]] = []
+    envs: list[object] = []
 
-    def _fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+    def _fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         recorded.append(cmd)
+        envs.append(kwargs.get("env"))
         if "wheel" in cmd and "--wheel-dir" in cmd:
             out = Path(cmd[cmd.index("--wheel-dir") + 1])
             _write_test_wheel(out, "demo", "1.0.0")
@@ -1086,13 +1086,29 @@ def test_macos_15_auto_switches_to_pip_builder_selection_and_groups(
         name="demo", module="demo", lockfile=req, min_macos_version=(15, 0), cache_dir=tmp_path / "cache"
     )
     res = DistributionStager.download_dependencies(TargetSpec.resolve("macos-arm64"), mac_spec)
-    assert res.installer == "pip"
-    assert "macosx_15_0_arm64" in recorded[0]
+    assert res.installer == "uv"
+    assert recorded[0][recorded[0].index("--python-platform") + 1] == "aarch64-apple-darwin"
+    assert isinstance(envs[0], dict)
+    assert envs[0]["MACOSX_DEPLOYMENT_TARGET"] == "15.0"
 
-    with pytest.raises(VacpackError, match=r"caps at macOS 13\.0"):
+    recorded.clear()
+    envs.clear()
+    with monkeypatch.context() as mp:
+        mp.setattr("vacpack.distro.TargetSpec.detect_host", lambda: "aarch64-apple-darwin")
         DistributionStager.download_dependencies(
-            TargetSpec.resolve("macos-arm64"), mac_spec.with_overrides(installer="uv")
+            TargetSpec.resolve("macos-arm64"), mac_spec.with_overrides(min_macos_version=(14, 0))
         )
+    assert recorded[0][recorded[0].index("--python-platform") + 1] == "aarch64-apple-darwin"
+    assert isinstance(envs[0], dict)
+    assert envs[0]["MACOSX_DEPLOYMENT_TARGET"] == "14.0"
+
+    recorded.clear()
+    pip_res = DistributionStager.download_dependencies(
+        TargetSpec.resolve("macos-arm64"), mac_spec.with_overrides(installer="pip")
+    )
+    assert pip_res.installer == "pip"
+    assert "macosx_15_0_arm64" in recorded[0]
+    assert recorded[0][recorded[0].index("--abi") + 1] == "cp313"
 
     recorded.clear()
     proj = tmp_path / "hatch-proj"
@@ -1101,15 +1117,27 @@ def test_macos_15_auto_switches_to_pip_builder_selection_and_groups(
         '[build-system]\nrequires = ["hatchling"]\nbuild-backend = "hatchling.build"\n[project]\nname = "demo"\n',
         encoding="utf-8",
     )
+    build_host = tmp_path / "c2" / "wheels" / "build-host"
+    build_host.mkdir(parents=True)
     install_dependencies(
         tmp_path / "sp1",
         TargetSpec.resolve("linux-x64"),
         PackConfig(name="demo", module="demo", project=proj, installer="pip", no_pypi=True, cache_dir=tmp_path / "c2"),
     )
     assert recorded[0][0] == "/usr/bin/pip"
-    assert "build-host" in " ".join(recorded[0])
+    assert str(build_host.resolve()) in recorded[0][recorded[0].index("--find-links") + 1]
     assert recorded[1][:2] == ["/usr/bin/pip", "wheel"]
 
+    recorded.clear()
+    install_dependencies(
+        tmp_path / "sp2",
+        TargetSpec.resolve("linux-x64"),
+        PackConfig(name="demo", module="demo", project=proj, installer="pip", cache_dir=tmp_path / "c3"),
+    )
+    assert recorded[0][:2] == ["/usr/bin/hatch", "build"]
+
+
+def test_non_package_project_and_dependency_groups() -> None:
     assert is_non_package_project({"tool": {"uv": {"package": False}}}) is True
     assert is_non_package_project({"tool": {"poetry": {"package-mode": False}}}) is True
     assert is_non_package_project({"tool": {"pdm": {"distribution": False}}}) is True
@@ -1335,9 +1363,12 @@ def test_pip_unlocked_requirements_forwards_options_and_rejects_cross_include(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     recorded: list[list[str]] = []
+    captured_opts: list[str] = []
 
     def _fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
         recorded.append(cmd)
+        if "-r" in cmd:
+            captured_opts.append(Path(cmd[cmd.index("-r") + 1]).read_text(encoding="utf-8"))
         if "--dest" in cmd:
             _write_test_wheel(Path(cmd[cmd.index("--dest") + 1]), "alpha", "1.0.0")
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
@@ -1353,13 +1384,15 @@ def test_pip_unlocked_requirements_forwards_options_and_rejects_cross_include(
     req.write_text("--index-url=https://idx.example/simple\n-f ./local-wheels\nalpha>=1.0\n", encoding="utf-8")
     spec = PackConfig(name="demo", module="demo", requirements=req, installer="pip", cache_dir=tmp_path / "cache")
     DistributionStager.download_dependencies(TargetSpec.resolve("windows-x64"), spec)
-    assert "https://idx.example/simple" in recorded[0]
-    assert str((req_dir / "local-wheels").resolve()) in recorded[0]
+    assert "https://idx.example/simple" in captured_opts[0]
+    assert str((req_dir / "local-wheels").resolve()) in captured_opts[0]
+    assert "https://idx.example/simple" not in recorded[0]
 
     recorded.clear()
+    captured_opts.clear()
     DistributionStager.download_dependencies(TargetSpec.resolve("windows-x64"), spec.with_overrides(offline=True))
-    assert "https://idx.example/simple" not in recorded[0]
-    assert str((req_dir / "local-wheels").resolve()) in recorded[0]
+    assert "https://idx.example/simple" not in captured_opts[0]
+    assert str((req_dir / "local-wheels").resolve()) in captured_opts[0]
 
     inc_req = req_dir / "nested.txt"
     inc_req.write_text("-r base.txt\n", encoding="utf-8")
@@ -1406,6 +1439,7 @@ def test_builder_cache_alignment_and_relative_wheels_dir(tmp_path: Path, monkeyp
             name="demo",
             module="demo",
             project=proj,
+            installer="pip",
             min_macos_version=(15, 0),
             wheels_dir=(Path("rel-wheels"),),
             cache_dir=tmp_path / "c1",
@@ -1546,5 +1580,309 @@ def test_lockfile_edge_cases_workspace_exclude_and_unc_download(
             PackConfig(name="app", module="app", packages=("core",), allow_source=True, installer="pip"),
         )
 
-    with pytest.raises(VacpackError, match="Unsupported UNC path"):
-        ArchiveExtractor.download_verified("file:////server/share/x.tar.gz", tmp_path / "x.tar.gz", "0" * 64)
+
+@pytest.mark.parametrize(
+    ("bad_url", "expected"),
+    [
+        ("file:////server/share/x.tar.gz", "Unsupported UNC path"),
+        ("file:///%2fserver/share/x.tar.gz", "Unsupported UNC path"),
+        ("file:%2f%2fserver/share/x.tar.gz", "Unsupported UNC path"),
+        ("file://example.invalid/x.tar.gz", "Unsupported remote host"),
+    ],
+)
+def test_download_verified_rejects_remote_and_unc_file_urls(tmp_path: Path, bad_url: str, expected: str) -> None:
+    dest = tmp_path / "nested" / "x.tar.gz"
+    with pytest.raises(VacpackError, match=expected):
+        ArchiveExtractor.download_verified(bad_url, dest, "0" * 64)
+    assert not dest.parent.exists()
+
+
+def test_download_verified_accepts_file_localhost(tmp_path: Path) -> None:
+    src = tmp_path / "src.bin"
+    src.write_bytes(b"hello-local")
+    digest = hashlib.sha256(b"hello-local").hexdigest()
+    url = src.as_uri().replace("file:///", "file://localhost/", 1)
+    dest = tmp_path / "out" / "src.bin"
+    assert ArchiveExtractor.download_verified(url, dest, digest) == dest.resolve()
+    assert dest.read_bytes() == b"hello-local"
+
+
+def test_corrupt_wheel_raises_vacpack_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    bad = tmp_path / "demo-1.0.0-py3-none-any.whl"
+    bad.write_bytes(b"PK\x03\x04")
+    monkeypatch.setattr("vacpack.distro.shutil.which", lambda name: "/usr/bin/uv" if name == "uv" else None)
+    with pytest.raises(VacpackError, match="Failed to read metadata from wheel"):
+        install_dependencies(
+            tmp_path / "sp", TargetSpec.resolve("linux-x64"), PackConfig(name="demo", module="demo", wheel=bad)
+        )
+
+
+@pytest.mark.parametrize("builder", ["pdm", "poetry", "hatch", "build"])
+@pytest.mark.parametrize("flag", ["offline", "no_pypi"])
+def test_explicit_non_uv_pip_builder_rejected_offline_or_no_pypi(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, builder: BuilderMode, flag: str
+) -> None:
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
+    monkeypatch.setattr("vacpack.distro.shutil.which", lambda name: f"/usr/bin/{name}")
+    spec = PackConfig(
+        name="demo",
+        module="demo",
+        project=proj,
+        builder=builder,
+        offline=(flag == "offline"),
+        no_pypi=(flag == "no_pypi"),
+    )
+    with pytest.raises(VacpackError, match="does not support --offline or --no-pypi"):
+        DistributionStager.download_dependencies(TargetSpec.resolve("linux-x64"), spec)
+
+
+def test_uv_requirements_lockfile_and_external_uv_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    uv_lock_text = (
+        "version = 1\n"
+        '[[package]]\nname = "app"\nversion = "0.1.0"\nsource = { editable = "." }\n'
+        'dependencies = [{ name = "dep" }]\n'
+        '[[package]]\nname = "dep"\nversion = "1.0.0"\nsource = { registry = "https://pypi.org/simple" }\n'
+        'wheels = [{ url = "https://example.invalid/dep-1.0.0-py3-none-any.whl", hash = "sha256:aaa" }]\n'
+    )
+    other = tmp_path / "other"
+    other.mkdir()
+    ext_lock = other / "uv.lock"
+    ext_lock.write_text(uv_lock_text, encoding="utf-8")
+
+    recorded: list[list[str]] = []
+    seen_req: list[tuple[str, str]] = []
+
+    def _fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        recorded.append(cmd)
+        if "-r" in cmd:
+            req_path = Path(cmd[cmd.index("-r") + 1])
+            seen_req.append((str(req_path), req_path.read_text(encoding="utf-8")))
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr("vacpack.distro.shutil.which", lambda name: "/usr/bin/uv" if name == "uv" else None)
+    monkeypatch.setattr("vacpack.distro.subprocess.run", _fake_run)
+
+    DistributionStager.download_dependencies(
+        TargetSpec.resolve("linux-x64"), PackConfig(name="app", module="app", requirements=ext_lock)
+    )
+    assert not any(cmd[1] == "export" for cmd in recorded)
+    assert seen_req[0][0] != str(ext_lock.resolve())
+    assert seen_req[0][1].strip() == "dep==1.0.0 --hash=sha256:aaa"
+
+
+def test_uv_workspace_glob_is_segment_scoped(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    direct = ws / "packages" / "app"
+    nested = direct / "examples" / "demo"
+    excl_sub = ws / "packages" / "excluded" / "sub"
+    for folder in (direct, nested, excl_sub):
+        folder.mkdir(parents=True)
+    (ws / "uv.lock").write_text("version = 1\n", encoding="utf-8")
+    (ws / "pyproject.toml").write_text(
+        '[tool.uv.workspace]\nmembers = ["packages/*"]\nexclude = ["packages/excluded"]\n', encoding="utf-8"
+    )
+    (nested / "requirements.txt").write_text("x==1\n", encoding="utf-8")
+    (excl_sub / "requirements.txt").write_text("y==1\n", encoding="utf-8")
+    assert DistributionStager.detect_lockfile(direct) == (ws / "uv.lock").resolve()
+    assert DistributionStager.detect_lockfile(nested) == (nested / "requirements.txt").resolve()
+
+    (ws / "pyproject.toml").write_text(
+        '[tool.uv.workspace]\nmembers = ["packages/**"]\nexclude = ["packages/excluded"]\n', encoding="utf-8"
+    )
+    assert DistributionStager.detect_lockfile(nested) == (ws / "uv.lock").resolve()
+    assert DistributionStager.detect_lockfile(excl_sub) == (excl_sub / "requirements.txt").resolve()
+
+
+@pytest.mark.parametrize(
+    "bad_line", ["--target /tmp/other", "--pre --dest /tmp/other", "--python /bin/py", "-rbase.txt", "-cbase.txt"]
+)
+def test_pip_requirements_rejects_disallowed_and_attached_include_options(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad_line: str
+) -> None:
+    req = tmp_path / "requirements.txt"
+    req.write_text(f"{bad_line}\nalpha>=1.0\n", encoding="utf-8")
+    monkeypatch.setattr("vacpack.distro.TargetSpec.detect_host", lambda: "x86_64-unknown-linux-gnu")
+    monkeypatch.setattr("vacpack.distro.DistributionStager._has_module", lambda _name: False)
+    monkeypatch.setattr("vacpack.distro.shutil.which", lambda name: "/usr/bin/pip" if name == "pip" else None)
+    with pytest.raises(VacpackError, match="Unsupported option"):
+        DistributionStager.download_dependencies(
+            TargetSpec.resolve("windows-x64"), PackConfig(name="demo", module="demo", requirements=req, installer="pip")
+        )
+
+
+def test_pip_locked_strips_remote_find_links_on_local_install_and_attached_flags(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    req = tmp_path / "requirements.lock"
+    req.write_text(
+        "-ihttps://idx.example/simple\n-fhttps://links.example/whls\ndep==1.0.0 --hash=sha256:aaa\n", encoding="utf-8"
+    )
+    seen: dict[str, str] = {}
+
+    def _fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        if "-r" in cmd:
+            seen[cmd[1]] = Path(cmd[cmd.index("-r") + 1]).read_text(encoding="utf-8")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr("vacpack.distro.TargetSpec.detect_host", lambda: "x86_64-unknown-linux-gnu")
+    monkeypatch.setattr("vacpack.distro.DistributionStager._has_module", lambda _name: False)
+    monkeypatch.setattr("vacpack.distro.shutil.which", lambda name: "/usr/bin/pip" if name == "pip" else None)
+    monkeypatch.setattr("vacpack.distro.subprocess.run", _fake_run)
+    install_dependencies(
+        tmp_path / "sp",
+        TargetSpec.resolve("windows-x64"),
+        PackConfig(name="demo", module="demo", lockfile=req, installer="pip", cache_dir=tmp_path / "c"),
+    )
+    assert "https://idx.example/simple" in seen["download"]
+    assert "https://links.example/whls" in seen["download"]
+    assert "https://idx.example/simple" not in seen["install"]
+    assert "https://links.example/whls" not in seen["install"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "pkg@https://example.invalid/pkg-1.0-py3-none-any.whl",
+        "https://example.invalid/pkg-1.0-py3-none-any.whl",
+        "git+https://user:secret-tok@example.invalid/repo.git",
+        "-e git+https://example.invalid/repo.git",
+        "-egit+https://example.invalid/repo.git",
+        "--editable=https://example.invalid/pkg-1.0-py3-none-any.whl",
+        "-r https://example.invalid/base.txt",
+        "-chttps://user:secret-tok@example.invalid/c.txt",
+    ],
+)
+def test_pip_offline_rejects_remote_direct_and_include_urls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, line: str
+) -> None:
+    req = tmp_path / "requirements.lock"
+    req.write_text(f"{line}\n", encoding="utf-8")
+
+    def _fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        if "--version" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="pip 26.3 from /x (python 3.12)\n", stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr("vacpack.distro.TargetSpec.detect_host", lambda: "x86_64-unknown-linux-gnu")
+    monkeypatch.setattr("vacpack.distro.DistributionStager._has_module", lambda _name: False)
+    monkeypatch.setattr("vacpack.distro.shutil.which", lambda name: "/usr/bin/pip" if name == "pip" else None)
+    monkeypatch.setattr("vacpack.distro.subprocess.run", _fake_run)
+    with pytest.raises(VacpackError, match="offline mode") as exc_info:
+        DistributionStager.download_dependencies(
+            TargetSpec.resolve("linux-x64"),
+            PackConfig(
+                name="demo",
+                module="demo",
+                lockfile=req,
+                python=PythonConfig(version="3.12"),
+                installer="pip",
+                offline=True,
+            ),
+        )
+    assert "secret-tok" not in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    ("target_py", "tag_line", "should_match"),
+    [
+        ("3.14", "  cp314-cp314t-linux_x86_64\n", False),
+        ("3.14t", "  cp314-cp314t-linux_x86_64\n", True),
+        ("3.14", "  cp314-cp314-linux_x86_64\n", True),
+        ("3.14t", "  cp314-cp314-linux_x86_64\n", False),
+    ],
+)
+def test_external_pip_freethreaded_abi_detection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target_py: str, tag_line: str, *, should_match: bool
+) -> None:
+    def _fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        if "--version" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="pip 26.3 from /x (python 3.14)\n", stderr="")
+        if "debug" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout=f"Compatible tags:\n{tag_line}", stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr("vacpack.distro.TargetSpec.detect_host", lambda: "x86_64-unknown-linux-gnu")
+    monkeypatch.setattr("vacpack.distro.DistributionStager._has_module", lambda _name: False)
+    monkeypatch.setattr("vacpack.distro.shutil.which", lambda name: "/usr/bin/pip" if name == "pip" else None)
+    monkeypatch.setattr("vacpack.distro.subprocess.run", _fake_run)
+    spec = PackConfig(
+        name="demo",
+        module="demo",
+        packages=("core",),
+        python=PythonConfig(version=target_py),
+        allow_source=True,
+        installer="pip",
+        cache_dir=tmp_path / "c",
+    )
+    if should_match:
+        DistributionStager.download_dependencies(TargetSpec.resolve("linux-x64"), spec)
+    else:
+        with pytest.raises(VacpackError, match="allow_source=True with pip requires"):
+            DistributionStager.download_dependencies(TargetSpec.resolve("linux-x64"), spec)
+
+
+@pytest.mark.parametrize("mode", ["fail", "timeout"])
+def test_tool_errors_redact_index_url_credentials(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+    def _fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        if mode == "timeout":
+            raise subprocess.TimeoutExpired(cmd, timeout=600)
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="boom")
+
+    monkeypatch.setattr("vacpack.distro.shutil.which", lambda name: "/usr/bin/uv" if name == "uv" else None)
+    monkeypatch.setattr("vacpack.distro.subprocess.run", _fake_run)
+    spec = PackConfig(
+        name="demo",
+        module="demo",
+        packages=("core",),
+        index_url="https://alice:super-secret@index.example/simple",
+        cache_dir=tmp_path / "c",
+    )
+    with pytest.raises(VacpackError, match=r"https://\*\*\*@index\.example/simple") as exc_info:
+        DistributionStager.download_dependencies(TargetSpec.resolve("linux-x64"), spec)
+    assert "super-secret" not in str(exc_info.value)
+    assert "alice" not in str(exc_info.value)
+    assert exc_info.value.__cause__ is None
+    assert exc_info.value.__context__ is None
+
+
+def test_pip_cross_walker_checks_direct_url_version_and_no_pypi_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recorded: list[list[str]] = []
+
+    def _fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        recorded.append(cmd)
+        if "--dest" in cmd:
+            _write_test_wheel(Path(cmd[cmd.index("--dest") + 1]), "alpha", "1.0.0")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr("vacpack.distro.TargetSpec.detect_host", lambda: "x86_64-unknown-linux-gnu")
+    monkeypatch.setattr("vacpack.distro.DistributionStager._has_module", lambda _name: False)
+    monkeypatch.setattr("vacpack.distro.shutil.which", lambda name: "/usr/bin/pip" if name == "pip" else None)
+    monkeypatch.setattr("vacpack.distro.subprocess.run", _fake_run)
+
+    cache_dir = tmp_path / "c"
+    win = TargetSpec.resolve("windows-x64")
+    wheel_cache = cache_dir / "wheels" / f"{win.target_triple}-py3.13"
+    wheel_cache.mkdir(parents=True)
+    DistributionStager.download_dependencies(
+        win,
+        PackConfig(
+            name="demo", module="demo", packages=("alpha>=1.0",), installer="pip", no_pypi=True, cache_dir=cache_dir
+        ),
+    )
+    assert str(wheel_cache.resolve()) in recorded[0]
+
+    with pytest.raises(VacpackError, match=r"does not satisfy 'alpha>=2\.0'"):
+        DistributionStager.download_dependencies(
+            win,
+            PackConfig(
+                name="demo",
+                module="demo",
+                packages=("alpha @ https://example.invalid/alpha-1.0.0-py3-none-any.whl", "alpha>=2.0"),
+                installer="pip",
+                cache_dir=tmp_path / "c2",
+            ),
+        )

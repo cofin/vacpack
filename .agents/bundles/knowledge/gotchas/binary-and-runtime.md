@@ -9,8 +9,8 @@ generated:
   at: "2026-12-20T18:45:00Z"
 verified:
   - by: "agent:bb-review"
-    at: "2026-12-20T23:55:00Z"
-    commit: "5e009ad"
+    at: "2026-12-22T15:05:00Z"
+    commit: "60d5fdc"
 sources:
   - id: readme
     resource: "repo:README.md"
@@ -30,6 +30,15 @@ sources:
   - id: pyproject
     resource: "repo:pyproject.toml"
     title: "uv_build source-exclude and wheel-exclude configuration"
+  - id: py_tooling
+    resource: "repo:src/py/vacpack/_tooling.py::DependencyRunner"
+    title: "Lockfile export, multi-tool builders, and uv/pip installer flows"
+  - id: py_distro
+    resource: "repo:src/py/vacpack/distro.py::DistributionStager"
+    title: "Python runtime staging and marker version normalization"
+  - id: py_signing
+    resource: "repo:src/py/vacpack/signing.py::ArtifactSigner"
+    title: "Cross-platform signing, notarization, and verification"
 ---
 
 # Binary & Runtime Gotchas
@@ -56,6 +65,6 @@ sources:
 - **`zstd` 8 MiB window limit and multi-frame caveat**: The vendored Go 1.27.4 `internal/zstd` decoder clamps `windowSize` to 8 MiB (RFC 8878). Both `OnefileBundler.assemble` and Go `openPayloadReader` inspect the first standard frame (after any leading skippable frames) and reject frames whose window (or single-segment `Frame_Content_Size`) exceeds 8 MiB. Later concatenated frames in a multi-frame stream are not rejected up front and fail during extraction with `offset past window` if a back-reference exceeds 8 MiB; avoid `--ultra` and `--long`. Also note `internal/zstd` was copied from `go1.27.4` and verified on Go 1.27 (`go.mod` stays `go 1.24`, not yet tested on an older Go 1.24 toolchain).[^py_compile]
 - **`minimal` CPython pruning caveats**: `prune_unused_libpython` scans ELF64 `DT_NEEDED` entries (excluding `python/lib/libpython*` themselves because `libpython3.so` references `libpython3.X.so.1.0`) and fails safe if any ELF lacks section headers. It cannot detect native code that loads `libpython` solely through `dlopen`. Removing `share/terminfo` relies on host terminfo databases (`/etc/terminfo`, `/lib/terminfo`, `/usr/share/terminfo`), so `curses` apps in distroless containers without host terminfo should stay on `standard`.[^pyproject]
 - **`uv pip install --find-links` cache and Python 3.9 syntax in `tools/`**: Pass `--no-cache` in `check_release.py` so `uv` does not serve a stale cached wheel rebuilt at the same version. Keep `tools/scripts/build_wheels.py` and `verify_wheels.py` Python 3.9-safe (no parenthesized multi-line `with (...)`) because `test_tools.py` runs on Python 3.9 and `release.yml`'s `build-launchers` job runs `python3` without `uv`.[^py_compile]
-- **Multi-tool lockfile, installer, and cache limits**: Unlocked cross-target `pip` resolution walks `Requires-Dist` with `--no-deps` and narrows combined bounds, without full backtracking (so a downgraded wheel does not drop transitive wheels or bounds pulled in by the earlier version); conflicts fail and suggest adding a lockfile or installing `uv`. In `uv` 0.14.0, cross-targeting macOS caps `--python-platform` at macOS 13.0, so `installer = "auto"` switches to `pip` when `min_macos_version > (13, 0)`. Portable `--cache-dir` folders store `uv` data under `uv/` and `pip` wheels under `wheels/`, so reuse the same installer across machines. `DistributionStager._marker_full_version` strips pre-release suffixes (for example `3.15.0rc1` to `3.15.0`) because PEP 440 evaluates both `>= '3.15'` and `< '3.15'` as `False` for `3.15.0rc1`.[^pyproject]
-- **Signing and notarization caveats**: `xcrun notarytool submit --wait` exits `0` on `Invalid` and `Rejected`, so `ArtifactSigner` parses `--output-format json` and requires `status == "Accepted"`. Bare Mach-O binaries cannot be stapled; wrap in a signed `.dmg` or `.pkg` for offline first run. Off-host Windows `verify()` stays `static-inspect` (`verified: false`) because Linux TLS root stores lack Microsoft code-signing roots (run `osslsigncode verify -CAfile <roots.pem> -in <file>` directly). `OnefileBundler.assemble` strips trailing Authenticode signatures from pre-signed PE launchers via `PEBinary.strip_signature`.[^py_macho][^py_pe]
+- **Multi-tool lockfile, installer, and cache limits**: Unlocked cross-target `pip` resolution walks `Requires-Dist` with `--no-deps` and narrows combined bounds, without full backtracking (so a downgraded wheel does not drop transitive wheels or bounds pulled in by the earlier version); conflicts fail and suggest adding a lockfile or installing `uv`. On macOS targets, `uv` defaults `--python-platform` to macOS 13.0 and honors `MACOSX_DEPLOYMENT_TARGET` (verified on `uv` 0.14.0 for 12.0 through 15.0), so `DependencyRunner` always passes `--python-platform` with `MACOSX_DEPLOYMENT_TARGET` set to `min_macos_version`. Portable `--cache-dir` folders store `uv` data under `uv/` and `pip` wheels under `wheels/`, so reuse the same installer across machines. `DistributionStager._marker_full_version` strips pre-release suffixes (for example `3.15.0rc1` to `3.15.0`) because PEP 440 evaluates both `>= '3.15'` and `< '3.15'` as `False` for `3.15.0rc1`.[^py_tooling][^py_distro]
+- **Signing and notarization caveats**: `xcrun notarytool submit --wait` exits `0` on `Invalid` and `Rejected`, so `ArtifactSigner` parses `--output-format json` and requires `status == "Accepted"`. Bare Mach-O binaries cannot be stapled; wrap in a signed `.dmg` or `.pkg` for offline first run. Off-host Windows `verify()` stays `static-inspect` (`verified: false`) because Linux TLS root stores lack Microsoft code-signing roots (run `osslsigncode verify -CAfile <roots.pem> -in <file>` directly). `OnefileBundler.assemble` strips trailing Authenticode signatures from pre-signed PE launchers via `PEBinary.strip_signature`.[^py_signing][^py_pe]
 - **Unverified paths and stubbed CLIs**: Native `macos-15` (`codesign --verify --strict` and `codesign --force --options=runtime --sign -`), `windows-latest` (Go `python.exe` stub execution and temporary self-signed `signtool` round-trip), and the full Python 3.9 to 3.15 matrix run in `.github/workflows/ci-full.yml` via the `full-ci` PR label. `pdm`, `poetry`, `pipenv`, `notarytool`, and `osslsigncode` CLI invocations are tested via unit-test stubs (pure-Python lockfile readers run on real TOML/JSON fixtures). Live Apple Developer ID notarization and public-trust Windows Authenticode signing require real publisher certificates and cannot run in open CI. Live `vacpack download` against GitHub Releases is verified only after publishing a tagged release; unit and local E2E checks cover `urllib` fakes plus local `file://` and HTTP mirrors. Also, `.agents/agents/go-launcher-specialist.md` lacks write/shell tool declarations when spawned directly.[^py_compile]

@@ -6,8 +6,8 @@ Signing `vacpack`'s own launcher binaries does not sign your application. Every 
 
 | Platform | Identity | Common options | What removes warnings |
 | :--- | :--- | :--- | :--- |
-| macOS | Developer ID Application | Apple Developer Program ($99/year) | Hardened Runtime, timestamp, and Apple notarization |
-| Windows | Public-trust Authenticode (RSA recommended) | Azure Artifact Signing ($9.99/month Basic, 5,000 signatures), SignPath Foundation (free for qualifying OSS), or CA with HSM | SHA-256 signature, RFC 3161 timestamp, and SmartScreen reputation |
+| macOS | Developer ID Application | Apple Developer Program (paid membership) | Hardened Runtime, timestamp, and Apple notarization |
+| Windows | Public-trust Authenticode (RSA recommended) | Azure Artifact Signing (paid subscription), SignPath Foundation (free for qualifying OSS), or CA with HSM | SHA-256 signature, RFC 3161 timestamp, and SmartScreen reputation |
 | Linux | `cosign` or `gpg` key | Keyless OIDC, local key, or GPG keyring | Detached `.sig` or `.asc` verification |
 
 ## Per-Target Signing Configuration
@@ -155,7 +155,7 @@ mode = "sign"
 command = ["rcodesign", "sign", "--p12-file", "dev-id.p12", "--code-signature-flags", "runtime", "{file}"]
 ```
 
-## Two-Step CI Signing Workflow
+## Isolated CI Signing Workflow
 
 When an isolated signing runner or GitHub Action signs files outside `vacpack`, stage first, sign inner binaries, seal, and then sign the outer binary:
 

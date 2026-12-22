@@ -39,7 +39,7 @@ min_macos_version = "15.0"
 
 Keys inside `[tool.vacpack.targets]` reject unknown names, `host`, `native`, and duplicates that resolve to the same target (such as `linux-x64` alongside `x86_64-unknown-linux-gnu`). On `--target`, `host` and `native` remain valid. Default output filenames and `--tauri-sidecar` keep full target triples.
 
-Use `min_macos_version` (or `--min-macos`) when a dependency wheel targets a newer macOS release such as `15.0`. When cross-targeting macOS above 13.0, `uv` caps `--python-platform` at macOS 13.0, so `installer = "auto"` switches to `pip` when available (and fails clearly if `uv` is forced). Setting `min_macos_version` below 13.0 emits a warning on executable builds because the built-in macOS launcher requires macOS 13.0 or newer.
+Use `min_macos_version` (or `--min-macos`) when a dependency wheel targets a newer macOS release such as `15.0`. `vacpack` passes `MACOSX_DEPLOYMENT_TARGET` to `uv` alongside `--python-platform` (and matching `--platform` tags to `pip`) on both native and cross-target macOS builds. Setting `min_macos_version` below 13.0 emits a warning on executable builds because the built-in macOS launcher requires macOS 13.0 or newer.
 
 ## Upstream Release & Linux Compatibility Monitoring
 

@@ -336,9 +336,11 @@ def test_sign_staged_macho_entitlements_order_adhoc_and_readonly(
         exe.chmod(0o755)
 
     recorded.clear()
-    sign_staged_macho_binaries(
+    adhoc_count = sign_staged_macho_binaries(
         staging, SignConfig(mode="adhoc", identity="Developer ID Application: Example", sign_inner_macho=True)
     )
+    assert adhoc_count == 2
+    assert len(recorded) == 2
     assert all(c[c.index("--sign") + 1] == "-" and "--options=runtime" not in c for c in recorded)
 
 
@@ -494,9 +496,7 @@ def test_detect_target_and_codesign_verify_details(tmp_path: Path, monkeypatch: 
     assert "Developer ID Application: Example Corp (TEAM123)" in dev_rep.details
 
 
-def test_signing_timeout_redaction_macho_guards_ditto_and_sdk_command(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_signtool_timeout_redacts_password_and_context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     artifact = tmp_path / "app.exe"
     artifact.write_bytes(_build_pe64_with_trailer(b"CODE"))
     monkeypatch.setenv("VACPACK_SIGN_PASSWORD", "top-secret-pw")
@@ -510,7 +510,12 @@ def test_signing_timeout_redaction_macho_guards_ditto_and_sdk_command(
         sign_artifact(artifact, TargetSpec.resolve("windows-x64"), SignConfig(mode="sign", identity="cert.pfx"))
     assert "top-secret-pw" not in str(exc_info.value)
     assert exc_info.value.__cause__ is None
+    assert exc_info.value.__context__ is None
 
+
+def test_signing_macho_guards_ditto_and_sdk_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    artifact = tmp_path / "app.exe"
+    artifact.write_bytes(_build_pe64_with_trailer(b"CODE"))
     staging = tmp_path / "stage"
     bundled = staging / "python" / "lib" / "python3.13" / "site-packages" / "vacpack" / "_launchers" / "launcher"
     bundled.parent.mkdir(parents=True)
@@ -538,7 +543,7 @@ def test_signing_timeout_redaction_macho_guards_ditto_and_sdk_command(
             Path(cmd[4]).write_bytes(b"zip")
         return subprocess.CompletedProcess(cmd, 0, stdout='{"id": "s1", "status": "Accepted"}', stderr="")
 
-    inner_named = tmp_path / "inner"
+    inner_named = tmp_path / "Inner"
     inner_named.write_bytes(_build_minimal_macho64_launcher())
     monkeypatch.setattr("vacpack.signing.shutil.which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr("vacpack.signing.subprocess.run", _fake_ditto)
@@ -548,7 +553,7 @@ def test_signing_timeout_redaction_macho_guards_ditto_and_sdk_command(
         SignConfig(mode="sign", identity="Developer ID Application: Ex", notarize=True, notary_profile="p"),
         extra_notarize_paths=[(app_bin, "python/bin/python3")],
     )
-    assert ditto_files == ["_inner/python/bin/python3", "inner"]
+    assert ditto_files == ["Inner", "_inner/python/bin/python3"]
 
     sdk_root = tmp_path / "pf86"
     sdk_st = sdk_root / "Windows Kits" / "10" / "bin" / "10.0.26100.0" / "x64" / "signtool.exe"
@@ -570,3 +575,26 @@ def test_signing_timeout_redaction_macho_guards_ditto_and_sdk_command(
         artifact, TargetSpec.resolve("windows-x64"), SignConfig(mode="sign", command=("signtool", "sign", "{file}"))
     )
     assert seen_cmd == [[str(sdk_st), "sign", str(artifact)]]
+
+
+@pytest.mark.parametrize("bad_rel", ["../escape", "/abs/path", "a/../../escape", ""])
+@pytest.mark.parametrize("has_ditto", [True, False])
+def test_notarize_rejects_invalid_extra_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad_rel: str, *, has_ditto: bool
+) -> None:
+    app_bin = tmp_path / "app"
+    app_bin.write_bytes(_build_minimal_macho64_launcher())
+    monkeypatch.setattr(
+        "vacpack.signing.shutil.which", lambda name: None if (name == "ditto" and not has_ditto) else f"/usr/bin/{name}"
+    )
+    monkeypatch.setattr(
+        "vacpack.signing.subprocess.run",
+        lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0, stdout='{"status": "Accepted"}', stderr=""),
+    )
+    with pytest.raises(VacpackError, match="extra_notarize_paths"):
+        ArtifactSigner.sign(
+            app_bin,
+            TargetSpec.resolve("macos-arm64"),
+            SignConfig(mode="sign", identity="Developer ID Application: Ex", notarize=True, notary_profile="p"),
+            extra_notarize_paths=[(app_bin, bad_rel)],
+        )

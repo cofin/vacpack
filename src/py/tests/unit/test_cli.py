@@ -14,7 +14,7 @@ import vacpack
 from tests.unit.test_pe import _build_pe64_with_trailer
 from vacpack import __metadata__
 from vacpack.cli import CliApp, main
-from vacpack.config import DownloadResult, SignConfig
+from vacpack.config import DownloadResult
 from vacpack.exceptions import VacpackError
 from vacpack.signing import SignatureReport
 from vacpack.targets import TARGET_SPECS, TargetSpec
@@ -651,7 +651,27 @@ def test_cli_download_overrides_bundle_clear_and_sign_command_errors(
     assert main(["sign", str(exe), "--sign-command", '"unterminated {file}']) == 1
     assert "Invalid --sign-command" in capsys.readouterr().err
 
-    with monkeypatch.context() as mp:
-        mp.setattr("vacpack.config.os.name", "nt")
-        parsed_win = SignConfig.from_mapping({"command": r'"C:\Program Files\signer.exe" {file}'}, base_dir=tmp_path)
-    assert parsed_win.command == (r"C:\Program Files\signer.exe", "{file}")
+
+def test_cli_download_plain_config_and_named_lockfile_ignores_cwd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / "pyproject.toml").write_text('[project]\nname = "plain"\nversion = "0.1.0"\n', encoding="utf-8")
+    parser = CliApp.build_parser()
+    cfg_spec = CliApp._spec_from_pack_args(
+        parser.parse_args(["download", "--config", str(proj / "pyproject.toml")]), for_download=True
+    )
+    assert cfg_spec.name == "plain"
+    assert cfg_spec.module == "download"
+
+    other_lock = tmp_path / "other" / "pylock.toml"
+    other_lock.parent.mkdir()
+    other_lock.write_text('lock-version = "1.0"\n', encoding="utf-8")
+    monkeypatch.chdir(proj)
+    bare_spec = CliApp._spec_from_pack_args(
+        parser.parse_args(["download", "--name", "bare", "--lockfile", str(other_lock)]), for_download=True
+    )
+    assert bare_spec.name == "bare"
+    assert bare_spec.project is None
+    assert bare_spec.lockfile == other_lock

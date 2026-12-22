@@ -10,14 +10,13 @@ from vacpack.exceptions import VacpackError
 from vacpack.targets import TargetSpec
 
 __all__ = (
-    "MarkerEnv",
+    "MarkerValue",
     "ParsedRequirement",
     "Pep440Version",
     "RequirementsInfo",
     "canonicalize_name",
     "evaluate_marker",
     "filter_requirements_for_target",
-    "inspect_requirements",
     "parse_requirement_spec",
     "pip_platform_tags",
     "target_marker_env",
@@ -105,8 +104,8 @@ _KNOWN_MARKER_VARS: Final[frozenset[str]] = frozenset({
 })
 _SET_MARKER_VARS: Final[frozenset[str]] = frozenset({"dependency_groups", "extras"})
 _VERSION_OPS: Final[frozenset[str]] = frozenset({"==", "!=", "<=", ">=", "<", ">", "~="})
-_INCLUDE_PREFIXES: Final[tuple[str, ...]] = ("-r ", "-r=", "--requirement ", "--requirement=")
-_EDITABLE_PREFIXES: Final[tuple[str, ...]] = ("-e ", "--editable ", "--editable=")
+_INCLUDE_PREFIXES: Final[tuple[str, ...]] = ("-r", "--requirement ", "--requirement=")
+_EDITABLE_PREFIXES: Final[tuple[str, ...]] = ("-e", "--editable ", "--editable=")
 _MIN_COMPAT_PARTS: Final[int] = 2
 _MINOR_PARTS: Final[int] = 2
 _GLIBC_MAJOR_TWO: Final[int] = 2
@@ -121,7 +120,6 @@ _MACOS_TEN_MAJOR: Final[int] = 10
 _MACOS_TEN_MAX_MINOR: Final[int] = 16
 _MACOS_TEN_MIN_MINOR: Final[int] = 9
 _MACOS_DEFAULT: Final[tuple[int, int]] = (13, 0)
-_PAIR_LEN: Final[int] = 2
 
 
 @dataclass(frozen=True)
@@ -552,15 +550,10 @@ def parse_requirement_spec(raw: str) -> ParsedRequirement:
     return ParsedRequirement(name=name, extras=extras, specifier=specifier, url=url, marker=marker or None)
 
 
-def inspect_requirements(text: str, *, strip_self: bool = False) -> RequirementsInfo:
-    """Inspect requirements text without filtering environment markers."""
-    return _process_requirements(text, None, strip_self=strip_self, strip_markers=False)
-
-
 def filter_requirements_for_target(
-    text: str, env: MarkerEnv, *, strip_self: bool = False, strip_markers: bool = False
+    text: str, env: Optional[MarkerEnv] = None, *, strip_self: bool = False, strip_markers: bool = False
 ) -> RequirementsInfo:
-    """Filter requirements text against ``env`` and report pinning and hash coverage."""
+    """Filter requirements text against ``env`` (when given) and report pinning and hash coverage."""
     return _process_requirements(text, env, strip_self=strip_self, strip_markers=strip_markers)
 
 
@@ -790,8 +783,8 @@ def _is_pinned_requirement(req_part: str, *, has_hash: bool) -> bool:
     if _EXACT_PIN_RE.fullmatch(req_part):
         return True
     if " @ " in req_part and has_hash:
-        parts = req_part.split(" @ ", 1)
-        return len(parts) == _PAIR_LEN and bool(parts[0].strip() and parts[1].strip())
+        left, right = req_part.split(" @ ", 1)
+        return bool(left.strip() and right.strip())
     return False
 
 

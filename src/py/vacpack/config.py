@@ -159,18 +159,17 @@ def _parse_str_list(raw: object, *, field_name: str) -> tuple[str, ...]:
 
 
 def _split_command_args(raw: str, *, field_name: str) -> tuple[str, ...]:
-    posix = os.name != "nt"
     try:
-        tokens = shlex.split(raw, posix=posix)
+        if os.name != "nt":
+            return tuple(shlex.split(raw, posix=True))
+        lexer = shlex.shlex(raw, posix=True)
+        lexer.whitespace_split = True
+        lexer.commenters = ""
+        lexer.escape = ""
+        return tuple(lexer)
     except ValueError as exc:
         msg = f"Invalid {field_name}: {exc}"
         raise VacpackError(msg) from exc
-    if posix:
-        return tuple(tokens)
-    return tuple(
-        tok[1:-1] if len(tok) >= _VERSION_PAIR_LEN and tok[0] == tok[-1] and tok[0] in {"'", '"'} else tok
-        for tok in tokens
-    )
 
 
 def parse_glibc_version(value: object) -> tuple[int, int]:
@@ -220,6 +219,9 @@ class SignConfig:
             msg = f"Invalid sign mode: {mode_obj!r}"
             raise VacpackError(msg)
         if self.command:
+            if not self.command[0].strip():
+                msg = "sign.command executable must not be empty"
+                raise VacpackError(msg)
             if self.tool:
                 msg = "sign.command cannot be combined with sign.tool"
                 raise VacpackError(msg)
@@ -235,20 +237,17 @@ class SignConfig:
         """Construct a ``SignConfig`` from ``[tool.vacpack.sign]`` or a per-target sign table."""
         _check_keys(data, cls._VALID_KEYS, section)
         mode = str(data.get("mode", "auto"))
-        if mode not in _VALID_SIGN_MODES:
-            msg = f"Invalid sign mode: {mode!r}"
-            raise VacpackError(msg)
         raw_cmd = data.get("command")
         command: tuple[str, ...] = ()
         if isinstance(raw_cmd, str):
             command = _split_command_args(raw_cmd, field_name=f"{section}.command")
-            if not command:
-                msg = f"{section}.command must not be empty"
-                raise VacpackError(msg)
         elif isinstance(raw_cmd, (list, tuple)):
             command = tuple(str(part) for part in raw_cmd)
         elif raw_cmd is not None:
             msg = f"Invalid command in {section}: {raw_cmd!r}"
+            raise VacpackError(msg)
+        if raw_cmd is not None and not command:
+            msg = f"{section}.command must not be empty"
             raise VacpackError(msg)
         return cls(
             mode=cast("SignMode", mode),

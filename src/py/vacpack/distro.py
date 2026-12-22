@@ -18,7 +18,14 @@ from typing import Final, Optional
 
 from vacpack._download import download_verified as _download_verified
 from vacpack._markers import Pep440Version
-from vacpack._tooling import CommandResult, DependencyContext, DependencyRunner, DependencyRunResult, ToolHost
+from vacpack._tooling import (
+    CommandResult,
+    DependencyContext,
+    DependencyRunner,
+    DependencyRunResult,
+    ToolHost,
+    redact_command,
+)
 from vacpack._tooling import detect_lockfile as _detect_lockfile
 from vacpack.bundler import OnefileBundler
 from vacpack.config import BytecodeMode, PackConfig, PythonConfig, PythonSize
@@ -732,6 +739,8 @@ class DistributionStager:
 
     @staticmethod
     def _run_tool(cmd: list[str], cwd: Optional[Path], env: Optional[dict[str, str]], label: str) -> CommandResult:
+        redacted_timeout: Optional[str] = None
+        proc: Optional[subprocess.CompletedProcess[str]] = None
         try:
             proc = subprocess.run(
                 cmd,
@@ -744,8 +753,14 @@ class DistributionStager:
                 stdin=subprocess.DEVNULL,
             )
         except subprocess.TimeoutExpired as exc:
-            msg = f"{label} command timed out after {_DEFAULT_TOOL_TIMEOUT_SECS:.0f}s ({' '.join(cmd)})"
-            raise VacpackError(msg) from exc
+            formatted, was_redacted = redact_command(cmd)
+            msg = f"{label} command timed out after {_DEFAULT_TOOL_TIMEOUT_SECS:.0f}s ({formatted})"
+            if not was_redacted:
+                raise VacpackError(msg) from exc
+            exc.cmd = formatted
+            redacted_timeout = msg
+        if redacted_timeout is not None or proc is None:
+            raise VacpackError(redacted_timeout or f"{label} command timed out")
         return CommandResult(returncode=proc.returncode, stdout=proc.stdout, stderr=proc.stderr)
 
     @staticmethod
@@ -764,13 +779,7 @@ class DistributionStager:
 
     @classmethod
     def _build_dependency_context(
-        cls,
-        target: TargetSpec,
-        spec: PackConfig,
-        *,
-        uv_platform: Optional[str],
-        python_executable: Optional[Path],
-        cache_dir: Optional[Path],
+        cls, target: TargetSpec, spec: PackConfig, *, uv_platform: Optional[str], python_executable: Optional[Path]
     ) -> DependencyContext:
         host_triple: Optional[str]
         try:
@@ -786,7 +795,7 @@ class DistributionStager:
             raise VacpackError(msg)
         default_platform, effective_glibc = spec.effective_target_settings(target)
         effective_macos = spec.effective_min_macos(target)
-        explicit_root = cache_dir if cache_dir is not None else spec.cache_dir
+        explicit_root = spec.cache_dir
         explicit_cache = explicit_root is not None or bool(os.environ.get("VACPACK_CACHE_DIR", "").strip())
         cache_root = explicit_root.resolve() if explicit_root is not None else RuntimeCache.default_download_root()
         host = ToolHost(
@@ -812,17 +821,10 @@ class DistributionStager:
 
     @classmethod
     def download_dependencies(
-        cls,
-        target: TargetSpec,
-        spec: PackConfig,
-        *,
-        uv_platform: Optional[str] = None,
-        cache_dir: Optional[Path] = None,
+        cls, target: TargetSpec, spec: PackConfig, *, uv_platform: Optional[str] = None
     ) -> DependencyRunResult:
         """Download or verify project dependencies in the local cache without staging a bundle."""
-        ctx = cls._build_dependency_context(
-            target, spec, uv_platform=uv_platform, python_executable=None, cache_dir=cache_dir
-        )
+        ctx = cls._build_dependency_context(target, spec, uv_platform=uv_platform, python_executable=None)
         return DependencyRunner(ctx).execute(None, download_only=True)
 
     @classmethod
@@ -844,9 +846,7 @@ class DistributionStager:
             and not spec.packages
         ):
             return
-        ctx = cls._build_dependency_context(
-            target, spec, uv_platform=uv_platform, python_executable=python_executable, cache_dir=None
-        )
+        ctx = cls._build_dependency_context(target, spec, uv_platform=uv_platform, python_executable=python_executable)
         DependencyRunner(ctx).execute(site_packages, download_only=False)
 
     @staticmethod

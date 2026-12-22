@@ -94,7 +94,7 @@ Offline & Verification:
   --cache-dir DIR       Folder for all downloaded files (or set VACPACK_CACHE_DIR).
   --wheels-dir DIR      Local folder of .whl files (repeatable; skips PyPI when paired with
                         --offline).
-  --no-pypi             Skip PyPI and use wheels only from --wheels-dir or cache.
+  --no-pypi             Skip PyPI and use --wheels-dir (plus the pip wheel cache for pip).
   --index-url URL       Custom package index URL.
   --extra-index-url URL
                         Extra package index URL (repeatable).
@@ -184,7 +184,7 @@ Offline & Verification:
   --cache-dir DIR       Folder for all downloaded files (or set VACPACK_CACHE_DIR).
   --wheels-dir DIR      Local folder of .whl files (repeatable; skips PyPI when paired with
                         --offline).
-  --no-pypi             Skip PyPI and use wheels only from --wheels-dir or cache.
+  --no-pypi             Skip PyPI and use --wheels-dir (plus the pip wheel cache for pip).
   --index-url URL       Custom package index URL.
   --extra-index-url URL
                         Extra package index URL (repeatable).

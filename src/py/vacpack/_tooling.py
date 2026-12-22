@@ -9,6 +9,7 @@ import shutil
 import sys
 import sysconfig
 import tempfile
+import urllib.parse
 import zipfile
 from collections import deque
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -24,33 +25,26 @@ from vacpack._markers import (
     canonicalize_name,
     evaluate_marker,
     filter_requirements_for_target,
-    inspect_requirements,
     parse_requirement_spec,
     pip_platform_tags,
     target_marker_env,
     version_matches_specifiers,
 )
-from vacpack.config import PackConfig, TomlReader, _split_command_args
+from vacpack.config import PackConfig, TomlReader
 from vacpack.exceptions import VacpackError
 from vacpack.targets import TargetSpec
 
 __all__ = (
     "CommandResult",
-    "CommandRunner",
     "DependencyContext",
     "DependencyRunResult",
     "DependencyRunner",
-    "DetectedLockfile",
-    "ExportedRequirements",
-    "HasModuleFn",
-    "LockfileKind",
     "ToolHost",
-    "WhichFn",
     "classify_lockfile",
     "detect_lockfile",
     "expand_dependency_groups",
     "is_non_package_project",
-    "read_build_requires",
+    "redact_command",
 )
 
 LockfileKind = Literal["uv", "pylock", "pdm", "poetry", "pipenv", "requirements-lock", "requirements"]
@@ -82,9 +76,34 @@ _LOCKFILE_ORDER: Final[tuple[tuple[str, LockfileKind], ...]] = (
     ("requirements.lock", "requirements-lock"),
     ("requirements.txt", "requirements"),
 )
+_EXACT_LOCKFILES: Final[dict[str, LockfileKind]] = {"uv.lock": "uv", **dict(_LOCKFILE_ORDER)}
 _NO_EXTRAS_KINDS: Final[frozenset[str]] = frozenset({"pipenv", "requirements", "requirements-lock"})
 _PLAIN_REQ_KINDS: Final[frozenset[str]] = frozenset({"requirements", "requirements-lock"})
-_UV_MACOS_CAP: Final[tuple[int, int]] = (13, 0)
+_REQ_INCLUDE_FLAGS: Final[frozenset[str]] = frozenset({"-r", "--requirement", "-c", "--constraint"})
+_REQ_LINK_FLAGS: Final[frozenset[str]] = frozenset({"-f", "--find-links"})
+_REQ_PATH_FLAGS: Final[frozenset[str]] = frozenset({*_REQ_INCLUDE_FLAGS, *_REQ_LINK_FLAGS})
+_REQ_INDEX_FLAGS: Final[frozenset[str]] = frozenset({"-i", "--index-url", "--extra-index-url"})
+_REQ_SHORT_VALUE_FLAGS: Final[tuple[str, ...]] = ("-r", "-c", "-f", "-i")
+_REQ_VALUE_FLAGS: Final[frozenset[str]] = frozenset({
+    *_REQ_PATH_FLAGS,
+    *_REQ_INDEX_FLAGS,
+    "--no-binary",
+    "--only-binary",
+    "--all-releases",
+    "--only-final",
+    "--trusted-host",
+    "--use-feature",
+})
+_REQ_BOOL_FLAGS: Final[frozenset[str]] = frozenset({
+    "--no-index",
+    "--prefer-binary",
+    "--require-hashes",
+    "--no-require-hashes",
+    "--pre",
+})
+_EDITABLE_LINE_PREFIXES: Final[tuple[str, ...]] = ("--editable=", "--editable ", "-e")
+_FREE_THREADED_MIN_PY: Final[tuple[int, int]] = (3, 13)
+_URL_IN_ARG_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s\"']+")
 _METADATA_PARTS: Final[int] = 2
 _MINOR_PARTS: Final[int] = 2
 _MAX_WALK_STEPS: Final[int] = 500
@@ -112,7 +131,8 @@ class ToolHost:
         result = self.run(cmd, cwd, env, label)
         if result.returncode != 0:
             snippet = (result.stderr or result.stdout or "").strip()
-            msg = f"{label} command failed ({' '.join(cmd)}): {snippet}"
+            formatted, _ = redact_command(cmd)
+            msg = f"{label} command failed ({formatted}): {snippet}"
             raise VacpackError(msg)
         return result
 
@@ -286,7 +306,12 @@ class _LockfileReader:
 
     def _export_uv(self) -> ExportedRequirements:
         uv_bin = self._ctx.host.which("uv")
-        if uv_bin is None:
+        cwd = self._lock.workspace_root or self._lock.path.parent
+        if (
+            uv_bin is None
+            or (self._lock.workspace_root is None and self._is_external_lockfile())
+            or not (cwd / "pyproject.toml").is_file()
+        ):
             return self._read_uv_lock()
         extras = self._validate_pyproject_extras()
         out_file = self._tmp_dir / "uv-export.txt"
@@ -317,7 +342,6 @@ class _LockfileReader:
         if self._ctx.explicit_cache:
             cmd.extend(["--cache-dir", str(self._ctx.cache_root / "uv")])
         cmd.extend(["-o", str(out_file)])
-        cwd = self._lock.workspace_root or self._lock.path.parent
         self._ctx.host.run_checked(cmd, cwd=cwd, env=_uv_env(), label="uv")
         return ExportedRequirements(
             text=out_file.read_text(encoding="utf-8"), is_locked=True, extra_find_links=(), source=self._lock.path
@@ -353,7 +377,7 @@ class _LockfileReader:
 
     def _export_poetry(self) -> ExportedRequirements:
         poetry_bin = self._ctx.host.which("poetry")
-        if poetry_bin is None or self._is_external_lockfile("poetry.lock"):
+        if poetry_bin is None or self._is_external_lockfile():
             return self._read_poetry_lock()
         extras = self._validate_pyproject_extras()
         out_file = self._tmp_dir / "poetry-export.txt"
@@ -384,17 +408,16 @@ class _LockfileReader:
         if "export" in combined and ("not defined" in combined or "does not exist" in combined):
             return self._read_poetry_lock()
         snippet = (result.stderr or result.stdout or "").strip()
-        msg = f"poetry command failed ({' '.join(cmd)}): {snippet}"
+        formatted, _ = redact_command(cmd)
+        msg = f"poetry command failed ({formatted}): {snippet}"
         raise VacpackError(msg)
 
-    def _is_external_lockfile(self, default_name: str) -> bool:
-        if self._lock.path.name != default_name:
-            return True
+    def _is_external_lockfile(self) -> bool:
         return self._req.project_dir is not None and self._req.project_dir.resolve() != self._lock.path.parent.resolve()
 
     def _export_pipenv(self) -> ExportedRequirements:
         pipenv_bin = self._ctx.host.which("pipenv")
-        if pipenv_bin is None or self._is_external_lockfile("Pipfile.lock"):
+        if pipenv_bin is None or self._is_external_lockfile():
             return self._read_pipfile_lock()
         cmd = [pipenv_bin, "requirements", "--hash"]
         if self._req.raw_groups:
@@ -505,7 +528,8 @@ class _LockfileReader:
         )
         _validate_groups(dev_map, self._req.groups, source=self._lock.path.name)
 
-        selected, find_links = self._walk_uv_graph((root_idx, root_pkg, root_name), by_name, resolved_extras, dev_map)
+        selected = self._walk_uv_graph((root_idx, root_pkg, root_name), by_name, resolved_extras, dev_map)
+        find_links: list[Path] = []
         lines = [self._format_uv_package(pkg, find_links) for pkg in selected.values()]
         return _build_export(sorted(lines), find_links, self._lock.path)
 
@@ -540,13 +564,12 @@ class _LockfileReader:
         by_name: Mapping[str, list[tuple[int, Mapping[str, Any]]]],
         resolved_extras: Sequence[str],
         dev_map: Mapping[str, Any],
-    ) -> tuple[dict[str, Mapping[str, Any]], list[Path]]:
-        root_idx, root_pkg, root_name = root
+    ) -> dict[str, Mapping[str, Any]]:
+        root_idx, root_pkg, _ = root
         queue: deque[tuple[int, Mapping[str, Any], Optional[str]]] = deque([(root_idx, root_pkg, None)])
         queue.extend((root_idx, root_pkg, extra) for extra in resolved_extras)
         visited: set[tuple[int, Optional[str]]] = set()
         selected: dict[str, Mapping[str, Any]] = {}
-        find_links: list[Path] = []
         extra_edges: list[Mapping[str, Any]] = []
         for group in self._req.groups:
             extra_edges.extend(_as_mapping_list(dev_map.get(group, ())))
@@ -566,8 +589,8 @@ class _LockfileReader:
                     opt = _canon_table(node_pkg.get("optional-dependencies"))
                     edges = _as_mapping_list(opt.get(node_extra, ()))
             for edge in edges:
-                self._enqueue_uv_edge(edge, (root_idx, root_pkg, root_name), by_name, (queue, selected))
-        return selected, find_links
+                self._enqueue_uv_edge(edge, root, by_name, (queue, selected))
+        return selected
 
     def _enqueue_uv_edge(
         self,
@@ -931,9 +954,12 @@ class _PipCrossWalker:
             self._wheel_cache.mkdir(parents=True, exist_ok=True)
             cached = self._wheel_cache / downloaded.name
             if not cached.is_file():
-                shutil.copy2(downloaded, cached)
+                _atomic_copy_file(downloaded, cached)
             final_path = cached
         meta = _read_wheel_metadata(final_path)
+        if url and spec_str and not version_matches_specifiers(meta.version, spec_str):
+            msg = f"Direct URL wheel {final_path.name} (version {meta.version}) does not satisfy '{canon}{spec_str}'."
+            raise VacpackError(msg)
         self._chosen_wheel[canon] = final_path
         self._chosen_version[canon] = meta.version
         self._chosen_url[canon] = url
@@ -1026,7 +1052,7 @@ class DependencyRunner:
                 )
             if wheel_to_install is not None:
                 self._ctx.host.validate_wheel(wheel_to_install, self._ctx.target)
-                if not self._project_name and zipfile.is_zipfile(wheel_to_install):
+                if not self._project_name:
                     self._project_name = _read_wheel_metadata(wheel_to_install).name
 
             has_project_wheel = wheel_to_install is not None or needs_build
@@ -1099,20 +1125,7 @@ class DependencyRunner:
 
     def _select_installer(self) -> tuple[InstallerName, list[str]]:
         mode = self._ctx.spec.installer
-        min_mac = self._ctx.min_macos
-        above_uv_cap = (
-            self._ctx.target.os_name == "darwin"
-            and not self._ctx.is_native
-            and min_mac is not None
-            and min_mac > _UV_MACOS_CAP
-        )
         if mode == "uv":
-            if above_uv_cap and min_mac is not None:
-                msg = (
-                    f"uv cannot cross-target macOS {min_mac[0]}.{min_mac[1]} because it caps at macOS 13.0. "
-                    "Use --installer pip or build on macOS."
-                )
-                raise VacpackError(msg)
             uv_bin = self._ctx.host.which("uv")
             if uv_bin is None:
                 msg = "The 'uv' executable is required when installer='uv'."
@@ -1124,15 +1137,6 @@ class DependencyRunner:
                 msg = "Could not find 'pip' (checked current Python, PATH, and project .venv)."
                 raise VacpackError(msg)
             return "pip", pip_cmd
-        if above_uv_cap and min_mac is not None:
-            pip_cmd = self._find_pip()
-            if pip_cmd is not None:
-                return "pip", pip_cmd
-            msg = (
-                f"Cross-targeting macOS {min_mac[0]}.{min_mac[1]} requires 'pip' because uv caps "
-                "macOS cross-builds at 13.0, and 'pip' was not found."
-            )
-            raise VacpackError(msg)
         uv_bin = self._ctx.host.which("uv")
         if uv_bin is not None:
             return "uv", [uv_bin]
@@ -1159,15 +1163,21 @@ class DependencyRunner:
     def _resolve_builder(
         self, lock: Optional[DetectedLockfile], *, installer_name: InstallerName, download_only: bool
     ) -> tuple[BuilderName, list[str]]:
-        requested = self._ctx.spec.builder
+        spec = self._ctx.spec
+        requested = spec.builder
         if requested != "auto":
+            if requested not in {"uv", "pip"} and (spec.offline or spec.effective_no_pypi):
+                msg = (
+                    f"Builder {requested!r} does not support --offline or --no-pypi builds. "
+                    "Use --builder uv, --builder pip, or --builder auto."
+                )
+                raise VacpackError(msg)
             cmd = self._builder_cmd(requested)
             if cmd is None:
                 msg = f"Requested builder {requested!r} is not installed."
                 raise VacpackError(msg)
             return requested, cmd
         preferred = self._preferred_builder(lock)
-        spec = self._ctx.spec
         constrained = (
             download_only
             or spec.offline
@@ -1237,20 +1247,21 @@ class DependencyRunner:
         return self._build_wheel(builder_name, builder_cmd, project_dir, out_dir)
 
     def _cache_pip_build_requires(self, pip_cmd: list[str], project_dir: Path, tmp_dir: Path) -> None:
-        requires = read_build_requires(self._pyproject_doc)
+        build_sys = self._pyproject_doc.get("build-system")
+        raw_reqs = build_sys.get("requires") if isinstance(build_sys, Mapping) else None
+        requires = (
+            tuple(str(item).strip() for item in raw_reqs if str(item).strip())
+            if isinstance(raw_reqs, (list, tuple))
+            else ()
+        )
         if not requires:
             return
+        spec = self._ctx.spec
         build_host_dir = self._ctx.cache_root / "wheels" / "build-host"
-        if self._ctx.spec.offline:
-            verify_dir = tmp_dir / "verify-build-host"
-            verify_dir.mkdir(parents=True, exist_ok=True)
-            links = [build_host_dir] if build_host_dir.is_dir() else []
-            cmd = [*pip_cmd, "download", "--dest", str(verify_dir), *self._pip_index_args(links, force_local=True)]
-            cmd.extend(requires)
-            self._ctx.host.run_checked(cmd, cwd=project_dir, env=_pip_env(), label="pip")
-            return
-        build_host_dir.mkdir(parents=True, exist_ok=True)
-        cmd = [*pip_cmd, "download", "--dest", str(build_host_dir), *self._pip_index_args((), force_local=False)]
+        links = [build_host_dir] if (spec.offline or spec.no_pypi) and build_host_dir.is_dir() else []
+        dest = (tmp_dir / "verify-build-host") if spec.offline else build_host_dir
+        dest.mkdir(parents=True, exist_ok=True)
+        cmd = [*pip_cmd, "download", "--dest", str(dest), *self._pip_index_args(links, force_local=spec.offline)]
         cmd.extend(requires)
         self._ctx.host.run_checked(cmd, cwd=project_dir, env=_pip_env(), label="pip")
 
@@ -1260,7 +1271,7 @@ class DependencyRunner:
         if builder_name == "uv":
             cmd = [*builder_cmd, "build", "--wheel", "--out-dir", str(out_dir), str(project_dir)]
             self._append_uv_index_args(cmd, ())
-            env = _uv_env()
+            env = self._uv_target_env() if self._ctx.is_native else _uv_env()
         elif builder_name == "pdm":
             cmd = [*builder_cmd, "build", "--no-sdist", "--dest", str(out_dir)]
         elif builder_name == "poetry":
@@ -1304,14 +1315,12 @@ class DependencyRunner:
             if proj_extras:
                 available: Collection[str] = proj_extras
                 source = "pyproject.toml"
-            elif wheel_to_install is not None and zipfile.is_zipfile(wheel_to_install):
+            elif wheel_to_install is not None:
                 available = _read_wheel_metadata(wheel_to_install).provides_extras
                 source = wheel_to_install.name
             else:
                 available = ()
-                source = (
-                    "pyproject.toml" if self._pyproject_doc else (wheel_to_install.name if wheel_to_install else "")
-                )
+                source = "pyproject.toml" if self._pyproject_doc else ""
             resolved_extras = _resolve_extras(available, req_extras, all_extras=all_extras, source=source)
             if proj_extras and self._project_name:
                 resolved_extras = _expand_self_extras(self._project_name, proj_extras, resolved_extras)
@@ -1353,6 +1362,7 @@ class DependencyRunner:
     ) -> None:
         tmp_dir, download_only, has_project_wheel = opts
         spec = self._ctx.spec
+        uv_env = self._uv_target_env()
         if exported is None:
             if spec.require_hashes:
                 msg = "require_hashes requires a lockfile or a hash-pinned requirements file, and none was found."
@@ -1367,26 +1377,19 @@ class DependencyRunner:
                 return
             cmd = self._uv_install_base(uv_bin, site_packages, (), use_hashes=False, no_deps=False)
             cmd.extend(args)
-            self._ctx.host.run_checked(cmd, cwd=self._project_dir, env=_uv_env(), label="uv")
+            self._ctx.host.run_checked(cmd, cwd=self._project_dir, env=uv_env, label="uv")
             return
 
         base_env = target_marker_env(self._ctx.target, spec.python.version, full_version=self._ctx.python_full_version)
-        info = filter_requirements_for_target(
-            exported.text, base_env, strip_self=has_project_wheel, strip_markers=False
-        )
-        raw_info = inspect_requirements(exported.text, strip_self=False)
+        info = filter_requirements_for_target(exported.text, base_env, strip_self=has_project_wheel, strip_markers=True)
         use_hashes = spec.require_hashes or info.all_hashed
-        auto_hashed = info.all_hashed and not spec.require_hashes
         use_no_deps = exported.is_locked or (info.all_pinned and info.all_hashed)
         separate_wheel = use_hashes or use_no_deps or not info.has_requirements
-        separate_pkgs = bool(spec.packages) and not spec.require_hashes and (auto_hashed or use_no_deps)
+        separate_pkgs = bool(spec.packages) and not spec.require_hashes and (info.all_hashed or use_no_deps)
         pkgs_installed = False
 
         if info.has_requirements:
-            stripped = filter_requirements_for_target(
-                exported.text, base_env, strip_self=has_project_wheel, strip_markers=True
-            )
-            req_file = self._write_uv_req_file(exported, (info, raw_info, stripped), tmp_dir)
+            req_file = self._write_uv_req_file(exported, info, tmp_dir)
             cmd = self._uv_install_base(
                 uv_bin, site_packages, exported.extra_find_links, use_hashes=use_hashes, no_deps=use_no_deps
             )
@@ -1396,38 +1399,38 @@ class DependencyRunner:
             if spec.packages and not separate_pkgs:
                 cmd.extend(spec.packages)
                 pkgs_installed = True
-            self._ctx.host.run_checked(cmd, cwd=self._project_dir, env=_uv_env(), label="uv")
+            self._ctx.host.run_checked(cmd, cwd=self._project_dir, env=uv_env, label="uv")
 
         if spec.packages and not pkgs_installed:
             pkg_cmd = self._uv_install_base(
                 uv_bin, site_packages, exported.extra_find_links, use_hashes=spec.require_hashes, no_deps=False
             )
             pkg_cmd.extend(spec.packages)
-            self._ctx.host.run_checked(pkg_cmd, cwd=self._project_dir, env=_uv_env(), label="uv")
+            self._ctx.host.run_checked(pkg_cmd, cwd=self._project_dir, env=uv_env, label="uv")
 
         if wheel_to_install is not None and separate_wheel and not download_only:
             local_cmd = self._uv_local_wheel_cmd(uv_bin, site_packages)
             local_cmd.append(str(wheel_to_install))
-            self._ctx.host.run_checked(local_cmd, cwd=self._project_dir, env=_uv_env(), label="uv")
+            self._ctx.host.run_checked(local_cmd, cwd=self._project_dir, env=uv_env, label="uv")
 
-    def _write_uv_req_file(
-        self,
-        exported: ExportedRequirements,
-        infos: tuple[RequirementsInfo, RequirementsInfo, RequirementsInfo],
-        tmp_dir: Path,
-    ) -> Path:
-        info, raw_info, stripped = infos
+    def _write_uv_req_file(self, exported: ExportedRequirements, info: RequirementsInfo, tmp_dir: Path) -> Path:
+        strip_index = self._ctx.spec.effective_no_pypi
         if (
             self._ctx.spec.requirements is not None
-            and classify_lockfile(exported.source) != "pylock"
-            and info.lines == raw_info.lines
-            and info.lines == stripped.lines
+            and classify_lockfile(exported.source) in _PLAIN_REQ_KINDS
+            and not (strip_index and info.option_lines)
+            and info.lines == filter_requirements_for_target(exported.text).lines
         ):
             return exported.source
         req_file = tmp_dir / "requirements.txt"
-        rewritten = self._rewrite_req_lines(stripped, source=exported.source, allow_includes=True, strip_index=False)
+        rewritten = self._rewrite_req_lines(
+            info, source=exported.source, allow_includes=True, strip_index=strip_index, offline=self._ctx.spec.offline
+        )
         req_file.write_text("\n".join(rewritten) + "\n", encoding="utf-8")
         return req_file
+
+    def _uv_target_env(self) -> dict[str, str]:
+        return _uv_env(self._ctx.min_macos if self._ctx.target.os_name == "darwin" else None)
 
     def _uv_install_base(
         self, uv_bin: str, site_packages: Path, extra_links: Sequence[Path], *, use_hashes: bool, no_deps: bool
@@ -1454,14 +1457,7 @@ class DependencyRunner:
         return cmd
 
     def _append_uv_platform_and_python(self, cmd: list[str]) -> None:
-        omit_platform = (
-            self._ctx.target.os_name == "darwin"
-            and self._ctx.is_native
-            and self._ctx.min_macos is not None
-            and self._ctx.min_macos > _UV_MACOS_CAP
-        )
-        if not omit_platform:
-            cmd.extend(["--python-platform", self._ctx.uv_platform])
+        cmd.extend(["--python-platform", self._ctx.uv_platform])
         py_ver = self._ctx.spec.python.version.strip()
         py_exe = self._ctx.python_executable
         resolved_py = py_exe.resolve() if py_exe is not None and py_exe.is_file() else None
@@ -1523,7 +1519,7 @@ class DependencyRunner:
         allow_includes = self._can_use_native_pip_resolver(pip_cmd)
         if not use_no_deps and not use_hashes:
             extra_opts = self._parse_pip_option_lines(
-                info.option_lines, source=exported.source, allow_includes=allow_includes
+                info.option_lines, source=exported.source, allow_includes=allow_includes, offline=spec.offline
             )
             self._run_pip_unlocked(
                 pip_cmd,
@@ -1542,12 +1538,23 @@ class DependencyRunner:
         if spec.offline:
             _reject_offline_direct_urls(info.requirement_lines)
         locked_lines = self._rewrite_req_lines(
-            info, source=exported.source, allow_includes=allow_includes, strip_index=(spec.offline or spec.no_pypi)
+            info,
+            source=exported.source,
+            allow_includes=allow_includes,
+            strip_index=(spec.offline or spec.effective_no_pypi),
+            offline=spec.offline,
+        )
+        local_lines = (
+            locked_lines
+            if (spec.offline or spec.effective_no_pypi or not info.option_lines)
+            else self._rewrite_req_lines(
+                info, source=exported.source, allow_includes=allow_includes, strip_index=True, offline=False
+            )
         )
         self._run_pip_locked(
             pip_cmd,
             site_packages,
-            (info, locked_lines, exported.extra_find_links, use_hashes),
+            (info, locked_lines, local_lines, exported.extra_find_links, use_hashes),
             (tmp_dir, download_only),
         )
         if spec.packages and not spec.require_hashes:
@@ -1564,13 +1571,14 @@ class DependencyRunner:
         self,
         pip_cmd: list[str],
         site_packages: Optional[Path],
-        plan: tuple[RequirementsInfo, tuple[str, ...], tuple[Path, ...], bool],
+        plan: tuple[RequirementsInfo, tuple[str, ...], tuple[str, ...], tuple[Path, ...], bool],
         opts: tuple[Path, bool],
     ) -> None:
-        info, locked_lines, extra_links, use_hashes = plan
+        info, locked_lines, local_lines, extra_links, use_hashes = plan
         tmp_dir, download_only = opts
         spec = self._ctx.spec
-        if not info.has_requirements and not (spec.packages and spec.require_hashes):
+        extra_pkgs = list(spec.packages) if spec.packages and spec.require_hashes else []
+        if not info.has_requirements and not extra_pkgs:
             return
         wheel_cache = self._pip_wheel_cache()
         target_args = self._pip_target_args()
@@ -1580,39 +1588,29 @@ class DependencyRunner:
             filtered = tmp_dir / "pip-requirements.txt"
             filtered.write_text("\n".join(locked_lines) + "\n", encoding="utf-8")
             req_args.extend(["-r", str(filtered)])
-        if spec.packages and spec.require_hashes:
-            req_args.extend(spec.packages)
+        req_args.extend(extra_pkgs)
         cache_links = [*extra_links, *([wheel_cache] if wheel_cache.is_dir() else [])]
-        if not spec.offline:
-            wheel_cache.mkdir(parents=True, exist_ok=True)
+        if not spec.offline or download_only:
+            dest = (tmp_dir / "pip-verify") if spec.offline else wheel_cache
+            dest.mkdir(parents=True, exist_ok=True)
             dl_cmd = [
                 *pip_cmd,
                 "download",
                 "--dest",
-                str(wheel_cache),
+                str(dest),
                 "--no-deps",
                 *target_args,
-                *self._pip_index_args(cache_links, force_local=False),
-                *hash_args,
-                *req_args,
-            ]
-            self._ctx.host.run_checked(dl_cmd, cwd=self._project_dir, env=_pip_env(), label="pip")
-        elif download_only:
-            verify_dir = tmp_dir / "pip-verify"
-            verify_dir.mkdir(parents=True, exist_ok=True)
-            dl_cmd = [
-                *pip_cmd,
-                "download",
-                "--dest",
-                str(verify_dir),
-                "--no-deps",
-                *target_args,
-                *self._pip_index_args(cache_links, force_local=True),
+                *self._pip_index_args(cache_links, force_local=spec.offline),
                 *hash_args,
                 *req_args,
             ]
             self._ctx.host.run_checked(dl_cmd, cwd=self._project_dir, env=_pip_env(), label="pip")
         if not download_only and site_packages is not None:
+            inst_req_args = req_args
+            if info.has_requirements and local_lines != locked_lines:
+                local_file = tmp_dir / "pip-requirements-local.txt"
+                local_file.write_text("\n".join(local_lines) + "\n", encoding="utf-8")
+                inst_req_args = ["-r", str(local_file), *extra_pkgs]
             local_links = [*extra_links, *([wheel_cache] if wheel_cache.is_dir() else [])]
             inst_cmd = [
                 *pip_cmd,
@@ -1624,7 +1622,7 @@ class DependencyRunner:
                 *target_args,
                 *self._pip_index_args(local_links, force_local=True),
                 *hash_args,
-                *req_args,
+                *inst_req_args,
             ]
             self._ctx.host.run_checked(inst_cmd, cwd=self._project_dir, env=_pip_env(), label="pip")
 
@@ -1649,14 +1647,19 @@ class DependencyRunner:
                 (tmp_dir, download_only),
             )
             return
+        spec = self._ctx.spec
+        use_local_cache = spec.offline or spec.effective_no_pypi
         wheel_cache = self._pip_wheel_cache()
         target_args = self._pip_target_args()
-        opt_args = self._filter_pip_option_args(
-            extra_opts, strip_index=(self._ctx.spec.offline or self._ctx.spec.no_pypi)
-        )
+        opt_args = self._filter_pip_option_args(extra_opts, strip_index=use_local_cache)
+        opt_file_args: list[str] = []
+        if opt_args:
+            opt_file = tmp_dir / "pip-walk-options.txt"
+            opt_file.write_text("\n".join(self._render_pip_option_lines(opt_args)) + "\n", encoding="utf-8")
+            opt_file_args = ["-r", str(opt_file)]
 
         def _download_one(req_arg: str, dest: Path) -> Path:
-            links = [*extra_links, *([wheel_cache] if self._ctx.spec.offline and wheel_cache.is_dir() else [])]
+            links = [*extra_links, *([wheel_cache] if use_local_cache and wheel_cache.is_dir() else [])]
             cmd = [
                 *pip_cmd,
                 "download",
@@ -1664,8 +1667,8 @@ class DependencyRunner:
                 str(dest),
                 "--no-deps",
                 *target_args,
-                *opt_args,
-                *self._pip_index_args(links, force_local=self._ctx.spec.offline),
+                *self._pip_index_args(links, force_local=spec.offline),
+                *opt_file_args,
                 req_arg,
             ]
             self._ctx.host.run_checked(cmd, cwd=self._project_dir, env=_pip_env(), label="pip")
@@ -1691,43 +1694,42 @@ class DependencyRunner:
     ) -> None:
         wheel_to_install, extras, req_lines, extra_links, extra_opts = inputs
         tmp_dir, download_only = opts
-        args: list[str] = [_format_wheel_arg(wheel_to_install, extras)] if wheel_to_install is not None else []
-        if req_lines:
-            if self._ctx.spec.offline:
-                _reject_offline_direct_urls(req_lines)
-            native_req = tmp_dir / "pip-native-requirements.txt"
-            native_req.write_text("\n".join(req_lines) + "\n", encoding="utf-8")
-            args.extend(["-r", str(native_req)])
+        spec = self._ctx.spec
+        if req_lines and spec.offline:
+            _reject_offline_direct_urls(req_lines)
+        wheel_args: list[str] = [_format_wheel_arg(wheel_to_install, extras)] if wheel_to_install is not None else []
+        local_opts = self._filter_pip_option_args(extra_opts, strip_index=True)
+        dl_opts = (
+            local_opts
+            if (spec.offline or spec.effective_no_pypi)
+            else self._filter_pip_option_args(extra_opts, strip_index=False)
+        )
+        dl_args = [*wheel_args, *self._write_pip_req_args(tmp_dir / "pip-native-requirements.txt", dl_opts, req_lines)]
+        local_args = (
+            dl_args
+            if local_opts == dl_opts
+            else [
+                *wheel_args,
+                *self._write_pip_req_args(tmp_dir / "pip-native-requirements-local.txt", local_opts, req_lines),
+            ]
+        )
         wheel_cache = self._pip_wheel_cache()
         target_args = self._pip_target_args()
-        local_opts = self._filter_pip_option_args(extra_opts, strip_index=True)
-        if not self._ctx.spec.offline:
-            wheel_cache.mkdir(parents=True, exist_ok=True)
-            online_opts = self._filter_pip_option_args(extra_opts, strip_index=self._ctx.spec.no_pypi)
-            dl_cmd = [
-                *pip_cmd,
-                "download",
-                "--dest",
-                str(wheel_cache),
-                *target_args,
-                *online_opts,
-                *self._pip_index_args(extra_links, force_local=False),
-                *args,
+        if not spec.offline or download_only:
+            dl_links = [
+                *extra_links,
+                *([wheel_cache] if (spec.offline or spec.effective_no_pypi) and wheel_cache.is_dir() else []),
             ]
-            self._ctx.host.run_checked(dl_cmd, cwd=self._project_dir, env=_pip_env(), label="pip")
-        elif download_only:
-            verify_dir = tmp_dir / "pip-verify-native"
-            verify_dir.mkdir(parents=True, exist_ok=True)
-            links = [*extra_links, *([wheel_cache] if wheel_cache.is_dir() else [])]
+            dest = (tmp_dir / "pip-verify-native") if spec.offline else wheel_cache
+            dest.mkdir(parents=True, exist_ok=True)
             dl_cmd = [
                 *pip_cmd,
                 "download",
                 "--dest",
-                str(verify_dir),
+                str(dest),
                 *target_args,
-                *local_opts,
-                *self._pip_index_args(links, force_local=True),
-                *args,
+                *self._pip_index_args(dl_links, force_local=spec.offline),
+                *dl_args,
             ]
             self._ctx.host.run_checked(dl_cmd, cwd=self._project_dir, env=_pip_env(), label="pip")
         if not download_only and site_packages is not None:
@@ -1739,69 +1741,122 @@ class DependencyRunner:
                 str(site_packages),
                 "--no-compile",
                 *target_args,
-                *local_opts,
                 *self._pip_index_args(links, force_local=True),
-                *args,
+                *local_args,
             ]
             self._ctx.host.run_checked(inst_cmd, cwd=self._project_dir, env=_pip_env(), label="pip")
 
     @classmethod
+    def _write_pip_req_args(cls, path: Path, opt_tokens: Sequence[str], req_lines: Sequence[str]) -> list[str]:
+        lines = [*cls._render_pip_option_lines(opt_tokens), *req_lines]
+        if not lines:
+            return []
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return ["-r", str(path)]
+
+    @staticmethod
+    def _render_pip_option_lines(opt_tokens: Sequence[str]) -> list[str]:
+        lines: list[str] = []
+        idx = 0
+        while idx < len(opt_tokens):
+            token = opt_tokens[idx]
+            if token in _REQ_VALUE_FLAGS and idx + 1 < len(opt_tokens):
+                lines.append(shlex.join((token, opt_tokens[idx + 1])))
+                idx += 2
+            else:
+                lines.append(shlex.quote(token))
+                idx += 1
+        return lines
+
+    @classmethod
     def _rewrite_req_lines(
-        cls, info: RequirementsInfo, *, source: Path, allow_includes: bool, strip_index: bool
+        cls, info: RequirementsInfo, *, source: Path, allow_includes: bool, strip_index: bool, offline: bool
     ) -> tuple[str, ...]:
         if not info.option_lines:
             return info.lines
-        rendered: list[str] = []
-        for line in info.option_lines:
-            tokens = cls._parse_pip_option_lines((line,), source=source, allow_includes=allow_includes)
-            kept = cls._filter_pip_option_args(tokens, strip_index=strip_index)
-            if kept:
-                rendered.append(shlex.join(kept))
-        return (*rendered, *info.requirement_lines)
+        tokens = cls._parse_pip_option_lines(
+            info.option_lines, source=source, allow_includes=allow_includes, offline=offline
+        )
+        kept = cls._filter_pip_option_args(tokens, strip_index=strip_index)
+        return (*cls._render_pip_option_lines(kept), *info.requirement_lines)
 
     @staticmethod
-    def _parse_pip_option_lines(option_lines: Sequence[str], *, source: Path, allow_includes: bool) -> tuple[str, ...]:
-        include_flags = {"-r", "--requirement", "-c", "--constraint"}
-        path_flags = {*include_flags, "-f", "--find-links"}
-        index_flags = {"-i", "--index-url", "--extra-index-url"}
+    def _split_req_option_token(token: str) -> tuple[str, Optional[str]]:
+        if token.startswith("--"):
+            flag, sep, inline_val = token.partition("=")
+            return flag, (inline_val if sep else None)
+        for short in _REQ_SHORT_VALUE_FLAGS:
+            if token.startswith(short) and len(token) > len(short):
+                return short, token[len(short) :].removeprefix("=")
+        return token, None
+
+    @staticmethod
+    def _normalize_req_option_value(
+        flag: str, raw_val: str, *, line: str, source: Path, allow_includes: bool, offline: bool
+    ) -> str:
+        if flag in _REQ_INCLUDE_FLAGS and not allow_includes:
+            msg = (
+                f"Unsupported option {line!r} in {source.name} for cross-target pip builds. "
+                "Flatten the file, add a lockfile, or install 'uv'."
+            )
+            raise VacpackError(msg)
+        if flag in _REQ_INCLUDE_FLAGS and offline and _is_remote_url(raw_val):
+            safe_val, _ = redact_command((raw_val,))
+            msg = f"Cannot fetch remote {flag} URL {safe_val!r} from {source.name} in offline mode."
+            raise VacpackError(msg)
+        if flag in _REQ_PATH_FLAGS and raw_val and "://" not in raw_val and not Path(raw_val).is_absolute():
+            return str((source.parent / raw_val).resolve())
+        return raw_val
+
+    @classmethod
+    def _parse_pip_option_lines(
+        cls, option_lines: Sequence[str], *, source: Path, allow_includes: bool, offline: bool
+    ) -> tuple[str, ...]:
         parsed: list[str] = []
         for line in option_lines:
-            tokens = list(_split_command_args(line, field_name=f"option in {source.name}"))
-            if not tokens:
-                continue
-            flag, sep, inline_val = tokens[0].partition("=")
-            if flag in include_flags and not allow_includes:
-                msg = (
-                    f"Unsupported option {line!r} in unlocked {source.name} for cross-target pip builds. "
-                    "Flatten the file, add a lockfile, or install 'uv'."
+            try:
+                tokens = shlex.split(line, posix=True)
+            except ValueError as exc:
+                msg = f"Invalid option in {source.name}: {exc}"
+                raise VacpackError(msg) from exc
+            idx = 0
+            while idx < len(tokens):
+                flag, inline_val = cls._split_req_option_token(tokens[idx])
+                if flag in _REQ_BOOL_FLAGS:
+                    if inline_val is not None:
+                        msg = f"Option {flag!r} in {source.name} does not accept a value."
+                        raise VacpackError(msg)
+                    parsed.append(flag)
+                    idx += 1
+                    continue
+                if flag not in _REQ_VALUE_FLAGS:
+                    msg = f"Unsupported option {flag!r} in {source.name}."
+                    raise VacpackError(msg)
+                if inline_val is not None:
+                    raw_val, idx = inline_val, idx + 1
+                elif idx + 1 < len(tokens):
+                    raw_val, idx = tokens[idx + 1], idx + 2
+                else:
+                    msg = f"Missing value for option {flag!r} in {source.name}."
+                    raise VacpackError(msg)
+                norm_val = cls._normalize_req_option_value(
+                    flag, raw_val, line=line, source=source, allow_includes=allow_includes, offline=offline
                 )
-                raise VacpackError(msg)
-            if flag in path_flags:
-                raw_val = inline_val if sep else (tokens[1] if len(tokens) > 1 else "")
-                rest = tokens[1:] if sep else tokens[2:]
-                if raw_val and "://" not in raw_val and not Path(raw_val).is_absolute():
-                    raw_val = str((source.parent / raw_val).resolve())
-                parsed.extend([flag, raw_val, *rest] if raw_val else tokens)
-            elif flag in index_flags and sep:
-                parsed.extend([flag, inline_val, *tokens[1:]])
-            else:
-                parsed.extend(tokens)
+                parsed.extend((flag, norm_val))
         return tuple(parsed)
 
     @staticmethod
     def _filter_pip_option_args(extra_opts: Sequence[str], *, strip_index: bool) -> list[str]:
         if not strip_index:
             return list(extra_opts)
-        index_flags = {"-i", "--index-url", "--extra-index-url"}
-        link_flags = {"-f", "--find-links"}
         kept: list[str] = []
         idx = 0
         while idx < len(extra_opts):
             token = extra_opts[idx]
-            if token in index_flags:
+            if token in _REQ_INDEX_FLAGS:
                 idx += 2
                 continue
-            if token in link_flags and idx + 1 < len(extra_opts) and _is_remote_url(extra_opts[idx + 1]):
+            if token in _REQ_LINK_FLAGS and idx + 1 < len(extra_opts) and _is_remote_url(extra_opts[idx + 1]):
                 idx += 2
                 continue
             kept.append(token)
@@ -1834,10 +1889,17 @@ class DependencyRunner:
         result = self._ctx.host.run([*pip_cmd, "--version"], self._project_dir, _pip_env(), "pip")
         if result.returncode != 0:
             return False
-        match = re.search(r"\(python\s+(\d+\.\d+)(t?)\)", result.stdout)
-        if match is None:
+        match = re.search(r"\(python\s+(\d+)\.(\d+)\)", result.stdout)
+        if match is None or f"{match.group(1)}.{match.group(2)}" != want_minor:
             return False
-        return match.group(1) == want_minor and bool(match.group(2)) == want_ft
+        if (int(match.group(1)), int(match.group(2))) < _FREE_THREADED_MIN_PY:
+            return not want_ft
+        dbg = self._ctx.host.run([*pip_cmd, "debug"], self._project_dir, _pip_env(), "pip")
+        if dbg.returncode != 0:
+            return False
+        nodot = want_minor.replace(".", "")
+        tag_match = re.search(rf"^\s*cp{nodot}-cp{nodot}(t?)d?-", dbg.stdout, re.MULTILINE)
+        return tag_match is not None and bool(tag_match.group(1)) == want_ft
 
     def _can_use_native_pip_resolver(self, pip_cmd: Sequence[str]) -> bool:
         if not self._ctx.is_native:
@@ -1865,9 +1927,11 @@ class DependencyRunner:
         base = py_ver[:-1] if freethreaded else py_ver
         minor = ".".join(base.split(".")[:_MINOR_PARTS])
         args.extend(["--python-version", minor, "--implementation", "cp"])
+        nodot = minor.replace(".", "")
         if freethreaded:
-            nodot = minor.replace(".", "")
             args.extend(["--abi", f"cp{nodot}t", "--abi", "none"])
+        else:
+            args.extend(["--abi", f"cp{nodot}"])
         args.append("--only-binary=:all:")
         return args
 
@@ -1897,17 +1961,28 @@ class DependencyRunner:
         )
 
 
+def redact_command(cmd: Sequence[str]) -> tuple[str, bool]:
+    """Format ``cmd`` with URL userinfo credentials masked, returning ``(text, was_redacted)``."""
+    redacted = False
+
+    def _mask(match: re.Match[str]) -> str:
+        nonlocal redacted
+        raw = match.group(0)
+        parts = urllib.parse.urlsplit(raw)
+        if "@" not in parts.netloc:
+            return raw
+        _, _, hostport = parts.netloc.rpartition("@")
+        redacted = True
+        return urllib.parse.urlunsplit(parts._replace(netloc=f"***@{hostport}"))
+
+    rendered = [_URL_IN_ARG_RE.sub(_mask, part) if "://" in part and "@" in part else part for part in cmd]
+    return " ".join(rendered), redacted
+
+
 def classify_lockfile(path: Path) -> LockfileKind:
     """Classify a lockfile or requirements path by its filename."""
     name = path.name
-    exact: dict[str, LockfileKind] = {
-        "uv.lock": "uv",
-        "pylock.toml": "pylock",
-        "pdm.lock": "pdm",
-        "poetry.lock": "poetry",
-        "Pipfile.lock": "pipenv",
-    }
-    matched = exact.get(name)
+    matched = _EXACT_LOCKFILES.get(name)
     if matched is not None:
         return matched
     if name.startswith("pylock.") and name.endswith(".toml"):
@@ -1948,17 +2023,6 @@ def is_non_package_project(doc: Mapping[str, Any]) -> bool:
         return True
     pdm_tbl = tool.get("pdm")
     return isinstance(pdm_tbl, Mapping) and pdm_tbl.get("distribution") is False
-
-
-def read_build_requires(doc: Mapping[str, Any]) -> tuple[str, ...]:
-    """Return ``[build-system].requires`` entries from a parsed ``pyproject.toml``."""
-    build_sys = doc.get("build-system")
-    if not isinstance(build_sys, Mapping):
-        return ()
-    requires = build_sys.get("requires")
-    if not isinstance(requires, (list, tuple)):
-        return ()
-    return tuple(str(item).strip() for item in requires if str(item).strip())
 
 
 def expand_dependency_groups(doc: Mapping[str, Any], requested: Sequence[str]) -> tuple[str, ...]:
@@ -2019,13 +2083,37 @@ def _is_uv_workspace(directory: Path, *, member: Optional[Path] = None) -> bool:
         rel = member.resolve().relative_to(directory.resolve()).as_posix()
     except ValueError:
         return False
+    rel_parts = _split_glob_parts(rel)
     excludes = ws.get("exclude", ())
-    if isinstance(excludes, (list, tuple)) and any(fnmatch.fnmatch(rel, str(pat).strip("/")) for pat in excludes):
+    if isinstance(excludes, (list, tuple)) and any(
+        _match_glob_parts(rel_parts[:end], _split_glob_parts(str(pat)))
+        for pat in excludes
+        for end in range(1, len(rel_parts) + 1)
+    ):
         return False
     members = ws.get("members")
     if isinstance(members, (list, tuple)):
-        return any(fnmatch.fnmatch(rel, str(pat).strip("/")) for pat in members)
+        return any(_match_glob_parts(rel_parts, _split_glob_parts(str(pat))) for pat in members)
     return True
+
+
+def _split_glob_parts(pattern: str) -> tuple[str, ...]:
+    return tuple(part for part in pattern.replace("\\", "/").strip("/").split("/") if part and part != ".")
+
+
+def _match_glob_parts(path_parts: Sequence[str], pat_parts: Sequence[str]) -> bool:
+    if not pat_parts:
+        return not path_parts
+    head = pat_parts[0]
+    if head == "**":
+        return _match_glob_parts(path_parts, pat_parts[1:]) or (
+            bool(path_parts) and _match_glob_parts(path_parts[1:], pat_parts)
+        )
+    return (
+        bool(path_parts)
+        and fnmatch.fnmatchcase(path_parts[0], head)
+        and _match_glob_parts(path_parts[1:], pat_parts[1:])
+    )
 
 
 def _read_project_extras(doc: Mapping[str, Any]) -> dict[str, tuple[str, ...]]:
@@ -2246,19 +2334,58 @@ def _is_remote_url(value: str) -> bool:
     return "://" in lowered and not lowered.startswith("file://")
 
 
+def _atomic_copy_file(source: Path, dest: Path) -> None:
+    with tempfile.NamedTemporaryFile(
+        dir=str(dest.parent), prefix=f".{dest.name}.", suffix=".tmp", delete=False
+    ) as sink:
+        tmp_path = Path(sink.name)
+        try:
+            with source.open("rb") as src:
+                shutil.copyfileobj(src, sink)
+        except BaseException:
+            sink.close()
+            tmp_path.unlink(missing_ok=True)
+            raise
+    try:
+        tmp_path.replace(dest)
+    except PermissionError:
+        tmp_path.unlink(missing_ok=True)
+        if not dest.is_file():
+            raise
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
 def _reject_offline_direct_urls(req_lines: Sequence[str]) -> None:
     for line in req_lines:
-        if " @ " not in line:
+        body = line.strip()
+        for prefix in _EDITABLE_LINE_PREFIXES:
+            if body.startswith(prefix):
+                body = body[len(prefix) :].strip()
+                break
+        body = body.split(" --", 1)[0].strip()
+        if not body:
             continue
-        rhs = line.split(" @ ", 1)[1].strip().split()[0]
-        if _is_remote_url(rhs):
-            msg = f"Cannot download direct URL dependency {line!r} with pip in offline mode."
+        head = body.split()[0]
+        if "://" in head and ("@" not in head or head.index("://") < head.index("@")):
+            candidate = head
+        elif "@" in body:
+            rhs = body.split("@", 1)[1].strip()
+            candidate = rhs.split()[0] if rhs else ""
+        else:
+            candidate = ""
+        if candidate and _is_remote_url(candidate):
+            safe_line, _ = redact_command((line,))
+            msg = f"Cannot download direct URL dependency {safe_line!r} with pip in offline mode."
             raise VacpackError(msg)
 
 
-def _uv_env() -> dict[str, str]:
+def _uv_env(min_macos: Optional[tuple[int, int]] = None) -> dict[str, str]:
     env = dict(os.environ)
     env.pop("UV_COMPILE_BYTECODE", None)
+    if min_macos is not None:
+        env["MACOSX_DEPLOYMENT_TARGET"] = f"{min_macos[0]}.{min_macos[1]}"
     return env
 
 

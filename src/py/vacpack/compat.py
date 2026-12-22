@@ -268,7 +268,7 @@ class CompatibilityChecker:
             prefixed_rel = f"/{rel}"
             if _LAUNCHER_BUNDLE_DIR in prefixed_rel:
                 continue
-            if rel.endswith(".exe") and any(marker in prefixed_rel for marker in _PACKAGING_TEMPLATE_DIRS):
+            if rel.lower().endswith(".exe") and any(marker in prefixed_rel for marker in _PACKAGING_TEMPLATE_DIRS):
                 continue
             cls._check_file(path, rel, target, ceiling, violations)
 

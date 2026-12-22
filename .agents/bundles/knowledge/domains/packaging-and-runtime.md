@@ -9,8 +9,8 @@ generated:
   at: "2026-12-20T18:45:00Z"
 verified:
   - by: "agent:bb-review"
-    at: "2026-12-20T23:55:00Z"
-    commit: "5e009ad"
+    at: "2026-12-22T15:05:00Z"
+    commit: "60d5fdc"
 sources:
   - id: py_launch
     resource: "repo:src/py/vacpack/trailer.py::LaunchConfig"

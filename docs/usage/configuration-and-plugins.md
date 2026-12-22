@@ -57,7 +57,7 @@ Set `lockfile` (or `--lockfile`) to choose a specific file, or set `no_lock = tr
 
 If Poetry 2 reports that `export` is missing, `vacpack` falls back to reading `poetry.lock` 2.1. Older `poetry.lock` files without `groups` require `poetry self add poetry-plugin-export`. Built-in readers skip `default-groups` in `pylock.toml` unless requested, and they reject unsupported VCS or local directory entries with a clear error.
 
-Choose the wheel installer with `installer` (`"auto"`, `"uv"`, or `"pip"`). In `"auto"` mode, `vacpack` uses `uv` when installed and otherwise uses `pip`, except on macOS cross-builds with `min_macos_version` above 13.0 where it switches to `pip`.
+Choose the wheel installer with `installer` (`"auto"`, `"uv"`, or `"pip"`). In `"auto"` mode, `vacpack` uses `uv` when installed and otherwise uses `pip`. On macOS targets, `vacpack` sets `MACOSX_DEPLOYMENT_TARGET` to `min_macos_version` when invoking `uv`.
 
 Choose the project wheel builder with `builder` (`"auto"`, `"uv"`, `"pip"`, `"pdm"`, `"poetry"`, `"hatch"`, or `"build"`). When offline or custom index options are set, `"auto"` prefers `uv` or `pip` so those flags are honored. Projects with `[tool.uv] package = false`, `[tool.poetry] package-mode = false`, or `[tool.pdm] distribution = false` skip building a project wheel.
 

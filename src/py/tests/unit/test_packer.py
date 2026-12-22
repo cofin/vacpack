@@ -13,7 +13,6 @@ from tests.unit.test_compat import _build_synthetic_macho64
 from tests.unit.test_macho import _build_minimal_macho64_launcher
 from tests.unit.test_pe import _build_pe64_with_trailer
 from vacpack.__metadata__ import __version__
-from vacpack._tooling import DependencyRunResult
 from vacpack.bundler import OnefileBundler
 from vacpack.config import (
     DownloadResult,
@@ -24,7 +23,7 @@ from vacpack.config import (
     SignConfig,
     TargetOverride,
 )
-from vacpack.distro import ArchiveExtractor
+from vacpack.distro import ArchiveExtractor, DependencyRunResult
 from vacpack.exceptions import VacpackError
 from vacpack.macho import MachOBinary
 from vacpack.packer import Packer, download, pack
@@ -452,8 +451,7 @@ def test_packer_download_wires_cache_dir_and_copy_bundled(tmp_path: Path, monkey
         seen["python_cache"] = kwargs.get("cache_dir")
         return fake_python
 
-    def _fake_dl_deps(*_args: object, **kwargs: object) -> DependencyRunResult:
-        seen["deps_cache"] = kwargs.get("cache_dir")
+    def _fake_dl_deps(*_args: object, **_kwargs: object) -> DependencyRunResult:
         return DependencyRunResult(installer="pip", lockfile=fake_lock, wheels_dir=fake_wheels)
 
     def _fake_dl_runtimes(*_args: object, **kwargs: object) -> list[Path]:
@@ -475,13 +473,11 @@ def test_packer_download_wires_cache_dir_and_copy_bundled(tmp_path: Path, monkey
         discover_plugins=False,
     )
     res = download(spec)
-    assert isinstance(res, DownloadResult)
     resolved_root = cache_dir.resolve()
     assert seen["launcher_cache"] == resolved_root / "launchers" / __version__
     assert seen["copy_bundled"] is True
     assert seen["python_cache"] == resolved_root / "python"
     assert seen["rt_cache"] == resolved_root / "runtimes"
-    assert seen["deps_cache"] == cache_dir
     assert res == DownloadResult(
         name="demo",
         target=TargetSpec.resolve("windows-x64"),
@@ -509,6 +505,48 @@ def test_packer_download_wires_cache_dir_and_copy_bundled(tmp_path: Path, monkey
     bare = PackConfig(name="download", module="download", target="windows-x64", discover_plugins=False)
     assert Packer(bare).download().python is None
     assert Packer(bare).download(include_python=True).python == fake_python
+
+
+def test_packer_download_real_file_mirror(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = TargetSpec.resolve("windows-x64")
+    mirror = tmp_path / "mirror"
+    mirror.mkdir()
+    launcher_bytes = _build_pe64_with_trailer(b"STUB")
+    launcher_sha = hashlib.sha256(launcher_bytes).hexdigest()
+    (mirror / target.launcher_filename).write_bytes(launcher_bytes)
+    py_archive = mirror / "cpython-3.13.tar.gz"
+    py_archive.write_bytes(b"fake-python-archive")
+    py_sha = hashlib.sha256(py_archive.read_bytes()).hexdigest()
+    rt_archive = mirror / "bun.zip"
+    rt_archive.write_bytes(b"fake-runtime-archive")
+    rt_sha = hashlib.sha256(rt_archive.read_bytes()).hexdigest()
+
+    empty_launchers = tmp_path / "no-bundled"
+    empty_launchers.mkdir()
+    (empty_launchers / "SHA256SUMS").write_text(f"{launcher_sha}  {target.launcher_filename}\n", encoding="utf-8")
+    monkeypatch.setattr("vacpack.bundler._LAUNCHER_DIR", empty_launchers)
+    monkeypatch.setenv("VACPACK_LAUNCHER_URL", mirror.as_uri())
+
+    cache_dir = tmp_path / "cache"
+    spec = PackConfig(
+        name="demo",
+        module="demo",
+        target="windows-x64",
+        python=PythonConfig(version="3.13", url=py_archive.as_uri(), sha256=py_sha),
+        runtimes=(RuntimeConfig(name="bun", url=rt_archive.as_uri(), sha256=rt_sha),),
+        cache_dir=cache_dir,
+        discover_plugins=False,
+    )
+    res = download(spec)
+    assert res.launcher == cache_dir.resolve() / "launchers" / __version__ / target.launcher_filename
+    assert res.launcher.read_bytes() == launcher_bytes
+    assert res.python is not None
+    assert res.python.read_bytes() == b"fake-python-archive"
+    assert len(res.runtimes) == 1
+    assert res.runtimes[0].read_bytes() == b"fake-runtime-archive"
+
+    offline_res = download(spec.with_overrides(offline=True))
+    assert offline_res == res
 
 
 def test_packer_min_macos_and_offline_warnings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -574,18 +612,13 @@ def test_packer_inner_signing_copies_bundle_and_rehashes(tmp_path: Path, monkeyp
     signed_dirs: list[Path] = []
     seen_extra: list[list[str]] = []
 
-    def _fake_sign_macho(staging_dir: Path, _cfg: SignConfig) -> int:
-        signed_dirs.append(staging_dir)
-        (staging_dir / "touched.txt").write_text("signed", encoding="utf-8")
-        return 1
-
-    def _fake_sign_pe(staging_dir: Path, _cfg: SignConfig) -> int:
+    def _fake_sign_inner(staging_dir: Path, _cfg: SignConfig) -> int:
         signed_dirs.append(staging_dir)
         (staging_dir / "touched.txt").write_text("signed", encoding="utf-8")
         return 1
 
     def _fake_sign(
-        path: Path, target: TargetSpec, _cfg: SignConfig, *, extra_notarize_paths: object = ()
+        path: Path, target: TargetSpec, cfg: SignConfig, *, extra_notarize_paths: object = ()
     ) -> SignatureReport:
         assert isinstance(extra_notarize_paths, (list, tuple))
         seen_extra.append([rel for _src, rel in extra_notarize_paths])
@@ -594,17 +627,13 @@ def test_packer_inner_signing_copies_bundle_and_rehashes(tmp_path: Path, monkeyp
         raw[-1] ^= 0x01
         path.write_bytes(bytes(raw))
         os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+        tool = "command" if cfg.command else ("codesign" if target.os_name == "darwin" else "signtool")
         return SignatureReport(
-            target_os=target.os_name,
-            signed=True,
-            tool="codesign" if target.os_name == "darwin" else "signtool",
-            details="Signed.",
-            signature_path=None,
-            verified=False,
+            target_os=target.os_name, signed=True, tool=tool, details="Signed.", signature_path=None, verified=False
         )
 
-    monkeypatch.setattr("vacpack.packer.ArtifactSigner.sign_staged_macho", _fake_sign_macho)
-    monkeypatch.setattr("vacpack.packer.ArtifactSigner.sign_staged_pe", _fake_sign_pe)
+    monkeypatch.setattr("vacpack.packer.ArtifactSigner.sign_staged_macho", _fake_sign_inner)
+    monkeypatch.setattr("vacpack.packer.ArtifactSigner.sign_staged_pe", _fake_sign_inner)
     monkeypatch.setattr("vacpack.packer.ArtifactSigner.sign", _fake_sign)
 
     mac_sign = SignConfig(
@@ -661,7 +690,7 @@ def test_packer_inner_signing_copies_bundle_and_rehashes(tmp_path: Path, monkeyp
     (win_bundle / "python" / "python.exe").write_bytes(_build_pe64_with_trailer(b"CODE"))
     win_launcher = tmp_path / "win-launcher.exe"
     win_launcher.write_bytes(_build_pe64_with_trailer(b"STUB"))
-    pack(
+    win_res = pack(
         PackConfig(
             name="demo",
             module="demo",
@@ -669,9 +698,13 @@ def test_packer_inner_signing_copies_bundle_and_rehashes(tmp_path: Path, monkeyp
             bundle_dir=win_bundle,
             custom_launcher=win_launcher,
             output=tmp_path / "demo.exe",
-            sign=SignConfig(mode="sign", identity="Example Corp", sign_inner_pe=True),
+            sign=SignConfig(mode="sign", command=("my-signer", "{file}"), sign_inner_pe=True),
             discover_plugins=False,
         )
     )
     assert signed_dirs[1] != win_bundle.resolve()
     assert not (win_bundle / "touched.txt").exists()
+    assert win_res.output_path is not None
+    win_sha = hashlib.sha256(win_res.output_path.read_bytes()).hexdigest()
+    assert win_res.output_sha256 == win_sha
+    assert win_res.output_path.with_name("demo.exe.sha256").read_text(encoding="utf-8") == f"{win_sha}  demo.exe\n"

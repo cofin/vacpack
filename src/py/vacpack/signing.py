@@ -15,13 +15,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Optional
 
-from vacpack.compat import CompatibilityChecker
+from vacpack.compat import _ELF_MACHINE_MAP, _LAUNCHER_BUNDLE_DIR, _PACKAGING_TEMPLATE_DIRS, CompatibilityChecker
 from vacpack.config import SignConfig
 from vacpack.elf import ElfInspector
 from vacpack.exceptions import VacpackError
 from vacpack.macho import MachOBinary
 from vacpack.pe import PEBinary
 from vacpack.targets import TargetSpec
+from vacpack.trailer import validate_rel_posix
 
 __all__ = (
     "ArtifactSigner",
@@ -39,9 +40,6 @@ _SIGNTOOL_BATCH_SIZE: Final[int] = 50
 _SHA1_HEX_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-fA-F]{40}$")
 _PFX_SUFFIXES: Final[tuple[str, ...]] = (".pfx", ".p12")
 _SIGN_ENV_KEY: Final[str] = "VACPACK_SIGN_PASSWORD"
-_PACKAGING_TEMPLATE_DIRS: Final[tuple[str, ...]] = ("/pip/_vendor/distlib/", "/distlib/", "/setuptools/")
-_LAUNCHER_BUNDLE_DIR: Final[str] = "/vacpack/_launchers/"
-_ELF_MACHINE_MAP: Final[dict[int, str]] = {0x3E: "x86_64", 0xB7: "aarch64"}
 
 
 @dataclass(frozen=True)
@@ -91,6 +89,8 @@ class ArtifactSigner:
     def _run_tool(
         cls, cmd: list[str], *, label: str, timeout: float = _DEFAULT_SIGN_TIMEOUT_SECS, redact: Sequence[str] = ()
     ) -> str:
+        redacted_timeout: Optional[str] = None
+        proc: Optional[subprocess.CompletedProcess[str]] = None
         try:
             proc = subprocess.run(
                 cmd, capture_output=True, text=True, check=False, timeout=timeout, stdin=subprocess.DEVNULL
@@ -99,10 +99,14 @@ class ArtifactSigner:
             msg = f"{label} executable not found: {cmd[0]}"
             raise VacpackError(msg) from exc
         except subprocess.TimeoutExpired as exc:
-            msg = f"{label} timed out after {timeout:.0f}s ({cls._format_cmd(cmd, redact)})"
-            if redact or "/p" in cmd:
-                raise VacpackError(msg) from None
-            raise VacpackError(msg) from exc
+            formatted = cls._format_cmd(cmd, redact)
+            msg = f"{label} timed out after {timeout:.0f}s ({formatted})"
+            if not redact and "/p" not in cmd:
+                raise VacpackError(msg) from exc
+            exc.cmd = formatted
+            redacted_timeout = msg
+        if redacted_timeout is not None or proc is None:
+            raise VacpackError(redacted_timeout or f"{label} timed out")
         if proc.returncode != 0:
             snippet = (proc.stderr or proc.stdout or "").strip()
             for secret in redact:
@@ -141,11 +145,7 @@ class ArtifactSigner:
             return cls._run_tool(cmd, label="sign command")
 
     @staticmethod
-    def _version_sort_key(name: str) -> tuple[int, ...]:
-        return tuple(int(part) for part in name.split(".") if part.isdigit())
-
-    @classmethod
-    def find_signtool(cls) -> Optional[str]:
+    def find_signtool() -> Optional[str]:
         """Locate ``signtool`` on ``PATH`` or under the installed Windows 10/11 SDK."""
         found = shutil.which("signtool")
         if found is not None:
@@ -166,7 +166,7 @@ class ArtifactSigner:
                 continue
             versions = sorted(
                 (child for child in bin_root.iterdir() if child.is_dir() and child.name.startswith("10.")),
-                key=lambda child: cls._version_sort_key(child.name),
+                key=lambda child: tuple(int(part) for part in child.name.split(".") if part.isdigit()),
                 reverse=True,
             )
             for ver_dir in versions:
@@ -361,14 +361,18 @@ class ArtifactSigner:
 
     @classmethod
     def _create_notary_zip(cls, path: Path, extra_paths: Sequence[tuple[Path, str]], tmp_dir: Path) -> Path:
+        validated = [
+            (src, validate_rel_posix(rel_posix, "extra_notarize_paths", allow_empty=False))
+            for src, rel_posix in extra_paths
+        ]
         zip_path = tmp_dir / f"{path.name}.zip"
         ditto = shutil.which("ditto")
-        inner_prefix = "_inner" if path.name == "inner" else "inner"
+        inner_prefix = "_inner" if path.name.lower() == "inner" else "inner"
         if ditto is not None:
             submit_dir = tmp_dir / "submit"
             submit_dir.mkdir()
             shutil.copy2(path, submit_dir / path.name)
-            for src, rel_posix in extra_paths:
+            for src, rel_posix in validated:
                 dest = submit_dir / inner_prefix / rel_posix
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, dest)
@@ -376,7 +380,7 @@ class ArtifactSigner:
             return zip_path
         with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             zf.write(path, arcname=path.name)
-            for src, rel_posix in extra_paths:
+            for src, rel_posix in validated:
                 zf.write(src, arcname=f"{inner_prefix}/{rel_posix}")
         return zip_path
 

@@ -1,9 +1,9 @@
 """Pure-Python Windows PE32+ Authenticode ``DataDirectory[4]`` trailer boundary parser."""
 
 import struct
-from io import BufferedReader
+from io import BufferedReader, BytesIO
 from pathlib import Path
-from typing import Final, Optional
+from typing import BinaryIO, Final, Optional
 
 from vacpack.exceptions import VacpackError, VacpackIntegrityError
 
@@ -28,7 +28,7 @@ class PEBinary:
     __slots__ = ()
 
     @staticmethod
-    def _read_security_dir(stream: BufferedReader, file_size: int) -> Optional[tuple[int, int]]:
+    def _read_security_dir(stream: BinaryIO, file_size: int) -> Optional[tuple[int, int]]:
         dos = stream.read(_PE_DOS_SIZE)
         if len(dos) < _PE_DOS_SIZE or dos[:2] != b"MZ":
             return None
@@ -104,25 +104,14 @@ class PEBinary:
     def strip_signature(cls, data: bytes) -> bytes:
         """Remove a trailing PE32+ Authenticode certificate table and zero its header fields."""
         file_size = len(data)
-        if file_size < _PE_DOS_SIZE or data[:2] != b"MZ":
+        sec_dir = cls._read_security_dir(BytesIO(data), file_size)
+        if sec_dir is None or sec_dir[0] == 0 or sec_dir[1] == 0:
             return data
-        pe_off = struct.unpack_from("<I", data, 60)[0]
-        if pe_off + _PE_COFF_SIZE > file_size or data[pe_off : pe_off + 4] != b"PE\x00\x00":
-            return data
-        opt_size = struct.unpack_from("<H", data, pe_off + 20)[0]
+        cert_offset, cert_size = sec_dir
+        pe_off = int(struct.unpack_from("<I", data, 60)[0])
+        opt_size = int(struct.unpack_from("<H", data, pe_off + 20)[0])
         opt_start = pe_off + _PE_COFF_SIZE
-        min_opt = _OPT_DATA_DIR_OFFSET + (_SECURITY_DIR_INDEX + 1) * 8
-        if (
-            opt_size < min_opt
-            or opt_start + min_opt > file_size
-            or struct.unpack_from("<H", data, opt_start)[0] != _PE32_PLUS_MAGIC
-            or struct.unpack_from("<I", data, opt_start + _OPT_NUM_RVA_OFFSET)[0] <= _SECURITY_DIR_INDEX
-        ):
-            return data
         sec_off = opt_start + _OPT_DATA_DIR_OFFSET + _SECURITY_DIR_INDEX * 8
-        cert_offset, cert_size = struct.unpack_from("<II", data, sec_off)
-        if cert_offset == 0 or cert_size == 0:
-            return data
         min_cert = cls._min_cert_offset(data, pe_off, opt_start + opt_size)
         if cert_offset < min_cert or cert_offset > file_size or cert_size > file_size - cert_offset:
             msg = "PE Authenticode directory exceeds file bounds"
