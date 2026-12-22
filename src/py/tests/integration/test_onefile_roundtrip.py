@@ -95,17 +95,19 @@ def _verify_windows_self_signed_roundtrip(binary_path: Path, archive_sha: str, t
     pwsh = shutil.which("powershell") or shutil.which("pwsh")
     if signtool is None or pwsh is None:
         pytest.skip("signtool and PowerShell are required for the Windows self-signed round-trip")
+    ps_env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
     create_cmd = [
         pwsh,
         "-NoProfile",
         "-NonInteractive",
         "-Command",
         (
+            "Import-Module Microsoft.PowerShell.Security -ErrorAction Stop; "
             "(New-SelfSignedCertificate -Subject 'CN=vacpack-itest' -Type CodeSigningCert "
             "-CertStoreLocation 'Cert:\\CurrentUser\\My' -ErrorAction Stop).Thumbprint"
         ),
     ]
-    created = subprocess.run(create_cmd, check=False, capture_output=True, text=True)
+    created = subprocess.run(create_cmd, check=False, capture_output=True, text=True, env=ps_env)
     assert created.returncode == 0, created.stderr
     thumbprint = created.stdout.strip().splitlines()[-1].strip()
     assert re.fullmatch(r"[0-9A-Fa-f]{40}", thumbprint), thumbprint
@@ -132,11 +134,15 @@ def _verify_windows_self_signed_roundtrip(binary_path: Path, archive_sha: str, t
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",
-                f"Remove-Item -Path 'Cert:\\CurrentUser\\My\\{thumbprint}' -DeleteKey -ErrorAction SilentlyContinue",
+                (
+                    "Import-Module Microsoft.PowerShell.Security -ErrorAction SilentlyContinue; "
+                    f"Remove-Item -Path 'Cert:\\CurrentUser\\My\\{thumbprint}' -DeleteKey -ErrorAction SilentlyContinue"
+                ),
             ],
             check=False,
             capture_output=True,
             text=True,
+            env=ps_env,
         )
 
 
