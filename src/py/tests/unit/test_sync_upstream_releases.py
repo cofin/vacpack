@@ -131,7 +131,13 @@ def test_check_linux_releases_and_render_report() -> None:
         "https://endoflife.date/api/rhel.json": [{"cycle": "10"}],
         "https://endoflife.date/api/alpine.json": [{"cycle": "3.22"}],
     }
-    initial = json.loads((_REPO_ROOT / ".github" / "upstream-watch.json").read_text(encoding="utf-8"))
+    live_state = json.loads((_REPO_ROOT / ".github" / "upstream-watch.json").read_text(encoding="utf-8"))
+    assert {"glibc_baseline", "manylinux_tag", "linux_lts"} <= set(live_state)
+    initial = {
+        "glibc_baseline": "2.28",
+        "manylinux_tag": "2026.08.01-1",
+        "linux_lts": {"ubuntu": "24.04", "debian": "13", "rhel": "10", "alpine": "3.21"},
+    }
     new_state, advisories, warnings = check_linux_releases(initial, fetch_json=fixtures.__getitem__)
 
     assert not warnings
