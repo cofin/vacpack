@@ -13,6 +13,8 @@
 | `windows-x64` | `windows-amd64`, `windows-x86_64` | `x86_64-pc-windows-msvc` | PE32+ `AMD64` (`0x8664`) |
 | `windows-arm64` | `windows-aarch64` | `aarch64-pc-windows-msvc` | PE32+ `ARM64` (`0xAA64`) |
 
+For a single macOS executable that runs natively on both Apple Silicon and Intel Macs, pass `--target macos-universal` (aliases: `darwin-universal`, `universal-apple-darwin`, and `universal2-apple-darwin`). See [Single-File Executables](onefile.md#universal-macos-executables).
+
 ## Pure-Python Compatibility Checks
 
 Before archiving, `CompatibilityChecker` (and `verify_staged_compat(staging_dir, target)`) inspects every staged binary in pure Python without external tools:
@@ -37,7 +39,7 @@ wheel_platform = "x86_64-manylinux_2_31"
 min_macos_version = "15.0"
 ```
 
-Keys inside `[tool.vacpack.targets]` reject unknown names, `host`, `native`, and duplicates that resolve to the same target (such as `linux-x64` alongside `x86_64-unknown-linux-gnu`). On `--target`, `host` and `native` remain valid. Default output filenames and `--tauri-sidecar` keep full target triples.
+Keys inside `[tool.vacpack.targets]` reject unknown names, `host`, `native`, universal macOS aliases (configure `macos-arm64` and `macos-x64` separately), and duplicates that resolve to the same target (such as `linux-x64` alongside `x86_64-unknown-linux-gnu`). On `--target`, `host`, `native`, and `macos-universal` remain valid. Default output filenames and `--tauri-sidecar` keep full target triples (including `universal-apple-darwin`).
 
 Use `min_macos_version` (or `--min-macos`) when a dependency wheel targets a newer macOS release such as `15.0`. `vacpack` passes `MACOSX_DEPLOYMENT_TARGET` to `uv` alongside `--python-platform` (and matching `--platform` tags to `pip`) on both native and cross-target macOS builds. Setting `min_macos_version` below 13.0 emits a warning on executable builds because the built-in macOS launcher requires macOS 13.0 or newer.
 

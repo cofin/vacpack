@@ -9,17 +9,18 @@ uv run --no-sync python tools/docs/generate_cli_docs.py
 ## `vacpack`
 
 ```text
-usage: vacpack [-h] {pack,download,verify,sign,runtime} ...
+usage: vacpack [-h] {pack,download,verify,combine,sign,runtime} ...
 
 Build standalone Python executables and relocatable archives.
 
 positional arguments:
-  {pack,download,verify,sign,runtime}
+  {pack,download,verify,combine,sign,runtime}
     pack                Build a standalone executable, relocatable archive, or unpacked folder
                         from a project or package.
     download            Download launchers, Python, runtimes, and wheels for offline builds.
     verify              Verify a standalone executable's integrity and metadata, or extract its
                         archive.
+    combine             Combine prebuilt thin macOS executables into one universal executable.
     sign                Sign a standalone executable or release artifact.
     runtime             Inspect or prune extracted runtime caches.
 
@@ -38,7 +39,7 @@ usage: vacpack pack [-h] [--config CONFIG] [--project PROJECT] [--package PACKAG
                     [--directory DIRECTORY] [--compression {gzip,zstd}]
                     [--compression-level LEVEL] [--python-size {full,standard,minimal}]
                     [--tauri-sidecar] [--offline] [--cache-dir DIR] [--wheels-dir DIR] [--no-pypi]
-                    [--index-url URL] [--extra-index-url URL] [--require-hashes]
+                    [--index-url URL] [--extra-index-url URL] [--require-hashes] [--verify-only]
                     [--assets-cmd ASSETS_CMD] [--assets-mount ASSETS_MOUNT] [--runtime RUNTIME]
                     [--runtime-path RUNTIME_PATH] [--python-build PYTHON_BUILD]
                     [--python-url PYTHON_URL] [--python-sha256 PYTHON_SHA256]
@@ -73,7 +74,8 @@ Project & Inputs:
   --command COMMAND     Relative executable inside the bundle to run directly.
 
 Target & Outputs:
-  --target TARGET       Target platform like linux-x64 or windows-x64 (defaults to this machine).
+  --target TARGET       Target platform like linux-x64, macos-universal, or windows-x64 (defaults
+                        to this machine).
   --python PYTHON_VERSION
                         Bundled Python version, like 3.13 or 3.14t.
   --output OUTPUT       Output standalone executable path.
@@ -99,6 +101,7 @@ Offline & Verification:
   --extra-index-url URL
                         Extra package index URL (repeatable).
   --require-hashes      Require SHA-256 hashes for installed dependencies.
+  --verify-only         Stage, validate, and check compatibility without writing output files.
 
 Assets & Companion Runtimes:
   --assets-cmd ASSETS_CMD
@@ -158,7 +161,8 @@ options:
   -h, --help            show this help message and exit
 
 Target & Mode:
-  --target TARGET       Target platform like windows-x64 (repeatable; defaults to this machine).
+  --target TARGET       Target platform like windows-x64 or macos-universal (repeatable; defaults
+                        to this machine).
   --python PYTHON_VERSION
                         Python version to download, like 3.13 or 3.14t.
   --launchers           Download only launchers without needing a project.
@@ -218,8 +222,8 @@ Advanced:
 ## `vacpack verify`
 
 ```text
-usage: vacpack verify [-h] [--extract-archive EXTRACT_ARCHIVE] [--check-signature] [--key KEY]
-                      [--certificate-identity CERTIFICATE_IDENTITY]
+usage: vacpack verify [-h] [--arch ARCH] [--extract-archive EXTRACT_ARCHIVE] [--check-signature]
+                      [--key KEY] [--certificate-identity CERTIFICATE_IDENTITY]
                       [--certificate-oidc-issuer CERTIFICATE_OIDC_ISSUER] [--json]
                       binary
 
@@ -228,6 +232,8 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
+  --arch ARCH           Architecture to inspect or extract from a universal macOS executable
+                        (arm64 or x86_64).
   --extract-archive EXTRACT_ARCHIVE
                         Write the embedded .tar.gz or .tar.zst archive to this path.
   --check-signature     Also verify the native or detached signature.
@@ -240,6 +246,20 @@ options:
                         Expected OIDC issuer for keyless cosign verification (requires --check-
                         signature).
   --json                Emit machine-readable JSON output.
+```
+
+## `vacpack combine`
+
+```text
+usage: vacpack combine [-h] -o OUTPUT [--no-verify] inputs [inputs ...]
+
+positional arguments:
+  inputs               Thin macOS executables to combine.
+
+options:
+  -h, --help           show this help message and exit
+  -o, --output OUTPUT  Output universal executable path.
+  --no-verify          Skip verifying each input trailer before combining.
 ```
 
 ## `vacpack sign`

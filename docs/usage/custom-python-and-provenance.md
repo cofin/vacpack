@@ -6,8 +6,8 @@ By default, `vacpack` stages SHA-256-pinned `python-build-standalone` runtimes a
 
 ## Offline Runtime vs. Offline Build
 
-- **Offline runtime**: Every `vacpack` executable is self-contained on end-user machines. It never downloads Python at runtime.
-- **Offline build**: You do not need to compile CPython to pack offline. Run `vacpack download --target <target>` (optionally with `--cache-dir ./cache`) to save the launcher, Python archive, companion runtimes, and target wheels, then run `vacpack pack --target <target> --offline` (repeating `--cache-dir ./cache` when used). You can also pass a downloaded archive with `--python-build` and `--python-sha256`, or pass `--custom-launcher`. Native host launchers ship in the platform wheel. With `--offline`, `vacpack` fails if a required archive, wheel, or launcher is missing from cache.
+- **Offline runtime**: Every `vacpack` executable and relocatable archive is self-contained on end-user machines. Target wheels are installed into the bundled `site-packages` at build time, so end users do not need `uv`, `pip`, Python, or network access, and dependencies stay isolated inside the bundle folder.
+- **Offline build**: You do not need to compile CPython to pack offline. Run `vacpack download --target <target>` (optionally with `--cache-dir ./cache`) to save the launcher, Python archive, companion runtimes, and target wheels, then run `vacpack pack --target <target> --offline` (repeating `--cache-dir ./cache` when used). Choosing `uv` or `pip` affects only the build machine: `pip` saves plain `.whl` files under `cache/wheels/`, while `uv` saves its reusable cache under `cache/uv/`. You can also pass a downloaded archive with `--python-build` and `--python-sha256`, or pass `--custom-launcher`. Native host launchers ship in the platform wheel. With `--offline`, `vacpack` fails if a required archive, wheel, or launcher is missing from cache.
 
 ## Expected Python Runtime Layout
 
@@ -113,6 +113,7 @@ By default, `vacpack` downloads dependencies from PyPI through `uv` (or `pip` wh
 | `--index-url` (`index_url = ...`) | Replaces the default package index URL when downloading wheels, or when building a project wheel with `uv` or `pip`. |
 | `--extra-index-url` (`extra_index_urls = [...]`) | Adds one or more extra package index URLs (repeatable on the CLI). |
 | `--require-hashes` (`require_hashes = true`) | Verifies every dependency in the lockfile or `requirements.txt` against pinned `--hash=sha256:...` digests. |
+| `--verify-only` (`verify_only = true`) | Stages, installs dependencies, runs plugins, validates the entrypoint, and checks binary compatibility without resolving a launcher or writing output files. |
 
 Project wheel builds forward `--offline`, `--no-pypi`, `--wheels-dir`, `--index-url`, and `--extra-index-url` only with the `uv` and `pip` builders. Setting `builder = "auto"` picks `uv` or `pip` automatically when those options are set. Explicit `pdm`, `poetry`, `hatch`, and `build` builders are rejected with `--offline` or `--no-pypi`.
 

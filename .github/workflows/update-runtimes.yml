@@ -45,13 +45,13 @@ jobs:
         run: uv python install 3.13
 
       - name: Sync test and lint dependencies
-        run: uv sync --locked --group test --group lint
+        run: uv sync --frozen --no-default-groups --group test --group lint
 
       - name: Sync upstream pins and Linux release watch
         id: sync
         env:
           GH_TOKEN: ${{ github.token }}
-          INCLUDE_JS: ${{ inputs.include_js_runtimes != false }}
+          INCLUDE_JS: ${{ github.event_name == 'schedule' || inputs.include_js_runtimes }}
         shell: bash
         run: |
           set -euo pipefail
@@ -77,40 +77,85 @@ jobs:
           set -euo pipefail
           uv run --no-sync ruff format --check src/py/vacpack
           uv run --no-sync ruff check src/py/vacpack tools
+          uv run --no-sync zuban check src/py/vacpack
           uv run --no-sync pytest src/py/tests/unit -q --tb=short
 
-      - name: Open or update pull request
-        if: steps.sync.outputs.changed == 'true' && inputs.dry_run != true
+      - name: Open, update, or close pull request
+        if: github.event_name == 'schedule' || !inputs.dry_run
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           BASE_BRANCH: ${{ github.ref_name }}
+          CHANGED: ${{ steps.sync.outputs.changed }}
+          INCLUDE_JS: ${{ github.event_name == 'schedule' || inputs.include_js_runtimes }}
         shell: bash
         run: |
           set -euo pipefail
           branch="chore/upstream-runtime-updates"
           title="chore(deps): sync upstream runtime & Linux release pins"
           report_path="${RUNNER_TEMP}/upstream-pr-body.md"
+          auth_header="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
 
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -B "$branch"
-          git add src/py/vacpack/targets.py src/py/vacpack/distro.py src/py/vacpack/runtimes.py .github/upstream-watch.json
-          if git diff --cached --quiet; then
-            echo "No staged changes after formatting; skipping commit."
+          git_auth() {
+            GIT_CONFIG_COUNT=1 \
+              GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+              GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${auth_header}" \
+              git "$@"
+          }
+
+          existing_pr="$(gh pr list \
+            --repo "$REPO" \
+            --base "$BASE_BRANCH" \
+            --head "$branch" \
+            --state open \
+            --json number,isCrossRepository \
+            --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')"
+
+          if [ "$CHANGED" = "true" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git checkout -B "$branch"
+            git add src/py/vacpack/targets.py src/py/vacpack/distro.py src/py/vacpack/runtimes.py .github/upstream-watch.json
+            if git diff --cached --quiet; then
+              echo "No staged changes after formatting."
+              CHANGED="false"
+            fi
+          fi
+
+          if [ "$CHANGED" != "true" ]; then
+            if [ "$INCLUDE_JS" = "true" ] && [ -n "$existing_pr" ]; then
+              gh pr close "$existing_pr" \
+                --repo "$REPO" \
+                --comment "Closing because \`${BASE_BRANCH}\` already matches the latest upstream runtime pins."
+              gh api --method DELETE "repos/${REPO}/git/refs/heads/${branch}" --silent || true
+            fi
+            echo "No pending upstream pin updates."
             exit 0
           fi
+
           git commit -m "$title"
 
-          auth_header="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
-          GIT_CONFIG_COUNT=1 \
-            GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
-            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${auth_header}" \
-            git push --force origin "HEAD:refs/heads/${branch}"
+          needs_push="true"
+          if git_auth fetch --quiet --depth=2 origin "refs/heads/${branch}" 2>/dev/null; then
+            remote_tree="$(git rev-parse 'FETCH_HEAD^{tree}' 2>/dev/null || true)"
+            local_tree="$(git rev-parse 'HEAD^{tree}')"
+            remote_parent="$(git rev-parse 'FETCH_HEAD^' 2>/dev/null || true)"
+            local_parent="$(git rev-parse 'HEAD^')"
+            if [ "$remote_tree" = "$local_tree" ] && [ "$remote_parent" = "$local_parent" ]; then
+              needs_push="false"
+            fi
+          fi
 
-          existing_pr="$(gh pr list --repo "$REPO" --head "$branch" --state open --json number --jq '.[0].number // empty')"
+          if [ "$needs_push" = "true" ]; then
+            git_auth push --force origin "HEAD:refs/heads/${branch}"
+          fi
+
           if [ -n "$existing_pr" ]; then
-            gh pr edit "$existing_pr" --repo "$REPO" --title "$title" --body-file "$report_path"
+            if [ "$needs_push" = "true" ]; then
+              gh pr edit "$existing_pr" --repo "$REPO" --title "$title" --body-file "$report_path"
+            else
+              echo "Open PR #${existing_pr} already matches ${BASE_BRANCH} and the latest upstream pins."
+            fi
           else
             gh pr create \
               --repo "$REPO" \

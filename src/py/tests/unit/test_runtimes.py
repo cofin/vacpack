@@ -1,6 +1,7 @@
 """Unit tests for opt-in bun/node/custom companion runtime staging."""
 
 import hashlib
+import re
 import zipfile
 from pathlib import Path
 
@@ -8,7 +9,13 @@ import pytest
 
 from vacpack.config import RuntimeConfig
 from vacpack.exceptions import VacpackError
-from vacpack.runtimes import SUPPORTED_JS_RUNTIMES, RuntimeStager, resolve_runtime_pin, stage_companion_runtimes
+from vacpack.runtimes import (
+    NODE_DEFAULT_VERSION,
+    SUPPORTED_JS_RUNTIMES,
+    RuntimeStager,
+    resolve_runtime_pin,
+    stage_companion_runtimes,
+)
 from vacpack.targets import TARGET_SPECS, TargetSpec
 
 
@@ -19,13 +26,15 @@ def test_resolve_runtime_pin_covers_bun_and_node(target: TargetSpec) -> None:
     assert len(bun_pin.sha256) == 64
     assert "oven-sh/bun" in bun_pin.url
 
-    if target.abi == "musl":
-        with pytest.raises(VacpackError, match=r"Official Node\.js binaries"):
+    assert re.fullmatch(r"26\.\d+\.\d+", NODE_DEFAULT_VERSION)
+    assert tuple(int(part) for part in NODE_DEFAULT_VERSION.split(".")) >= (26, 15, 1)
+    if target.target_triple == "aarch64-unknown-linux-musl":
+        with pytest.raises(VacpackError, match=r"--runtime-path.*\[\[tool\.vacpack\.runtimes\]\]"):
             resolve_runtime_pin("node", target)
     else:
         node_pin = resolve_runtime_pin("node", target)
         assert len(node_pin.sha256) == 64
-        assert "nodejs.org/dist" in node_pin.url
+        assert f"nodejs.org/dist/v{NODE_DEFAULT_VERSION}/" in node_pin.url
 
 
 def test_resolve_runtime_pin_rejects_deno_and_unpinned_custom_version() -> None:

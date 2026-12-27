@@ -107,7 +107,7 @@ jobs:
       - name: Set up Python and run Windows unit + integration tests
         run: |
           uv python install 3.13
-          uv sync --frozen --no-default-groups --group test
+          uv sync --frozen --no-default-groups --group test --extra zstd
           uv run --no-sync pytest src/py/tests -q --tb=short
 
   test-macos:
@@ -140,7 +140,7 @@ jobs:
       - name: Set up Python and run macOS unit + integration tests
         run: |
           uv python install 3.13
-          uv sync --frozen --no-default-groups --group test
+          uv sync --frozen --no-default-groups --group test --extra zstd
           uv run --no-sync pytest src/py/tests -q --tb=short
 
   test-python-full:

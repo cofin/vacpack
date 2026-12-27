@@ -724,7 +724,8 @@ class DistributionStager:
         else:
             prefixes = ("win",)
         arch_markers = {"x86_64": ("x86_64", "amd64", "universal2"), "aarch64": ("aarch64", "arm64", "universal2")}
-        if not any(tag.startswith(prefixes) and any(tok in tag for tok in arch_markers[target.arch]) for tag in tags):
+        markers = arch_markers.get(target.arch)
+        if markers is None or not any(tag.startswith(prefixes) and any(tok in tag for tok in markers) for tag in tags):
             msg = (
                 f"Built or supplied wheel {wheel_path.name!r} (platform tag {platform_tag!r}) "
                 f"is not compatible with target {target.target_triple}"

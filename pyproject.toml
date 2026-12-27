@@ -1,6 +1,6 @@
 [project]
 name = "vacpack"
-version = "0.2.0"
+version = "0.3.0"
 description = "Hermetic standalone Python executables and relocatable archives."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -208,7 +208,7 @@ markers = [
 allow_dirty = true
 commit = false
 commit_args = "--no-verify"
-current_version = "0.2.0"
+current_version = "0.3.0"
 ignore_missing_files = false
 ignore_missing_version = false
 message = "chore(release): bump to v{new_version}"

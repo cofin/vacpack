@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"math"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -299,5 +300,144 @@ func TestLocatePEBoundsMalformedHeaders(t *testing.T) {
 	binary.LittleEndian.PutUint32(overflowSecDir[secDirOff+4:secDirOff+8], 16)
 	if _, _, err := locateTrailerBounds(bytes.NewReader(overflowSecDir), int64(len(overflowSecDir))); err == nil {
 		t.Fatal("expected error for overflowing PE security directory")
+	}
+}
+
+func buildFatMachO(t *testing.T, magic uint32, entries []struct {
+	cpuType uint32
+	data    []byte
+}) []byte {
+	t.Helper()
+	var bo binary.ByteOrder = binary.BigEndian
+	isFat64 := magic == fatMagic64 || magic == fatCigam64
+	if magic == fatCigam || magic == fatCigam64 {
+		bo = binary.LittleEndian
+	}
+	entrySize := fatArchSize
+	if isFat64 {
+		entrySize = fatArch64Size
+	}
+	cursor := fatHeaderSize + len(entries)*entrySize
+	offsets := make([]int, len(entries))
+	for i, e := range entries {
+		offsets[i] = cursor
+		cursor += len(e.data)
+	}
+	var buf bytes.Buffer
+	_ = binary.Write(&buf, binary.BigEndian, magic)
+	_ = binary.Write(&buf, bo, uint32(len(entries)))
+	for i, e := range entries {
+		if isFat64 {
+			_ = binary.Write(&buf, bo, e.cpuType)
+			_ = binary.Write(&buf, bo, uint32(0))
+			_ = binary.Write(&buf, bo, uint64(offsets[i]))
+			_ = binary.Write(&buf, bo, uint64(len(e.data)))
+			_ = binary.Write(&buf, bo, uint32(14))
+			_ = binary.Write(&buf, bo, uint32(0))
+		} else {
+			_ = binary.Write(&buf, bo, e.cpuType)
+			_ = binary.Write(&buf, bo, uint32(0))
+			_ = binary.Write(&buf, bo, uint32(offsets[i]))
+			_ = binary.Write(&buf, bo, uint32(len(e.data)))
+			_ = binary.Write(&buf, bo, uint32(14))
+		}
+	}
+	for _, e := range entries {
+		buf.Write(e.data)
+	}
+	return buf.Bytes()
+}
+
+func TestLocateFatMachOBoundsAndReadTrailer(t *testing.T) {
+	armCfg := launchConfig{AppName: "demo-arm", PythonModule: "demo.arm", PythonMinor: "3.13", EnvPrefix: "DEMO"}
+	x64Cfg := launchConfig{AppName: "demo-x64", PythonModule: "demo.x64", PythonMinor: "3.13", EnvPrefix: "DEMO"}
+	armPayload := []byte("arm64-payload-bytes")
+	x64Payload := []byte("x86_64-payload-bytes-longer")
+	armSlice := buildMachO64WithPayload(t, buildTestBundle(t, nil, armPayload, armCfg))
+	x64Slice := buildMachO64WithPayload(t, buildTestBundle(t, nil, x64Payload, x64Cfg))
+	binary.LittleEndian.PutUint32(x64Slice[4:8], cpuTypeX86_64)
+
+	slices := []struct {
+		cpuType uint32
+		data    []byte
+	}{
+		{cpuType: cpuTypeARM64, data: armSlice},
+		{cpuType: cpuTypeX86_64, data: x64Slice},
+	}
+	for _, magic := range []uint32{fatMagic, fatCigam, fatMagic64, fatCigam64} {
+		fat := buildFatMachO(t, magic, slices)
+		for _, tc := range []struct {
+			goArch  string
+			wantLen int
+			wantApp string
+		}{
+			{goArch: "arm64", wantLen: len(armPayload), wantApp: "demo-arm"},
+			{goArch: "amd64", wantLen: len(x64Payload), wantApp: "demo-x64"},
+		} {
+			start, end, err := locateFatMachOBounds(bytes.NewReader(fat), int64(len(fat)), tc.goArch)
+			if err != nil {
+				t.Fatalf("magic=0x%x arch=%s: %v", magic, tc.goArch, err)
+			}
+			sec := fat[start:end]
+			got, err := readTrailer(bytes.NewReader(sec), int64(len(sec)))
+			if err != nil {
+				t.Fatalf("magic=0x%x arch=%s readTrailer: %v", magic, tc.goArch, err)
+			}
+			if got.PayloadSize != uint64(tc.wantLen) || got.Config.AppName != tc.wantApp {
+				t.Fatalf("magic=0x%x arch=%s: got size=%d app=%s", magic, tc.goArch, got.PayloadSize, got.Config.AppName)
+			}
+		}
+		if _, _, err := locateFatMachOBounds(bytes.NewReader(fat), int64(len(fat)), "riscv64"); err == nil {
+			t.Fatalf("magic=0x%x: expected error for unsupported host arch", magic)
+		}
+	}
+
+	fatHost := buildFatMachO(t, fatMagic, slices)
+	gotHost, err := readTrailer(bytes.NewReader(fatHost), int64(len(fatHost)))
+	if err != nil {
+		t.Fatalf("readTrailer on FAT for host %s failed: %v", runtime.GOARCH, err)
+	}
+	if runtime.GOARCH == "arm64" && gotHost.Config.AppName != "demo-arm" {
+		t.Fatalf("expected demo-arm on arm64, got %s", gotHost.Config.AppName)
+	}
+	if runtime.GOARCH == "amd64" && gotHost.Config.AppName != "demo-x64" {
+		t.Fatalf("expected demo-x64 on amd64, got %s", gotHost.Config.AppName)
+	}
+
+	onlyArm := buildFatMachO(t, fatMagic, slices[:1])
+	if _, _, err := locateFatMachOBounds(bytes.NewReader(onlyArm), int64(len(onlyArm)), "amd64"); err == nil || !strings.Contains(err.Error(), "missing amd64") {
+		t.Fatalf("expected missing amd64 slice error, got %v", err)
+	}
+
+	badZero := make([]byte, 8)
+	binary.BigEndian.PutUint32(badZero[0:4], fatMagic)
+	if _, _, err := locateFatMachOBounds(bytes.NewReader(badZero), 8, "arm64"); err == nil {
+		t.Fatal("expected error for nfat == 0")
+	}
+
+	badTooMany := make([]byte, 8)
+	binary.BigEndian.PutUint32(badTooMany[0:4], fatMagic)
+	binary.BigEndian.PutUint32(badTooMany[4:8], fatMaxArchs+1)
+	if _, _, err := locateFatMachOBounds(bytes.NewReader(badTooMany), 8, "arm64"); err == nil {
+		t.Fatal("expected error for nfat > fatMaxArchs")
+	}
+
+	overlapHdr := append([]byte{}, onlyArm...)
+	binary.BigEndian.PutUint32(overlapHdr[16:20], 4)
+	if _, _, err := locateFatMachOBounds(bytes.NewReader(overlapHdr), int64(len(overlapHdr)), "arm64"); err == nil {
+		t.Fatal("expected error for slice overlapping FAT header")
+	}
+
+	overflow64 := buildFatMachO(t, fatMagic64, slices[:1])
+	binary.BigEndian.PutUint64(overflow64[16:24], math.MaxUint64-4)
+	binary.BigEndian.PutUint64(overflow64[24:32], 16)
+	if _, _, err := locateFatMachOBounds(bytes.NewReader(overflow64), int64(len(overflow64)), "arm64"); err == nil {
+		t.Fatal("expected error for overflowing FAT64 slice offset")
+	}
+
+	overflowSize64 := buildFatMachO(t, fatMagic64, slices[:1])
+	binary.BigEndian.PutUint64(overflowSize64[24:32], math.MaxUint64)
+	if _, _, err := locateFatMachOBounds(bytes.NewReader(overflowSize64), int64(len(overflowSize64)), "arm64"); err == nil {
+		t.Fatal("expected error for overflowing FAT64 slice size")
 	}
 }

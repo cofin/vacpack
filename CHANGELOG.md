@@ -6,6 +6,35 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-27
+
+### Added
+
+- Add macOS universal (FAT Mach-O) executable support across `targets`, `macho`, `trailer`, `signing`, `bundler`, `config`, `packer`, `cli`, `distro`, and `HatchBuildRunner`, including `UNIVERSAL_DARWIN_TRIPLE`, `UNIVERSAL_DARWIN_ALIASES` (`macos-universal`, `darwin-universal`, `universal-apple-darwin`, `universal2-apple-darwin`), `UNIVERSAL_DARWIN_SLICES`, `TargetSpec.is_universal_darwin`, and `TargetSpec.universal_darwin` ([#13](https://github.com/cofin/vacpack/issues/13), [#15](https://github.com/cofin/vacpack/pull/15)).
+- Add `FatSlice`, `is_fat_macho`, `MachOBinary.read_fat_slices`, `MachOBinary.find_payload_regions`, and `MachOBinary.create_fat_binary` (`create_fat_macho`) with 16 KiB slice alignment, automatic `FAT_MAGIC_64` fallback past 32-bit offsets, atomic streaming writes, and Java `.class` rejection ([#13](https://github.com/cofin/vacpack/issues/13), [#15](https://github.com/cofin/vacpack/pull/15)).
+- Parse `FAT_MAGIC`, `FAT_CIGAM`, `FAT_MAGIC_64`, and `FAT_CIGAM_64` slices matching `runtime.GOARCH` in the static Go launcher (`src/go/launcher/trailer_format.go`) ([#13](https://github.com/cofin/vacpack/issues/13), [#15](https://github.com/cofin/vacpack/pull/15)).
+- Add `vacpack combine` (`OnefileBundler.combine_universal` and `combine_universal`), `TrailerCodec.verify_all`, and `vacpack verify --arch` ([#13](https://github.com/cofin/vacpack/issues/13), [#15](https://github.com/cofin/vacpack/pull/15)).
+- Warn when signing macOS outputs with a Developer ID identity (outside a custom `sign.command`) and no `entitlements` file while `bun`, `node`, or `wasmtime` is staged, naming `com.apple.security.cs.allow-jit` (and `com.apple.security.cs.disable-library-validation` when `sign_inner_macho` is disabled) ([#14](https://github.com/cofin/vacpack/issues/14), [#15](https://github.com/cofin/vacpack/pull/15)).
+- Add `--verify-only` (`PackConfig.verify_only`) to run staging, dependency installation, plugins, entrypoint validation, and compatibility checks without resolving a launcher or writing output files ([#15](https://github.com/cofin/vacpack/pull/15)).
+- Emit `bin/<name>` (POSIX) and `bin/<name>.cmd` (Windows) entrypoint wrappers via `OnefileBundler.render_relocatable_shim` for staged Python `--archive` and `--directory` outputs when the file does not already exist, scrubbing host Python, `VIRTUAL_ENV`, dynamic loader, and runtime cache variables and setting `<PREFIX>_RUNTIME_MODE=relocatable-archive` ([#15](https://github.com/cofin/vacpack/pull/15)).
+- Document Apple Developer certificates, App Store Connect API keys, CI secrets, temporary keychain setup, and universal binary signing in `docs/usage/signing.md` ([#15](https://github.com/cofin/vacpack/pull/15)).
+
+### Changed
+
+- Bump `NODE_DEFAULT_VERSION` in `src/py/vacpack/runtimes.py` to `26.15.1` (Node.js 26 Active LTS) with verified `SHASUMS256.txt` digests across 7 targets, adding `x86_64-unknown-linux-musl` ([#12](https://github.com/cofin/vacpack/issues/12), [#15](https://github.com/cofin/vacpack/pull/15)).
+- Update `RuntimeCache` to honor `<PREFIX>_RUNTIME_BASE`, clear `active_hash` and `runtime_binary`, and skip `prune()` in `relocatable-archive` mode unless `runtime_base` is explicitly set ([#15](https://github.com/cofin/vacpack/pull/15)).
+- Update `ArtifactSigner.verify` to classify FAT Mach-O binaries as `darwin` and `MachOBinary.has_code_signature` to require a non-empty `LC_CODE_SIGNATURE` on every slice ([#13](https://github.com/cofin/vacpack/issues/13), [#15](https://github.com/cofin/vacpack/pull/15)).
+- Write archives atomically with `0o644` permissions on POSIX, normalize tar member modes to `0o755` (directories and executables) and `0o644` (regular files), and call `os.fsync` before renaming assembled executables in `OnefileBundler.assemble` ([#15](https://github.com/cofin/vacpack/pull/15)).
+- Upgrade locked development dependencies in `uv.lock` (`bracex`, `docutils`, `markdown-it-py`, `platformdirs`, `pymdown-extensions`, `pyyaml`, `urllib3`, `wcmatch`, `zensical`, and `zensical-ui`) ([#15](https://github.com/cofin/vacpack/pull/15)).
+- Update `.github/workflows/update-runtimes.yml` to keep `chore/upstream-runtime-updates` as a single rolling pull request against the base branch, skip force-pushes when the parent commit and tree are unchanged, close the pull request and delete its branch after a full run when the base branch already matches upstream, check Bun and Node.js on scheduled runs, and run `zuban check` before committing ([#15](https://github.com/cofin/vacpack/pull/15)).
+- Remove `.venv` caching from `.github/workflows/ci.yml` and `.github/workflows/docs.yml`, add `run_quality` and docs-only sync checks plus `twine check --strict` to `ci.yml`, pass `--prerelease` for hyphenated tags in `release.yml`, and install `--extra zstd` on macOS and Windows jobs in `ci-full.yml` ([#15](https://github.com/cofin/vacpack/pull/15)).
+
+### Fixed
+
+- Report `stagingDir` in the Go launcher missing-executable error message ([#15](https://github.com/cofin/vacpack/pull/15)).
+- Switch `check_linux_releases` in `tools/scripts/sync_upstream_releases.py` from `pypa/manylinux` GitHub Releases to `quay.io` `manylinux_2_28_x86_64` tags ([#15](https://github.com/cofin/vacpack/pull/15)).
+- Open relocatable wrapper files with `open(..., newline=...)` instead of `Path.write_text(..., newline=...)` in `Packer` for Python 3.9 compatibility, and normalize CLI help option formatting in `tools/docs/generate_cli_docs.py` across Python 3.9 to 3.15 ([#15](https://github.com/cofin/vacpack/pull/15)).
+
 ## [0.2.0] - 2026-12-22
 
 ### Added

@@ -4,9 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from vacpack.bundler import archive_distribution, assemble_onefile
+from tests.unit.test_macho import _build_minimal_macho64_launcher
+from vacpack.bundler import archive_distribution, assemble_onefile, combine_universal
 from vacpack.exceptions import VacpackIntegrityError
-from vacpack.trailer import LaunchConfig, extract_payload_archive, verify_onefile_trailer
+from vacpack.trailer import LaunchConfig, TrailerCodec, extract_payload_archive, verify_onefile_trailer
 
 
 def test_assemble_verify_and_extract_round_trip(tmp_path: Path) -> None:
@@ -116,3 +117,52 @@ def test_launch_config_v1_ext_fields_and_legacy_compat() -> None:
         LaunchConfig(app_name="demo", python_module="demo.cli", path_prepend=("../bad",)).normalized()
     with pytest.raises(VacpackIntegrityError, match="non-empty relative POSIX"):
         LaunchConfig(app_name="demo", python_module="demo.cli", path_prepend=("",)).normalized()
+
+
+def test_trailer_verify_and_extract_universal_macho(tmp_path: Path) -> None:
+    arm_launcher = tmp_path / "arm-launcher"
+    x64_launcher = tmp_path / "x64-launcher"
+    arm_launcher.write_bytes(_build_minimal_macho64_launcher(0x0100000C))
+    x64_launcher.write_bytes(_build_minimal_macho64_launcher(0x01000007))
+    arm_payload = tmp_path / "arm.tar.gz"
+    x64_payload = tmp_path / "x64.tar.gz"
+    arm_payload.write_bytes(b"ARM-ARCHIVE-PAYLOAD")
+    x64_payload.write_bytes(b"X64-ARCHIVE-PAYLOAD-BYTES")
+
+    arm_bin, _ = assemble_onefile(
+        arm_payload,
+        tmp_path / "demo-arm64",
+        LaunchConfig(app_name="demo", python_module="demo.arm"),
+        launcher_path=arm_launcher,
+        target="macos-arm64",
+    )
+    x64_bin, _ = assemble_onefile(
+        x64_payload,
+        tmp_path / "demo-x64",
+        LaunchConfig(app_name="demo", python_module="demo.x64"),
+        launcher_path=x64_launcher,
+        target="macos-x64",
+    )
+    universal, _ = combine_universal([arm_bin, x64_bin], tmp_path / "demo-universal")
+
+    all_info = TrailerCodec.verify_all(universal)
+    assert set(all_info) == {"aarch64", "x86_64"}
+    assert verify_onefile_trailer(universal, arch="arm64").config.python_module == "demo.arm"
+    assert verify_onefile_trailer(universal, arch="amd64").config.python_module == "demo.x64"
+    assert verify_onefile_trailer(universal).config.app_name == "demo"
+
+    with pytest.raises(VacpackIntegrityError, match="multiple architectures"):
+        extract_payload_archive(universal, tmp_path / "out.tar.gz")
+    with pytest.raises(VacpackIntegrityError, match="only valid for universal"):
+        verify_onefile_trailer(arm_bin, arch="arm64")
+
+    extracted = tmp_path / "out-arm.tar.gz"
+    extract_payload_archive(universal, extracted, arch="arm64")
+    assert extracted.read_bytes() == b"ARM-ARCHIVE-PAYLOAD"
+
+    corrupt = tmp_path / "demo-corrupt"
+    raw = bytearray(universal.read_bytes())
+    raw[all_info["x86_64"].payload_offset] ^= 0xFF
+    corrupt.write_bytes(bytes(raw))
+    with pytest.raises(VacpackIntegrityError, match="SHA-256 mismatch"):
+        verify_onefile_trailer(corrupt, arch="arm64")

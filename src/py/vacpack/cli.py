@@ -34,10 +34,11 @@ from vacpack.config import (
     parse_macos_version,
 )
 from vacpack.exceptions import VacpackError
+from vacpack.macho import MachOBinary
 from vacpack.packer import Packer
 from vacpack.runtime_cache import RuntimeCache
 from vacpack.signing import ArtifactSigner, SignatureReport
-from vacpack.targets import TARGET_SPECS, TargetSpec
+from vacpack.targets import TARGET_SPECS, UNIVERSAL_DARWIN_SLICES, TargetSpec
 from vacpack.trailer import TrailerCodec, TrailerInfo
 
 __all__ = ("CliApp", "main")
@@ -103,7 +104,7 @@ class CliApp:
         )
 
     @staticmethod
-    def _add_offline_args(cmd: argparse.ArgumentParser) -> None:
+    def _add_offline_args(cmd: argparse.ArgumentParser, *, include_verify_only: bool = False) -> None:
         offline = cmd.add_argument_group("Offline & Verification")
         offline.add_argument(
             "--offline", action="store_true", help="Use only cached or local files without network access."
@@ -138,6 +139,12 @@ class CliApp:
         offline.add_argument(
             "--require-hashes", action="store_true", help="Require SHA-256 hashes for installed dependencies."
         )
+        if include_verify_only:
+            offline.add_argument(
+                "--verify-only",
+                action="store_true",
+                help="Stage, validate, and check compatibility without writing output files.",
+            )
 
     @staticmethod
     def _add_advanced_args(cmd: argparse.ArgumentParser, *, include_pack_only: bool) -> None:
@@ -174,7 +181,12 @@ class CliApp:
         )
         if not include_pack_only:
             cmd.set_defaults(
-                bundle_dir=None, compile_bytecode=None, env_prefix=None, sign_mode=None, skip_compat_check=False
+                bundle_dir=None,
+                compile_bytecode=None,
+                env_prefix=None,
+                sign_mode=None,
+                skip_compat_check=False,
+                verify_only=False,
             )
             return
         advanced.add_argument("--bundle-dir", type=Path, default=None, help="Pre-assembled runtime folder to pack.")
@@ -203,7 +215,9 @@ class CliApp:
 
         outputs = pack_cmd.add_argument_group("Target & Outputs")
         outputs.add_argument(
-            "--target", default=None, help="Target platform like linux-x64 or windows-x64 (defaults to this machine)."
+            "--target",
+            default=None,
+            help="Target platform like linux-x64, macos-universal, or windows-x64 (defaults to this machine).",
         )
         outputs.add_argument(
             "--python", dest="python_version", default=None, help="Bundled Python version, like 3.13 or 3.14t."
@@ -236,7 +250,7 @@ class CliApp:
             "--tauri-sidecar", action="store_true", help="Format default output filename as a Tauri externalBin."
         )
 
-        cls._add_offline_args(pack_cmd)
+        cls._add_offline_args(pack_cmd, include_verify_only=True)
 
         extras = pack_cmd.add_argument_group("Assets & Companion Runtimes")
         extras.add_argument(
@@ -264,7 +278,7 @@ class CliApp:
             "--target",
             action="append",
             default=[],
-            help="Target platform like windows-x64 (repeatable; defaults to this machine).",
+            help="Target platform like windows-x64 or macos-universal (repeatable; defaults to this machine).",
         )
         targets.add_argument(
             "--python", dest="python_version", default=None, help="Python version to download, like 3.13 or 3.14t."
@@ -369,6 +383,11 @@ class CliApp:
         )
         verify_cmd.add_argument("binary", type=Path, help="Path to the standalone executable.")
         verify_cmd.add_argument(
+            "--arch",
+            default=None,
+            help="Architecture to inspect or extract from a universal macOS executable (arm64 or x86_64).",
+        )
+        verify_cmd.add_argument(
             "--extract-archive",
             type=Path,
             default=None,
@@ -394,6 +413,15 @@ class CliApp:
         )
         verify_cmd.add_argument(
             "--json", dest="as_json", action="store_true", help="Emit machine-readable JSON output."
+        )
+
+        combine_cmd = sub.add_parser(
+            "combine", help="Combine prebuilt thin macOS executables into one universal executable."
+        )
+        combine_cmd.add_argument("inputs", nargs="+", type=Path, help="Thin macOS executables to combine.")
+        combine_cmd.add_argument("-o", "--output", type=Path, required=True, help="Output universal executable path.")
+        combine_cmd.add_argument(
+            "--no-verify", action="store_true", help="Skip verifying each input trailer before combining."
         )
 
         cls._configure_sign_parser(sub.add_parser("sign", help="Sign a standalone executable or release artifact."))
@@ -666,6 +694,7 @@ class CliApp:
             env_prefix=args.env_prefix if args.env_prefix is not None else base.env_prefix,
             sign=sign_cfg,
             verify_compat=False if args.skip_compat_check else base.verify_compat,
+            verify_only=bool(args.verify_only) or (False if for_download else base.verify_only),
             tauri_sidecar=bool(args.tauri_sidecar) or base.tauri_sidecar,
             cache_dir=args.cache_dir if args.cache_dir is not None else base.cache_dir,
             wheels_dir=tuple(args.wheels_dir) if args.wheels_dir else base.wheels_dir,
@@ -729,6 +758,17 @@ class CliApp:
     @classmethod
     def _emit_pack_result(cls, result: PackResult) -> None:
         out_target = result.output_path or result.archive_path or result.directory_path
+        if out_target is None:
+            if not cls._use_color():
+                print(f"Verified {result.name} ({result.target.target_triple})")
+            else:
+                print(
+                    f"  {_ANSI_EMERALD}{_ANSI_BOLD}✓{_ANSI_RESET} "
+                    f"{_ANSI_BOLD}Verified {result.name}{_ANSI_RESET} "
+                    f"{_ANSI_DIM}({result.target.target_triple}){_ANSI_RESET}"
+                )
+            cls._emit_warnings(result.warnings)
+            return
         out_display = cls._display_path(out_target)
         sig_label = "signed" if result.signed else "unsigned"
         if not cls._use_color():
@@ -752,26 +792,52 @@ class CliApp:
         print(f"    {_ANSI_DIM}status  {_ANSI_RESET} {status_color}{sig_label}{_ANSI_RESET}")
         cls._emit_warnings(result.warnings)
 
+    @staticmethod
+    def _format_entry_desc(info: TrailerInfo) -> str:
+        cfg = info.config
+        if cfg.entry_point:
+            return cfg.entry_point
+        if cfg.python_module:
+            return f"-m {cfg.python_module}"
+        if cfg.python_script:
+            return cfg.python_script
+        return cfg.exec_relpath
+
+    @staticmethod
+    def _emit_verify_signature(sig_report: SignatureReport) -> None:
+        if sig_report.verified:
+            sig_color, sig_mark = _ANSI_EMERALD, "✓"
+        elif sig_report.signed:
+            sig_color, sig_mark = _ANSI_AMBER, "⚠"
+        else:
+            sig_color, sig_mark = _ANSI_AMBER, "✗"
+        print(
+            f"    {_ANSI_DIM}signed  {_ANSI_RESET} "
+            f"{sig_color}{sig_mark} {sig_report.tool}{_ANSI_RESET} "
+            f"{_ANSI_DIM}({sig_report.details}){_ANSI_RESET}"
+        )
+
     @classmethod
     def _emit_verify_result(
-        cls, binary: Path, info: TrailerInfo, sig_report: Optional[SignatureReport], *, as_json: bool
+        cls,
+        binary: Path,
+        info: TrailerInfo,
+        sig_report: Optional[SignatureReport],
+        *,
+        as_json: bool,
+        slices: Optional[Mapping[str, TrailerInfo]] = None,
     ) -> None:
         if as_json or not cls._use_color():
             payload = asdict(info)
+            if slices:
+                payload["slices"] = {arch: asdict(slice_info) for arch, slice_info in sorted(slices.items())}
             if sig_report is not None:
                 payload["signature"] = asdict(sig_report)
             cls._emit_json(payload)
             return
 
         cfg = info.config
-        if cfg.entry_point:
-            entry_desc = cfg.entry_point
-        elif cfg.python_module:
-            entry_desc = f"-m {cfg.python_module}"
-        elif cfg.python_script:
-            entry_desc = cfg.python_script
-        else:
-            entry_desc = cfg.exec_relpath
+        entry_desc = cls._format_entry_desc(info)
         print(
             f"  {_ANSI_EMERALD}{_ANSI_BOLD}✓{_ANSI_RESET} {_ANSI_BOLD}Verified {cls._display_path(binary)}{_ANSI_RESET}"
         )
@@ -783,18 +849,15 @@ class CliApp:
             f"    {_ANSI_DIM}payload {_ANSI_RESET} "
             f"{cls._format_size(info.payload_size)} {_ANSI_DIM}· sha256 {info.sha256[:_SHA_PREVIEW_LEN]}…{_ANSI_RESET}"
         )
+        if slices:
+            for arch, slice_info in sorted(slices.items()):
+                print(
+                    f"    {_ANSI_DIM}{arch:<8}{_ANSI_RESET} "
+                    f"{cls._format_size(slice_info.payload_size)} "
+                    f"{_ANSI_DIM}· sha256 {slice_info.sha256[:_SHA_PREVIEW_LEN]}…{_ANSI_RESET}"
+                )
         if sig_report is not None:
-            if sig_report.verified:
-                sig_color, sig_mark = _ANSI_EMERALD, "✓"
-            elif sig_report.signed:
-                sig_color, sig_mark = _ANSI_AMBER, "⚠"
-            else:
-                sig_color, sig_mark = _ANSI_AMBER, "✗"
-            print(
-                f"    {_ANSI_DIM}signed  {_ANSI_RESET} "
-                f"{sig_color}{sig_mark} {sig_report.tool}{_ANSI_RESET} "
-                f"{_ANSI_DIM}({sig_report.details}){_ANSI_RESET}"
-            )
+            cls._emit_verify_signature(sig_report)
 
     @staticmethod
     def _resolve_compression_arg(
@@ -813,6 +876,12 @@ class CliApp:
         print(f"Downloaded {result.name} ({result.target.target_triple}) -> {cache_display}")
         cls._emit_warnings(result.warnings)
 
+    @staticmethod
+    def _expand_target_arg(raw_target: object) -> list[object]:
+        if isinstance(raw_target, (str, TargetSpec)) and TargetSpec.is_universal_darwin(raw_target):
+            return list(UNIVERSAL_DARWIN_SLICES)
+        return [raw_target]
+
     @classmethod
     def _download_launchers(
         cls, args: argparse.Namespace, launcher_cache: Optional[Path], resolved_cache: Path, *, copy_bundled: bool
@@ -823,7 +892,10 @@ class CliApp:
         if args.fetch_all:
             raw_targets = list(TARGET_SPECS.values())
         elif args.target:
-            raw_targets = [TargetSpec.resolve(item) for item in args.target]
+            expanded = [entry for item in args.target for entry in cls._expand_target_arg(item)]
+            raw_targets = [
+                entry if isinstance(entry, TargetSpec) else TargetSpec.resolve(str(entry)) for entry in expanded
+            ]
         else:
             raw_targets = [TargetSpec.resolve()]
         by_filename: dict[str, TargetSpec] = {}
@@ -839,6 +911,23 @@ class CliApp:
         ]
         cls._emit_json({"cache_dir": str(resolved_cache), "launchers": [asdict(item) for item in statuses]})
         return 0
+
+    @classmethod
+    def _expand_download_targets(cls, raw_targets: Sequence[object]) -> list[object]:
+        targets: list[object] = []
+        seen_keys: set[object] = set()
+        for item in raw_targets:
+            for expanded in cls._expand_target_arg(item):
+                if expanded is None:
+                    key: object = None
+                elif isinstance(expanded, TargetSpec):
+                    key = expanded.target_triple
+                else:
+                    key = TargetSpec.resolve(str(expanded)).target_triple
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    targets.append(expanded)
+        return targets
 
     @classmethod
     def _run_download(cls, args: argparse.Namespace) -> int:
@@ -864,17 +953,39 @@ class CliApp:
             )
 
         base_cfg = cls._spec_from_pack_args(args, for_download=True)
-        targets: list[object] = list(args.target) if args.target else [base_cfg.target]
+        raw_targets: list[object] = list(args.target) if args.target else [base_cfg.target]
         include_python = args.python_version is not None
-        for target_item in targets:
+        for target_item in cls._expand_download_targets(raw_targets):
             cfg = base_cfg.with_overrides(target=target_item) if target_item is not None else base_cfg
             cls._emit_download_result(Packer(cfg).download(include_python=include_python))
         return 0
 
     @classmethod
+    def _run_combine(cls, args: argparse.Namespace) -> int:
+        out, digest = OnefileBundler.combine_universal(args.inputs, args.output, verify=not args.no_verify)
+        out_display = cls._display_path(out)
+        if not cls._use_color():
+            print(f"Combined {len(args.inputs)} inputs -> {out_display} (sha256 {digest[:_SHA_PREVIEW_LEN]})")
+            return 0
+        print(
+            f"  {_ANSI_EMERALD}{_ANSI_BOLD}✓{_ANSI_RESET} "
+            f"{_ANSI_BOLD}Combined {len(args.inputs)} inputs{_ANSI_RESET} "
+            f"{_ANSI_INDIGO}→{_ANSI_RESET} "
+            f"{_ANSI_BOLD}{out_display}{_ANSI_RESET}"
+        )
+        print(f"    {_ANSI_DIM}size    {_ANSI_RESET} {cls._format_size(out.stat().st_size)}")
+        print(f"    {_ANSI_DIM}sha256  {_ANSI_RESET} {digest[:_SHA_PREVIEW_LEN]}…")
+        return 0
+
+    @classmethod
     def _run_sign(cls, args: argparse.Namespace) -> int:
         artifact: Path = args.artifact
-        target = TargetSpec.resolve(args.target) if args.target is not None else ArtifactSigner.detect_target(artifact)
+        if args.target is None:
+            target = ArtifactSigner.detect_target(artifact)
+        elif TargetSpec.is_universal_darwin(args.target):
+            target = TargetSpec.universal_darwin()
+        else:
+            target = TargetSpec.resolve(args.target)
         command: tuple[str, ...] = ()
         if args.sign_command is not None:
             command = _split_command_args(args.sign_command, field_name="--sign-command")
@@ -906,11 +1017,14 @@ class CliApp:
         if not args.check_signature and (args.key or args.certificate_identity or args.certificate_oidc_issuer):
             msg = "--key, --certificate-identity, and --certificate-oidc-issuer require --check-signature."
             raise VacpackError(msg)
-        info = (
-            TrailerCodec.extract_archive(args.binary, args.extract_archive)
-            if args.extract_archive is not None
-            else TrailerCodec.verify(args.binary)
-        )
+        all_slices: Optional[dict[str, TrailerInfo]] = None
+        if args.extract_archive is not None:
+            info = TrailerCodec.extract_archive(args.binary, args.extract_archive, arch=args.arch)
+        elif args.arch is None and MachOBinary.is_fat_macho(args.binary):
+            all_slices = TrailerCodec.verify_all(args.binary)
+            info = all_slices[TrailerCodec.select_default_arch(all_slices)]
+        else:
+            info = TrailerCodec.verify(args.binary, arch=args.arch)
         sig_report = (
             ArtifactSigner.verify(
                 args.binary,
@@ -921,7 +1035,7 @@ class CliApp:
             if args.check_signature
             else None
         )
-        cls._emit_verify_result(args.binary, info, sig_report, as_json=args.as_json)
+        cls._emit_verify_result(args.binary, info, sig_report, as_json=args.as_json, slices=all_slices)
         return 1 if sig_report is not None and (not sig_report.signed or not sig_report.verified) else 0
 
     @classmethod
@@ -936,6 +1050,8 @@ class CliApp:
                 return cls._run_download(args)
             elif args.command == "verify":
                 return cls._run_verify(args)
+            elif args.command == "combine":
+                return cls._run_combine(args)
             elif args.command == "sign":
                 return cls._run_sign(args)
             elif args.command == "runtime":

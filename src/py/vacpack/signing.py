@@ -715,7 +715,7 @@ class ArtifactSigner:
         target_os = (
             target.os_name
             if target is not None
-            else ("darwin" if MachOBinary.is_macho64(path) else ("windows" if PEBinary.is_pe64(path) else "linux"))
+            else ("darwin" if MachOBinary.is_macho_or_fat(path) else ("windows" if PEBinary.is_pe64(path) else "linux"))
         )
         if target_os == "darwin":
             codesign = shutil.which("codesign")

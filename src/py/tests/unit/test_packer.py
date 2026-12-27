@@ -3,6 +3,8 @@
 import hashlib
 import os
 import shutil
+import stat
+import subprocess
 import sys
 from pathlib import Path
 
@@ -25,7 +27,7 @@ from vacpack.config import (
 )
 from vacpack.distro import ArchiveExtractor, DependencyRunResult
 from vacpack.exceptions import VacpackError
-from vacpack.macho import MachOBinary
+from vacpack.macho import MachOBinary, is_fat_macho
 from vacpack.packer import Packer, download, pack
 from vacpack.plugins import BaseVacpackPlugin, PackContext
 from vacpack.signing import SignatureReport
@@ -708,3 +710,326 @@ def test_packer_inner_signing_copies_bundle_and_rehashes(tmp_path: Path, monkeyp
     win_sha = hashlib.sha256(win_res.output_path.read_bytes()).hexdigest()
     assert win_res.output_sha256 == win_sha
     assert win_res.output_path.with_name("demo.exe.sha256").read_text(encoding="utf-8") == f"{win_sha}  demo.exe\n"
+
+
+@pytest.mark.parametrize("bad_field", ["archive", "directory", "custom_launcher"])
+def test_packer_universal_darwin_rejects_unsupported_outputs(tmp_path: Path, bad_field: str) -> None:
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    bad_value = (
+        tmp_path / "out.tar.gz"
+        if bad_field == "archive"
+        else (tmp_path / "out-dir" if bad_field == "directory" else tmp_path / "launcher")
+    )
+    if bad_field == "custom_launcher":
+        bad_value.write_bytes(_build_minimal_macho64_launcher(0x0100000C))
+    spec = PackConfig(
+        name="demo",
+        module="demo",
+        target="macos-universal",
+        bundle_dir=bundle,
+        verify_compat=False,
+        discover_plugins=False,
+    ).with_overrides(**{bad_field: bad_value})
+    with pytest.raises(VacpackError, match="macOS universal target does not support"):
+        pack(spec)
+
+
+def test_packer_universal_darwin_build_notarize_and_guards(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    launchers = tmp_path / "launchers"
+    launchers.mkdir()
+    (launchers / "vacpack-launcher-darwin-arm64").write_bytes(_build_minimal_macho64_launcher(0x0100000C))
+    (launchers / "vacpack-launcher-darwin-amd64").write_bytes(_build_minimal_macho64_launcher(0x01000007))
+    monkeypatch.setattr("vacpack.bundler._LAUNCHER_DIR", launchers)
+
+    bundle = tmp_path / "bundle"
+    (bundle / "python" / "bin").mkdir(parents=True)
+    (bundle / "python" / "bin" / "python3").write_bytes(_build_minimal_macho64_launcher(0x0100000C))
+
+    with pytest.raises(VacpackError, match="Conflicting per-target"):
+        pack(
+            PackConfig(
+                name="demo",
+                module="demo",
+                target="macos-universal",
+                bundle_dir=bundle,
+                verify_compat=False,
+                discover_plugins=False,
+                target_overrides=(
+                    ("macos-arm64", TargetOverride(sign=SignConfig(mode="none"))),
+                    ("macos-x64", TargetOverride(sign=SignConfig(mode="adhoc"))),
+                ),
+            )
+        )
+
+    with pytest.raises(VacpackError, match="does not accept universal target"):
+        PackConfig(
+            name="demo", module="demo", target_overrides=(("macos-universal", TargetOverride(extras=("web",))),)
+        ).validated()
+
+    with pytest.raises(VacpackError, match="one architecture at a time"):
+        download(PackConfig(name="demo", module="demo", target="macos-universal", discover_plugins=False))
+
+    seen_extra: list[list[str]] = []
+    files_existed_during_sign: list[bool] = []
+    monkeypatch.setattr("vacpack.packer.ArtifactSigner.sign_staged_macho", lambda _d, _c: 1)
+
+    def _fake_sign(
+        _path: Path, target: TargetSpec, _cfg: SignConfig, *, extra_notarize_paths: object = ()
+    ) -> SignatureReport:
+        assert isinstance(extra_notarize_paths, (list, tuple))
+        seen_extra.append([rel for _src, rel in extra_notarize_paths])
+        files_existed_during_sign.extend(src.is_file() for src, _rel in extra_notarize_paths)
+        return SignatureReport(
+            target_os=target.os_name,
+            signed=True,
+            tool="codesign",
+            details="Signed.",
+            signature_path=None,
+            verified=True,
+        )
+
+    monkeypatch.setattr("vacpack.packer.ArtifactSigner.sign", _fake_sign)
+    events: list[str] = []
+    entitlements = tmp_path / "ent.plist"
+    entitlements.write_text("<plist/>", encoding="utf-8")
+    res = pack(
+        PackConfig(
+            name="demo",
+            module="demo",
+            target="macos-universal",
+            bundle_dir=bundle,
+            output=tmp_path / "demo-univ",
+            sign=SignConfig(
+                mode="sign",
+                identity="Developer ID Application: Example (TEAM123456)",
+                sign_inner_macho=True,
+                notarize=True,
+                notary_profile="prof",
+                entitlements=entitlements,
+            ),
+            verify_compat=False,
+            discover_plugins=False,
+        ),
+        plugins=[_RecordingPlugin(events)],
+    )
+    assert res.target.target_triple == "universal-apple-darwin"
+    assert res.output_path is not None
+    assert is_fat_macho(res.output_path)
+    assert events.count("configure") == 1
+    assert events.count("before_stage") == 2
+    assert events.count("after_stage") == 2
+    assert events.count("after_pack:demo") == 1
+    assert seen_extra == [["aarch64/python/bin/python3", "x86_64/python/bin/python3"]]
+    assert files_existed_during_sign == [True, True]
+    assert verify_onefile_trailer(res.output_path, arch="arm64").config.app_name == "demo"
+    assert verify_onefile_trailer(res.output_path, arch="x86_64").config.app_name == "demo"
+
+
+@pytest.mark.parametrize(
+    ("runtime_kind", "sign_inner", "has_entitlements", "expected"),
+    [
+        ("bun", True, False, (True, False)),
+        ("node", False, False, (True, True)),
+        ("wasmtime", True, False, (True, False)),
+        ("bun", True, True, (False, False)),
+    ],
+)
+def test_packer_warns_on_macos_jit_runtimes_without_entitlements(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    runtime_kind: str,
+    *,
+    sign_inner: bool,
+    has_entitlements: bool,
+    expected: tuple[bool, bool],
+) -> None:
+    expect_warning, expect_lib_val = expected
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    if runtime_kind in {"bun", "node"}:
+        rt_bin = bundle / "runtimes" / runtime_kind / runtime_kind
+        rt_bin.parent.mkdir(parents=True)
+        rt_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    else:
+        wt = bundle / "python" / "lib" / "python3.13" / "site-packages" / "wasmtime-1.0.0.dist-info"
+        wt.mkdir(parents=True)
+    launcher = tmp_path / "mac-launcher"
+    launcher.write_bytes(_build_minimal_macho64_launcher(0x0100000C))
+    monkeypatch.setattr("vacpack.packer.ArtifactSigner.sign_staged_macho", lambda _d, _c: 0)
+    monkeypatch.setattr(
+        "vacpack.packer.ArtifactSigner.sign",
+        lambda _p, target, _c, **_kw: SignatureReport(
+            target_os=target.os_name,
+            signed=True,
+            tool="codesign",
+            details="Signed.",
+            signature_path=None,
+            verified=True,
+        ),
+    )
+    ent = tmp_path / "ent.plist"
+    if has_entitlements:
+        ent.write_text("<plist/>", encoding="utf-8")
+    res = pack(
+        PackConfig(
+            name="demo",
+            module="demo",
+            target="macos-arm64",
+            bundle_dir=bundle,
+            custom_launcher=launcher,
+            output=tmp_path / "demo",
+            sign=SignConfig(
+                mode="sign",
+                identity="Developer ID Application: Example (TEAM123456)",
+                sign_inner_macho=sign_inner,
+                entitlements=ent if has_entitlements else None,
+            ),
+            verify_compat=False,
+            discover_plugins=False,
+        )
+    )
+    jit_warnings = [w for w in res.warnings if "allow-jit" in w]
+    assert bool(jit_warnings) is expect_warning
+    if expect_warning:
+        assert runtime_kind in jit_warnings[0]
+        assert "[tool.vacpack.sign].entitlements" in jit_warnings[0]
+        assert ("disable-library-validation" in jit_warnings[0]) is expect_lib_val
+        assert sum("without entitlements" in w for w in res.warnings) == 1
+
+
+def test_packer_verify_only_skips_launcher_and_outputs_and_runs_compat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    (bundle / "bad.so").write_bytes(build_synthetic_elf64_verneed(["GLIBC_2.39"], e_machine=0x3E))
+
+    def _forbid_launcher(*_args: object, **_kwargs: object) -> Path:
+        msg = "resolve_launcher must not run in verify_only mode"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr("vacpack.packer.OnefileBundler.resolve_launcher", _forbid_launcher)
+    events: list[str] = []
+    out_file = tmp_path / "should-not-exist"
+    with pytest.raises(VacpackError, match=r"GLIBC 2\.39"):
+        pack(
+            PackConfig(
+                name="demo",
+                module="demo",
+                target="linux-x64",
+                bundle_dir=bundle,
+                output=out_file,
+                verify_only=True,
+                discover_plugins=False,
+            ),
+            plugins=[_RecordingPlugin(events)],
+        )
+    assert not out_file.exists()
+
+    (bundle / "bad.so").unlink()
+    events.clear()
+    res = pack(
+        PackConfig(
+            name="demo",
+            module="demo",
+            target="linux-x64",
+            bundle_dir=bundle,
+            output=out_file,
+            verify_only=True,
+            discover_plugins=False,
+        ),
+        plugins=[_RecordingPlugin(events)],
+    )
+    assert res.output_path is None
+    assert res.archive_path is None
+    assert res.directory_path is None
+    assert not out_file.exists()
+    assert "after_stage" in events
+    assert "after_pack:demo" not in events
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Executes POSIX /bin/sh wrapper script")
+def test_packer_emits_relocatable_shim_and_runs_isolated_read_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    py_ver = f"{sys.version_info.major}.{sys.version_info.minor}"
+    site_rel = f"python/lib/python{py_ver}/site-packages"
+
+    def _fake_stage_python(
+        _py_cfg: PythonConfig, _target: TargetSpec, staging: Path, **_kw: object
+    ) -> tuple[Path, Path]:
+        py_root = staging / "python"
+        py_bin = py_root / "bin" / "python3"
+        py_bin.parent.mkdir(parents=True)
+        py_bin.symlink_to(sys.executable)
+        sp = staging / site_rel
+        sp.mkdir(parents=True)
+        (sp / "demo.py").write_text(
+            "import json, os, sys\n"
+            "print(json.dumps({"
+            "'mode': os.environ.get('DEMO_RUNTIME_MODE'), "
+            "'base': os.environ.get('DEMO_RUNTIME_BASE'), "
+            "'dir': os.environ.get('DEMO_RUNTIME_DIR'), "
+            "'hash': os.environ.get('DEMO_RUNTIME_HASH'), "
+            "'pypath': os.environ.get('PYTHONPATH'), "
+            "'inspect': os.environ.get('PYTHONINSPECT'), "
+            "'ld': os.environ.get('LD_LIBRARY_PATH'), "
+            "'pydbc': os.environ.get('PYTHONDONTWRITEBYTECODE'), "
+            "'ssl': os.environ.get('SSL_CERT_FILE'), "
+            "'argv': sys.argv[1:]"
+            "}))\n",
+            encoding="utf-8",
+        )
+        return py_root, sp
+
+    monkeypatch.setattr("vacpack.packer.DistributionStager.stage_python", _fake_stage_python)
+    monkeypatch.setattr("vacpack.packer.DistributionStager.prune_preinstalled_pip", lambda *_a, **_kw: None)
+    monkeypatch.setattr("vacpack.packer.DistributionStager.install_dependencies", lambda *_a, **_kw: None)
+    monkeypatch.setattr("vacpack.packer.DistributionStager.prune_python", lambda *_a, **_kw: None)
+
+    out_dir = tmp_path / "reloc"
+    res = pack(
+        PackConfig(
+            name="demo",
+            module="demo",
+            target="linux-x64",
+            python=PythonConfig(version=py_ver),
+            packages=("demo",),
+            python_path=(site_rel,),
+            directory=out_dir,
+            verify_compat=False,
+            discover_plugins=False,
+        )
+    )
+    assert res.directory_path == out_dir.resolve()
+    shim = out_dir / "bin" / "demo"
+    assert shim.is_file()
+    assert stat.S_IMODE(shim.stat().st_mode) == 0o755
+
+    all_paths = [out_dir, *sorted(out_dir.rglob("*"), reverse=True)]
+    try:
+        for item in all_paths:
+            if not item.is_symlink():
+                item.chmod(0o555 if item.is_dir() or os.access(item, os.X_OK) else 0o444)
+        env = {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "PYTHONPATH": "/poison",
+            "PYTHONINSPECT": "1",
+            "LD_LIBRARY_PATH": "/poison-lib",
+            "DEMO_RUNTIME_HASH": "f" * 64,
+        }
+        proc = subprocess.run([str(shim), "hello"], env=env, capture_output=True, text=True, check=False)
+        assert proc.returncode == 0, proc.stderr
+        assert '"mode": "relocatable-archive"' in proc.stdout
+        assert f'"base": "{out_dir.resolve()}"' in proc.stdout
+        assert '"hash": null' in proc.stdout
+        assert '"inspect": null' in proc.stdout
+        assert '"ld": null' in proc.stdout
+        assert '"pydbc": "1"' in proc.stdout
+        assert f'"pypath": "{out_dir.resolve()}/{site_rel}"' in proc.stdout
+        assert '"argv": ["hello"]' in proc.stdout
+    finally:
+        for item in sorted(all_paths, key=lambda p: len(p.parts)):
+            if not item.is_symlink():
+                item.chmod(0o755 if item.is_dir() else 0o644)

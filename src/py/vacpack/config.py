@@ -513,6 +513,7 @@ class PackConfig:
         "targets",
         "tauri_sidecar",
         "verify_compat",
+        "verify_only",
         "wheel",
         "wheel_platform",
         "wheels_dir",
@@ -568,6 +569,7 @@ class PackConfig:
     installer: InstallerMode = "auto"
     builder: BuilderMode = "auto"
     min_macos_version: Optional[tuple[int, int]] = None
+    verify_only: bool = False
 
     @property
     def effective_no_pypi(self) -> bool:
@@ -601,6 +603,12 @@ class PackConfig:
             cleaned = raw_key.strip().lower()
             if not cleaned or cleaned in {"host", "native"}:
                 msg = f"[tool.vacpack.targets] does not accept {raw_key!r}; use a specific target name."
+                raise VacpackError(msg)
+            if TargetSpec.is_universal_darwin(raw_key):
+                msg = (
+                    f"[tool.vacpack.targets] does not accept universal target {raw_key!r}; "
+                    "configure macos-arm64 and macos-x64 separately."
+                )
                 raise VacpackError(msg)
             triple = TargetSpec.resolve(raw_key).target_triple
             prior = seen_by_triple.get(triple)
@@ -770,6 +778,7 @@ class PackConfig:
             installer=cast("InstallerMode", installer),
             builder=cast("BuilderMode", builder),
             min_macos_version=min_macos,
+            verify_only=bool(data.get("verify_only", False)),
         ).validated()
 
     @staticmethod

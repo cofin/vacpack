@@ -11,6 +11,8 @@ on:
       - "src/py/vacpack/**"
       - "README.md"
       - "CHANGELOG.md"
+      - "Makefile"
+      - ".github/workflows/docs.yml"
   workflow_dispatch:
 
 permissions:
@@ -40,17 +42,7 @@ jobs:
       - name: Set up Python
         run: uv python install 3.13
 
-      - name: Cache docs virtualenv
-        id: venv-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: .venv
-          key: venv-doc-${{ runner.os }}-py3.13-${{ hashFiles('pyproject.toml', 'uv.lock') }}
-          restore-keys: |
-            venv-doc-${{ runner.os }}-py3.13-
-
       - name: Install docs dependencies
-        if: steps.venv-cache.outputs.cache-hit != 'true'
         run: uv sync --frozen --no-default-groups --group doc
 
       - name: Build and verify documentation

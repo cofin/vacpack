@@ -2,7 +2,7 @@
 
 import platform as host_platform
 from dataclasses import dataclass
-from typing import Final, Literal, Optional
+from typing import Final, Literal, Optional, Union
 
 from vacpack.exceptions import VacpackError
 
@@ -12,6 +12,9 @@ __all__ = (
     "PYTHON_MINOR",
     "TARGET_ALIASES",
     "TARGET_SPECS",
+    "UNIVERSAL_DARWIN_ALIASES",
+    "UNIVERSAL_DARWIN_SLICES",
+    "UNIVERSAL_DARWIN_TRIPLE",
     "ArtifactPin",
     "TargetSpec",
     "guess_target",
@@ -32,12 +35,20 @@ _SHORT_TARGET_NAMES: Final[tuple[str, ...]] = (
     "windows-x64",
     "windows-arm64",
 )
+UNIVERSAL_DARWIN_TRIPLE: Final[str] = "universal-apple-darwin"
+UNIVERSAL_DARWIN_ALIASES: Final[frozenset[str]] = frozenset({
+    "darwin-universal",
+    "macos-universal",
+    "universal-apple-darwin",
+    "universal2-apple-darwin",
+})
+UNIVERSAL_DARWIN_SLICES: Final[tuple[str, ...]] = ("aarch64-apple-darwin", "x86_64-apple-darwin")
 _PBS_BASE_URL: Final[str] = f"https://github.com/astral-sh/python-build-standalone/releases/download/{PBS_RELEASE_TAG}"
 
 TargetOS = Literal["linux", "darwin", "windows"]
-TargetArch = Literal["x86_64", "aarch64"]
+TargetArch = Literal["x86_64", "aarch64", "universal"]
 TargetABI = Literal["gnu", "musl", "apple", "msvc"]
-GoArch = Literal["amd64", "arm64"]
+GoArch = Literal["amd64", "arm64", "universal"]
 
 
 def _pbs_pin(triple: str, sha256: str) -> "ArtifactPin":
@@ -139,6 +150,35 @@ class TargetSpec:
             raise VacpackError(msg)
 
         return candidate
+
+    @staticmethod
+    def is_universal_darwin(target: Optional[Union[str, "TargetSpec"]]) -> bool:
+        """Return ``True`` if ``target`` denotes a macOS universal (FAT Mach-O) target."""
+        if isinstance(target, TargetSpec):
+            return target.target_triple == UNIVERSAL_DARWIN_TRIPLE
+        if not isinstance(target, str):
+            return False
+        return target.strip().lower() in UNIVERSAL_DARWIN_ALIASES
+
+    @classmethod
+    def universal_darwin(cls) -> "TargetSpec":
+        """Return the ``TargetSpec`` describing a combined macOS universal executable."""
+        arm64 = TARGET_SPECS["aarch64-apple-darwin"]
+        return cls(
+            target_triple=UNIVERSAL_DARWIN_TRIPLE,
+            os_name="darwin",
+            arch="universal",
+            abi="apple",
+            uv_platform="universal-apple-darwin",
+            go_os="darwin",
+            go_arch="universal",
+            exe_suffix="",
+            python_relpath=arm64.python_relpath,
+            max_glibc=None,
+            min_macos_version=arm64.min_macos_version,
+            site_packages_relpath=arm64.site_packages_relpath,
+            pbs_pin=ArtifactPin(url="", sha256="", filename=""),
+        )
 
     @classmethod
     def resolve(cls, target: Optional[str] = None) -> "TargetSpec":

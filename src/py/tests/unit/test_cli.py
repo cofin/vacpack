@@ -11,14 +11,16 @@ from pathlib import Path
 import pytest
 
 import vacpack
+from tests.unit.test_macho import _build_minimal_macho64_launcher
 from tests.unit.test_pe import _build_pe64_with_trailer
 from vacpack import __metadata__
+from vacpack.bundler import assemble_onefile
 from vacpack.cli import CliApp, main
 from vacpack.config import DownloadResult
 from vacpack.exceptions import VacpackError
 from vacpack.signing import SignatureReport
 from vacpack.targets import TARGET_SPECS, TargetSpec
-from vacpack.trailer import verify_onefile_trailer
+from vacpack.trailer import LaunchConfig, verify_onefile_trailer
 
 
 def test_metadata_and_py_typed_exports() -> None:
@@ -675,3 +677,84 @@ def test_cli_download_plain_config_and_named_lockfile_ignores_cwd(
     assert bare_spec.name == "bare"
     assert bare_spec.project is None
     assert bare_spec.lockfile == other_lock
+
+
+def test_cli_combine_verify_arch_verify_only_and_universal_download(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    arm_l = tmp_path / "arm-l"
+    x64_l = tmp_path / "x64-l"
+    arm_l.write_bytes(_build_minimal_macho64_launcher(0x0100000C))
+    x64_l.write_bytes(_build_minimal_macho64_launcher(0x01000007))
+    arm_p = tmp_path / "arm.tar.gz"
+    x64_p = tmp_path / "x64.tar.gz"
+    arm_p.write_bytes(b"arm-bytes")
+    x64_p.write_bytes(b"x64-bytes")
+    arm_bin, _ = assemble_onefile(
+        arm_p,
+        tmp_path / "arm",
+        LaunchConfig(app_name="demo", python_module="demo.arm"),
+        launcher_path=arm_l,
+        target="macos-arm64",
+    )
+    x64_bin, _ = assemble_onefile(
+        x64_p,
+        tmp_path / "x64",
+        LaunchConfig(app_name="demo", python_module="demo.x64"),
+        launcher_path=x64_l,
+        target="macos-x64",
+    )
+    univ = tmp_path / "demo-univ"
+    assert main(["combine", str(arm_bin), str(x64_bin), "-o", str(univ)]) == 0
+    assert "Combined 2 inputs" in capsys.readouterr().out
+
+    assert main(["verify", "--json", str(univ)]) == 0
+    verified = json.loads(capsys.readouterr().out)
+    assert set(verified["slices"]) == {"aarch64", "x86_64"}
+
+    assert main(["verify", "--json", "--arch", "arm64", str(univ)]) == 0
+    arm_only = json.loads(capsys.readouterr().out)
+    assert "slices" not in arm_only
+    assert arm_only["config"]["python_module"] == "demo.arm"
+
+    staging = tmp_path / "stage"
+    (staging / "python" / "bin").mkdir(parents=True)
+    (staging / "python" / "bin" / "python3").write_text("#!/bin/sh\n", encoding="utf-8")
+    assert (
+        main([
+            "pack",
+            "--name",
+            "demo",
+            "--module",
+            "demo",
+            "--target",
+            "linux-x64",
+            "--bundle-dir",
+            str(staging),
+            "--verify-only",
+        ])
+        == 0
+    )
+    assert "Verified demo (x86_64-unknown-linux-gnu)" in capsys.readouterr().out
+
+    seen_targets: list[object] = []
+
+    def _fake_dl(self: object, *, include_python: bool = False) -> DownloadResult:
+        _ = include_python
+        seen_targets.append(self._config.target)
+        return DownloadResult(
+            self._config.name,
+            TargetSpec.resolve(self._config.target),
+            tmp_path / "c",
+            None,
+            None,
+            (),
+            None,
+            None,
+            None,
+            (),
+        )
+
+    monkeypatch.setattr("vacpack.cli.Packer.download", _fake_dl)
+    assert main(["download", "--target", "macos-universal", "--target", "macos-arm64"]) == 0
+    assert seen_targets == ["aarch64-apple-darwin", "x86_64-apple-darwin"]

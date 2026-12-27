@@ -553,7 +553,7 @@ func ensureExtracted(exeFile io.ReaderAt, t trailer, baseDir string) (string, er
 		}
 
 		if !isCacheReady(t.Config, stagingDir) {
-			return fmt.Errorf("extracted runtime missing executable at %s", targetBinaryPath(t.Config, targetDir))
+			return fmt.Errorf("extracted runtime missing executable at %s", targetBinaryPath(t.Config, stagingDir))
 		}
 
 		if err := renameDirWithRetry(stagingDir, targetDir); err != nil {
