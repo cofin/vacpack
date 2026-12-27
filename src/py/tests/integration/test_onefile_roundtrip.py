@@ -11,7 +11,7 @@ from typing import Optional
 
 import pytest
 
-from vacpack.bundler import OnefileBundler, archive_distribution, assemble_onefile
+from vacpack.bundler import OnefileBundler, archive_distribution, assemble_onefile, combine_universal
 from vacpack.config import CompressionMode
 from vacpack.exceptions import VacpackError
 from vacpack.pe import PEBinary
@@ -291,3 +291,43 @@ def test_windows_self_signed_onefile_roundtrip(
         target=spec,
     )
     _verify_windows_self_signed_roundtrip(binary_path, archive_sha, tmp_path)
+
+
+@pytest.mark.integration
+def test_cross_compile_macos_universal_fat_roundtrip(tmp_path: Path) -> None:
+    if shutil.which("go") is None:
+        pytest.skip("go toolchain not installed")
+    arm_launcher = _compile_go_launcher(_LAUNCHER_DIR, tmp_path / "launcher-darwin-arm64", "darwin", "arm64")
+    x64_launcher = _compile_go_launcher(_LAUNCHER_DIR, tmp_path / "launcher-darwin-amd64", "darwin", "amd64")
+
+    arm_stage = tmp_path / "arm-stage"
+    x64_stage = tmp_path / "x64-stage"
+    for stage, label in ((arm_stage, "arm64"), (x64_stage, "x86_64")):
+        py = stage / "python" / "bin" / "python3"
+        py.parent.mkdir(parents=True)
+        py.write_text(f"#!/bin/sh\necho vacpack-universal-{label}\n", encoding="utf-8")
+        py.chmod(0o755)
+
+    arm_arc, arm_sha = archive_distribution(
+        arm_stage, tmp_path / "arm.tar.gz", root_name="vacpack-u", target=resolve_target("macos-arm64")
+    )
+    x64_arc, x64_sha = archive_distribution(
+        x64_stage, tmp_path / "x64.tar.gz", root_name="vacpack-u", target=resolve_target("macos-x64")
+    )
+    cfg = LaunchConfig(app_name="vacpack-u", python_module="vacpack_u", env_prefix="VACPACK_U")
+    arm_bin, _ = assemble_onefile(arm_arc, tmp_path / "u-arm64", cfg, launcher_path=arm_launcher, target="macos-arm64")
+    x64_bin, _ = assemble_onefile(x64_arc, tmp_path / "u-x64", cfg, launcher_path=x64_launcher, target="macos-x64")
+    universal, _ = combine_universal([arm_bin, x64_bin], tmp_path / "u-universal")
+
+    assert verify_onefile_trailer(universal, arch="arm64").sha256 == arm_sha
+    assert verify_onefile_trailer(universal, arch="x86_64").sha256 == x64_sha
+
+    if platform.system().lower() == "darwin" and shutil.which("codesign"):
+        verify_cs = subprocess.run(
+            ["codesign", "--verify", "--strict", str(universal)], check=False, capture_output=True, text=True
+        )
+        assert verify_cs.returncode == 0, verify_cs.stderr
+        env = {**os.environ, "VACPACK_U_RUNTIME_HOME": str(tmp_path / "u-home")}
+        run_res = subprocess.run([str(universal)], check=False, capture_output=True, text=True, env=env)
+        assert run_res.returncode == 0, run_res.stderr
+        assert "vacpack-universal-" in run_res.stdout

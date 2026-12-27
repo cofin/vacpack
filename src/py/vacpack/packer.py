@@ -4,6 +4,7 @@ import os
 import shutil
 import tempfile
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Optional
 
@@ -11,19 +12,50 @@ from vacpack.__metadata__ import __version__
 from vacpack.assets import AssetStager
 from vacpack.bundler import OnefileBundler
 from vacpack.compat import CompatibilityChecker
-from vacpack.config import DownloadResult, PackConfig, PackResult
+from vacpack.config import DownloadResult, PackConfig, PackResult, SignConfig
 from vacpack.distro import DistributionStager
 from vacpack.exceptions import VacpackError
+from vacpack.macho import MachOBinary
 from vacpack.plugins import PackContext, PluginRegistry, VacpackPlugin
 from vacpack.runtime_cache import RuntimeCache
 from vacpack.runtimes import RuntimeStager
 from vacpack.signing import ArtifactSigner
-from vacpack.targets import TargetSpec
+from vacpack.targets import UNIVERSAL_DARWIN_SLICES, TargetSpec
 from vacpack.trailer import LaunchConfig
 
 __all__ = ("Packer", "download", "pack")
 
 _MACOS_LAUNCHER_FLOOR: Final[tuple[int, int]] = (13, 0)
+_JIT_RUNTIME_NAMES: Final[frozenset[str]] = frozenset({"bun", "node"})
+
+
+@dataclass(frozen=True)
+class _SingleRunOptions:
+    __slots__ = ("sign_override", "skip_after_pack", "skip_outer_sign", "work_dir")
+
+    work_dir: Optional[Path]
+    skip_outer_sign: bool
+    skip_after_pack: bool
+    sign_override: Optional[SignConfig]
+
+
+@dataclass(frozen=True)
+class _EmitOptions:
+    __slots__ = ("effective_sign", "extra_notarize_paths", "extra_warnings", "jit_runtimes", "skip_outer_sign")
+
+    effective_sign: SignConfig
+    extra_warnings: tuple[str, ...]
+    extra_notarize_paths: tuple[tuple[Path, str], ...]
+    jit_runtimes: tuple[str, ...]
+    skip_outer_sign: bool
+
+
+@dataclass(frozen=True)
+class _SingleRunOutcome:
+    __slots__ = ("extra_notarize_paths", "result")
+
+    result: PackResult
+    extra_notarize_paths: tuple[tuple[Path, str], ...]
 
 
 class Packer:
@@ -42,6 +74,8 @@ class Packer:
 
     @classmethod
     def _resolve_output_target(cls, spec: PackConfig, target: TargetSpec) -> Optional[Path]:
+        if spec.verify_only:
+            return None
         if spec.output is not None:
             return spec.output
         if spec.archive is None and spec.directory is None:
@@ -159,11 +193,51 @@ class Packer:
         return root, root / "launchers" / __version__, root / "python", root / "runtimes"
 
     @staticmethod
+    def _detect_jit_runtimes(spec: PackConfig, staging_dir: Path, site_packages: Optional[Path]) -> tuple[str, ...]:
+        found: set[str] = set()
+        for rt in spec.runtimes:
+            lower = rt.name.strip().lower()
+            if lower in _JIT_RUNTIME_NAMES:
+                found.add(lower)
+        runtimes_dir = staging_dir / "runtimes"
+        for name in _JIT_RUNTIME_NAMES:
+            if (
+                (runtimes_dir / name).exists()
+                or (staging_dir / "bin" / name).is_file()
+                or (runtimes_dir.is_dir() and any(runtimes_dir.glob(f"*/bin/{name}")))
+            ):
+                found.add(name)
+        if (
+            site_packages is not None
+            and site_packages.is_dir()
+            and ((site_packages / "wasmtime").exists() or any(site_packages.glob("wasmtime-*.dist-info")))
+        ):
+            found.add("wasmtime")
+        if "wasmtime" not in found and staging_dir.is_dir():
+            for candidate in staging_dir.rglob("*"):
+                cname = candidate.name
+                if (
+                    cname == "wasmtime"
+                    or (cname.startswith("wasmtime-") and cname.endswith(".dist-info"))
+                    or (cname.startswith("libwasmtime") and cname.endswith(".dylib"))
+                    or (cname.startswith("wasmtime") and cname.endswith(".so"))
+                ):
+                    found.add("wasmtime")
+                    break
+        return tuple(sorted(found))
+
+    @staticmethod
     def _collect_warnings(
-        spec: PackConfig, target: TargetSpec, output_target: Optional[Path], extra_warnings: Sequence[str]
+        spec: PackConfig,
+        target: TargetSpec,
+        output_target: Optional[Path],
+        extra_warnings: Sequence[str],
+        *,
+        jit_runtimes: Sequence[str] = (),
+        sign_override: Optional[SignConfig] = None,
     ) -> tuple[str, ...]:
         warnings = list(extra_warnings)
-        effective_sign = spec.effective_sign(target)
+        effective_sign = sign_override if sign_override is not None else spec.effective_sign(target)
         if not spec.verify_compat:
             warnings.append("Compatibility checks were skipped; the output may fail to run on target hosts.")
         if target.os_name == "darwin":
@@ -192,13 +266,25 @@ class Packer:
                     "Notarization is enabled without sign_inner_macho; "
                     "inner Mach-O binaries inside the payload are not signed with your Developer ID."
                 )
-            if (
-                effective_sign.sign_inner_macho
-                and effective_sign.mode in {"auto", "sign"}
+            has_hardened_runtime = (
+                effective_sign.mode in {"auto", "sign"}
                 and not effective_sign.command
                 and effective_sign.identity not in {None, "", "-"}
-                and effective_sign.entitlements is None
-            ):
+            )
+            will_sign_darwin = output_target is not None or effective_sign.sign_inner_macho or spec.verify_only
+            if has_hardened_runtime and effective_sign.entitlements is None and will_sign_darwin and jit_runtimes:
+                names = ", ".join(sorted(set(jit_runtimes)))
+                ent_hint = (
+                    "com.apple.security.cs.allow-jit"
+                    if effective_sign.sign_inner_macho
+                    else "com.apple.security.cs.allow-jit and com.apple.security.cs.disable-library-validation"
+                )
+                warnings.append(
+                    f"Detected JIT runtime(s) ({names}) under macOS Hardened Runtime without entitlements; "
+                    f"add an entitlements.plist with {ent_hint} and set [tool.vacpack.sign].entitlements "
+                    "(or [tool.vacpack.targets.<name>.sign].entitlements)."
+                )
+            elif has_hardened_runtime and effective_sign.sign_inner_macho and effective_sign.entitlements is None:
                 warnings.append(
                     "sign_inner_macho is enabled without entitlements; "
                     "Python ctypes or JIT runtimes may need an entitlements.plist under Hardened Runtime."
@@ -221,16 +307,51 @@ class Packer:
             warnings.append("Building offline from your local cache.")
         return tuple(warnings)
 
-    def _emit_outputs(
-        self,
-        ctx: PackContext,
-        bundler: OnefileBundler,
-        extra_warnings: Sequence[str] = (),
-        extra_notarize_paths: Sequence[tuple[Path, str]] = (),
-    ) -> PackResult:
+    @staticmethod
+    def _build_launch_config(ctx: PackContext) -> LaunchConfig:
+        if ctx.launch_config is not None:
+            return ctx.launch_config
+        spec = ctx.config
+        launch = LaunchConfig(
+            app_name=spec.name,
+            python_module=spec.module,
+            entry_point=spec.entry_point,
+            python_minor=spec.python.version,
+            env_prefix=spec.env_prefix,
+            python_relpath=ctx.target.python_relpath,
+            path_prepend=tuple(ctx.path_prepend),
+            extra_env=tuple(sorted(ctx.extra_env.items())),
+            python_script=spec.script,
+            exec_relpath=spec.command,
+            working_dir=spec.working_dir,
+            python_path=spec.python_path,
+        )
+        ctx.launch_config = launch
+        return launch
+
+    @classmethod
+    def _write_relocatable_shim(cls, ctx: PackContext) -> None:
         spec = ctx.config
         target = ctx.target
-        effective_sign = spec.effective_sign(target)
+        bin_dir = ctx.staging_dir / "bin"
+        if bin_dir.is_symlink():
+            msg = f"Refusing to write wrapper script into symlink directory: {bin_dir}"
+            raise VacpackError(msg)
+        shim_name = f"{spec.name}.cmd" if target.os_name == "windows" else spec.name
+        shim_path = bin_dir / shim_name
+        if shim_path.exists() or shim_path.is_symlink():
+            return
+        content = OnefileBundler.render_relocatable_shim(cls._build_launch_config(ctx), target)
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        newline = "\r\n" if target.os_name == "windows" else "\n"
+        shim_path.write_text(content, encoding="utf-8", newline=newline)
+        if target.os_name != "windows" and os.name != "nt":
+            shim_path.chmod(0o755)
+
+    def _emit_outputs(self, ctx: PackContext, bundler: OnefileBundler, opts: _EmitOptions) -> PackResult:
+        spec = ctx.config
+        target = ctx.target
+        effective_sign = opts.effective_sign
         directory_path = (
             self._publish_dir_atomically(ctx.staging_dir, spec.directory) if spec.directory is not None else None
         )
@@ -262,21 +383,7 @@ class Packer:
         signed = False
         signature_path: Optional[Path] = None
         if output_target is not None:
-            launch = ctx.launch_config or LaunchConfig(
-                app_name=spec.name,
-                python_module=spec.module,
-                entry_point=spec.entry_point,
-                python_minor=spec.python.version,
-                env_prefix=spec.env_prefix,
-                python_relpath=target.python_relpath,
-                path_prepend=tuple(ctx.path_prepend),
-                extra_env=tuple(sorted(ctx.extra_env.items())),
-                python_script=spec.script,
-                exec_relpath=spec.command,
-                working_dir=spec.working_dir,
-                python_path=spec.python_path,
-            )
-            ctx.launch_config = launch
+            launch = self._build_launch_config(ctx)
             output_path, assembled_sha = bundler.assemble(
                 built_archive,
                 output_target,
@@ -284,22 +391,33 @@ class Packer:
                 write_sha256_sidecar=False,
                 adhoc_sign=(effective_sign.mode != "none"),
             )
-            pre_stat = output_path.stat()
-            sig_report = ArtifactSigner.sign(
-                output_path, target, effective_sign, extra_notarize_paths=extra_notarize_paths
-            )
-            signed = sig_report.signed
-            signature_path = sig_report.signature_path
-            post_stat = output_path.stat()
-            modified_in_place = (
-                sig_report.signed and sig_report.signature_path is None and sig_report.tool != "vacpack-adhoc"
-            ) or (post_stat.st_size, post_stat.st_mtime_ns) != (pre_stat.st_size, pre_stat.st_mtime_ns)
-            output_sha256 = OnefileBundler.sha256_bytes(output_path).hex() if modified_in_place else assembled_sha
-            output_path.with_name(f"{output_path.name}.sha256").write_text(
-                f"{output_sha256}  {output_path.name}\n", encoding="utf-8"
-            )
+            if opts.skip_outer_sign:
+                output_sha256 = assembled_sha
+                signed = effective_sign.mode != "none" and target.os_name == "darwin"
+            else:
+                pre_stat = output_path.stat()
+                sig_report = ArtifactSigner.sign(
+                    output_path, target, effective_sign, extra_notarize_paths=opts.extra_notarize_paths
+                )
+                signed = sig_report.signed
+                signature_path = sig_report.signature_path
+                post_stat = output_path.stat()
+                modified_in_place = (
+                    sig_report.signed and sig_report.signature_path is None and sig_report.tool != "vacpack-adhoc"
+                ) or (post_stat.st_size, post_stat.st_mtime_ns) != (pre_stat.st_size, pre_stat.st_mtime_ns)
+                output_sha256 = OnefileBundler.sha256_bytes(output_path).hex() if modified_in_place else assembled_sha
+                output_path.with_name(f"{output_path.name}.sha256").write_text(
+                    f"{output_sha256}  {output_path.name}\n", encoding="utf-8"
+                )
 
-        warnings = self._collect_warnings(spec, target, output_target, extra_warnings)
+        warnings = self._collect_warnings(
+            spec,
+            target,
+            output_target,
+            opts.extra_warnings,
+            jit_runtimes=opts.jit_runtimes,
+            sign_override=effective_sign,
+        )
         return PackResult(
             name=spec.name,
             target=target,
@@ -369,7 +487,9 @@ class Packer:
                     ctx.path_prepend.append(rel_dir)
         return staged_python_root
 
-    def _prepare_staging_dir(self, spec: PackConfig, target: TargetSpec, work_dir: Path) -> Path:
+    def _prepare_staging_dir(
+        self, spec: PackConfig, target: TargetSpec, work_dir: Path, effective_sign: SignConfig
+    ) -> Path:
         if spec.bundle_dir is None:
             staging_dir = work_dir / "staging"
             staging_dir.mkdir(parents=True, exist_ok=True)
@@ -378,18 +498,20 @@ class Packer:
         if not resolved.is_dir():
             msg = f"Staging directory not found: {resolved}"
             raise VacpackError(msg)
-        effective_sign = spec.effective_sign(target)
-        needs_copy = (
-            spec.assets is not None
-            or bool(spec.runtimes)
-            or bool(self._plugins)
-            or spec.compile_bytecode != "none"
-            or (target.os_name == "darwin" and effective_sign.sign_inner_macho and effective_sign.mode != "none")
+        will_sign_inner = not spec.verify_only and (
+            (target.os_name == "darwin" and effective_sign.sign_inner_macho and effective_sign.mode != "none")
             or (
                 target.os_name == "windows"
                 and effective_sign.sign_inner_pe
                 and effective_sign.mode not in {"none", "adhoc"}
             )
+        )
+        needs_copy = (
+            spec.assets is not None
+            or bool(spec.runtimes)
+            or bool(self._plugins)
+            or spec.compile_bytecode != "none"
+            or will_sign_inner
         )
         if needs_copy:
             staging_dir = work_dir / "staging"
@@ -419,6 +541,14 @@ class Packer:
     def download(self, *, include_python: bool = False) -> DownloadResult:
         """Download or verify the launcher, Python build, runtimes, and wheels for offline builds."""
         spec = self._configure_spec()
+        if TargetSpec.is_universal_darwin(spec.target):
+            slices = ", ".join(UNIVERSAL_DARWIN_SLICES)
+            msg = (
+                f"Packer.download() handles one architecture at a time; {spec.target!r} spans {slices}. "
+                "Call download() for each entry in UNIVERSAL_DARWIN_SLICES, or run "
+                "'vacpack download --target macos-universal'."
+            )
+            raise VacpackError(msg)
         target = spec.target if isinstance(spec.target, TargetSpec) else TargetSpec.resolve(spec.target)
         effective_wheel_platform, _ = spec.effective_target_settings(target)
         cache_root, launcher_cache, python_cache, runtime_cache = self._resolve_cache_dirs(spec)
@@ -463,8 +593,9 @@ class Packer:
         )
 
     @staticmethod
-    def _sign_inner_binaries(staging_dir: Path, target: TargetSpec, spec: PackConfig) -> list[tuple[Path, str]]:
-        effective_sign = spec.effective_sign(target)
+    def _sign_inner_binaries(
+        staging_dir: Path, target: TargetSpec, effective_sign: SignConfig
+    ) -> list[tuple[Path, str]]:
         if target.os_name == "darwin" and effective_sign.sign_inner_macho:
             ArtifactSigner.sign_staged_macho(staging_dir, effective_sign)
             if effective_sign.notarize and effective_sign.mode != "none":
@@ -476,19 +607,56 @@ class Packer:
             ArtifactSigner.sign_staged_pe(staging_dir, effective_sign)
         return []
 
-    def run(self) -> PackResult:
-        """Execute the configured packaging pipeline and return a ``PackResult``."""
-        spec = self._configure_spec()
-        target = spec.target if isinstance(spec.target, TargetSpec) else TargetSpec.resolve(spec.target)
+    @staticmethod
+    def _resolve_universal_sign(spec: PackConfig) -> SignConfig:
+        if spec.sign != SignConfig():
+            return spec.sign
+        slice_signs = [spec.effective_sign(TargetSpec.resolve(triple)) for triple in UNIVERSAL_DARWIN_SLICES]
+        if all(item == slice_signs[0] for item in slice_signs):
+            return slice_signs[0]
+        msg = (
+            "Conflicting per-target [tool.vacpack.targets.<name>.sign] settings for a macOS universal build. "
+            "Set a shared [tool.vacpack.sign] table, or build and sign each architecture separately and run "
+            "'vacpack combine'."
+        )
+        raise VacpackError(msg)
+
+    @staticmethod
+    def _verify_only_result(spec: PackConfig, target: TargetSpec, warnings: tuple[str, ...]) -> PackResult:
+        return PackResult(
+            name=spec.name,
+            target=target,
+            directory_path=None,
+            archive_path=None,
+            archive_sha256=None,
+            output_path=None,
+            output_sha256=None,
+            signature_path=None,
+            signed=False,
+            warnings=warnings,
+        )
+
+    def _run_plugins_stage(self, ctx: PackContext, method_name: str) -> None:
+        for plugin in self._plugins:
+            if method_name == "before_stage":
+                plugin.before_stage(ctx)
+            else:
+                plugin.after_stage(ctx)
+
+    def _run_single(self, spec: PackConfig, target: TargetSpec, opts: _SingleRunOptions) -> _SingleRunOutcome:
         effective_wheel_platform, effective_max_glibc = spec.effective_target_settings(target)
         effective_min_macos = spec.effective_min_macos(target)
+        effective_sign = opts.sign_override if opts.sign_override is not None else spec.effective_sign(target)
         _, launcher_cache, python_cache, runtime_cache = self._resolve_cache_dirs(spec)
         bundler = OnefileBundler(
             target, launcher_path=spec.custom_launcher, offline=spec.offline, launcher_cache_dir=launcher_cache
         )
-        work_dir = Path(tempfile.mkdtemp(prefix=f"vacpack-{spec.name}-"))
+        owns_work_dir = opts.work_dir is None
+        work_dir = (
+            opts.work_dir if opts.work_dir is not None else Path(tempfile.mkdtemp(prefix=f"vacpack-{spec.name}-"))
+        )
         try:
-            staging_dir = self._prepare_staging_dir(spec, target, work_dir)
+            staging_dir = self._prepare_staging_dir(spec, target, work_dir, effective_sign)
             if self._resolve_output_target(spec, target) is not None:
                 resolved_launcher = bundler.resolve_launcher()
                 bundler = OnefileBundler(
@@ -503,11 +671,8 @@ class Packer:
                 path_prepend=list(spec.path_prepend),
                 extra_env=dict(spec.extra_env),
             )
-            for plugin in self._plugins:
-                plugin.before_stage(ctx)
-
+            self._run_plugins_stage(ctx, "before_stage")
             staged_python_root = self._stage_bundle(ctx, effective_wheel_platform, python_cache, runtime_cache)
-
             if spec.bundle_dir is None and not any(ctx.staging_dir.iterdir()):
                 msg = (
                     "No staged runtime directory found. Provide bundle_dir, a base Python distribution, "
@@ -515,32 +680,153 @@ class Packer:
                 )
                 raise VacpackError(msg)
 
-            for plugin in self._plugins:
-                plugin.after_stage(ctx)
-
+            self._run_plugins_stage(ctx, "after_stage")
             if staged_python_root is not None and spec.python.size == "minimal":
                 DistributionStager.prune_unused_libpython(ctx.staging_dir, staged_python_root, target)
-
             self._compile_staged_bytecode(ctx)
-
             entry_warnings = self._validate_staged_entrypoint(ctx)
-
+            jit_runtimes = (
+                self._detect_jit_runtimes(spec, ctx.staging_dir, ctx.site_packages)
+                if target.os_name == "darwin"
+                else ()
+            )
             if spec.verify_compat:
                 CompatibilityChecker.verify_staged(
                     ctx.staging_dir, target, max_glibc=effective_max_glibc, min_macos_version=effective_min_macos
                 )
+            if spec.verify_only:
+                warnings = self._collect_warnings(
+                    spec, target, None, entry_warnings, jit_runtimes=jit_runtimes, sign_override=effective_sign
+                )
+                return _SingleRunOutcome(
+                    result=self._verify_only_result(spec, target, warnings), extra_notarize_paths=()
+                )
 
-            extra_notarize = self._sign_inner_binaries(ctx.staging_dir, target, spec)
+            extra_notarize = tuple(self._sign_inner_binaries(ctx.staging_dir, target, effective_sign))
+            if staged_python_root is not None and (spec.archive is not None or spec.directory is not None):
+                self._write_relocatable_shim(ctx)
+            emit_opts = _EmitOptions(
+                effective_sign=effective_sign,
+                extra_warnings=tuple(entry_warnings),
+                extra_notarize_paths=extra_notarize,
+                jit_runtimes=jit_runtimes,
+                skip_outer_sign=opts.skip_outer_sign,
+            )
+            result = self._emit_outputs(ctx, bundler, emit_opts)
+            if not opts.skip_after_pack:
+                for plugin in self._plugins:
+                    plugin.after_pack(ctx, result)
+            return _SingleRunOutcome(result=result, extra_notarize_paths=extra_notarize)
+        finally:
+            if owns_work_dir and work_dir.exists():
+                shutil.rmtree(work_dir)
 
-            result = self._emit_outputs(
-                ctx, bundler, extra_warnings=entry_warnings, extra_notarize_paths=extra_notarize
+    def _run_universal_darwin(self, spec: PackConfig) -> PackResult:
+        if spec.archive is not None:
+            msg = (
+                "macOS universal target does not support --archive; "
+                "build macos-arm64 and macos-x64 archives separately."
+            )
+            raise VacpackError(msg)
+        if spec.directory is not None:
+            msg = (
+                "macOS universal target does not support --directory; "
+                "build macos-arm64 and macos-x64 directories separately."
+            )
+            raise VacpackError(msg)
+        if spec.custom_launcher is not None:
+            msg = (
+                "macOS universal target does not support --custom-launcher; "
+                "build each architecture separately and combine them with 'vacpack combine'."
+            )
+            raise VacpackError(msg)
+
+        outer_sign = self._resolve_universal_sign(spec)
+        universal_target = TargetSpec.universal_darwin()
+        output_target = self._resolve_output_target(spec, universal_target)
+        work_dir = Path(tempfile.mkdtemp(prefix=f"vacpack-{spec.name}-universal-"))
+        try:
+            slice_outputs: list[Path] = []
+            all_warnings: list[str] = []
+            combined_notarize: list[tuple[Path, str]] = []
+            for triple in UNIVERSAL_DARWIN_SLICES:
+                slice_target = TargetSpec.resolve(triple)
+                slice_work = work_dir / slice_target.arch
+                slice_work.mkdir(parents=True, exist_ok=True)
+                slice_output = (work_dir / "slices" / f"{spec.name}-{triple}") if output_target is not None else None
+                slice_spec = spec.with_overrides(target=slice_target, output=slice_output)
+                opts = _SingleRunOptions(
+                    work_dir=slice_work, skip_outer_sign=True, skip_after_pack=True, sign_override=outer_sign
+                )
+                outcome = self._run_single(slice_spec, slice_target, opts)
+                all_warnings.extend(outcome.result.warnings)
+                combined_notarize.extend(
+                    (src, f"{slice_target.arch}/{rel}") for src, rel in outcome.extra_notarize_paths
+                )
+                if outcome.result.output_path is not None:
+                    slice_outputs.append(outcome.result.output_path)
+
+            dedup_warnings = tuple(dict.fromkeys(all_warnings))
+            if output_target is None:
+                return PackResult(
+                    name=spec.name,
+                    target=universal_target,
+                    directory_path=None,
+                    archive_path=None,
+                    archive_sha256=None,
+                    output_path=None,
+                    output_sha256=None,
+                    signature_path=None,
+                    signed=False,
+                    warnings=dedup_warnings,
+                )
+
+            combined_path = MachOBinary.create_fat_binary(slice_outputs, output_target)
+            sig_report = ArtifactSigner.sign(
+                combined_path, universal_target, outer_sign, extra_notarize_paths=combined_notarize
+            )
+            output_sha256 = OnefileBundler.sha256_bytes(combined_path).hex()
+            combined_path.with_name(f"{combined_path.name}.sha256").write_text(
+                f"{output_sha256}  {combined_path.name}\n", encoding="utf-8"
+            )
+            result = PackResult(
+                name=spec.name,
+                target=universal_target,
+                directory_path=None,
+                archive_path=None,
+                archive_sha256=None,
+                output_path=combined_path,
+                output_sha256=output_sha256,
+                signature_path=sig_report.signature_path,
+                signed=sig_report.signed,
+                warnings=dedup_warnings,
+            )
+            universal_ctx = PackContext(
+                config=spec,
+                target=universal_target,
+                work_dir=work_dir,
+                staging_dir=work_dir,
+                path_prepend=list(spec.path_prepend),
+                extra_env=dict(spec.extra_env),
             )
             for plugin in self._plugins:
-                plugin.after_pack(ctx, result)
+                plugin.after_pack(universal_ctx, result)
             return result
         finally:
             if work_dir.exists():
                 shutil.rmtree(work_dir)
+
+    def run(self) -> PackResult:
+        """Execute the configured packaging pipeline and return a ``PackResult``."""
+        spec = self._configure_spec()
+        if TargetSpec.is_universal_darwin(spec.target):
+            return self._run_universal_darwin(spec)
+        target = spec.target if isinstance(spec.target, TargetSpec) else TargetSpec.resolve(spec.target)
+        return self._run_single(
+            spec,
+            target,
+            _SingleRunOptions(work_dir=None, skip_outer_sign=False, skip_after_pack=False, sign_override=None),
+        ).result
 
 
 def pack(config: PackConfig, *, plugins: Optional[Sequence[VacpackPlugin]] = None) -> PackResult:

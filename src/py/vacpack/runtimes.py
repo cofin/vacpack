@@ -25,7 +25,7 @@ __all__ = (
 
 SUPPORTED_JS_RUNTIMES: Final[tuple[str, ...]] = ("bun", "node")
 BUN_DEFAULT_VERSION: Final[str] = "1.5.0"
-NODE_DEFAULT_VERSION: Final[str] = "22.14.0"
+NODE_DEFAULT_VERSION: Final[str] = "26.15.1"
 
 _BUN_PINS: Final[dict[str, tuple[str, str]]] = {
     "x86_64-unknown-linux-gnu": (
@@ -61,28 +61,32 @@ _BUN_PINS: Final[dict[str, tuple[str, str]]] = {
 
 _NODE_PINS: Final[dict[str, tuple[str, str]]] = {
     "x86_64-unknown-linux-gnu": (
-        "node-v22.14.0-linux-x64.tar.gz",
-        "9d942932535988091034dc94cc5f42b6dc8784d6366df3a36c4c9ccb3996f0c2",
+        "node-v26.15.1-linux-x64.tar.gz",
+        "1866b4e5a0116e006cdffd40c32980429760613406df18fa5e8900efd0a662cd",
     ),
     "aarch64-unknown-linux-gnu": (
-        "node-v22.14.0-linux-arm64.tar.gz",
-        "8cf30ff7250f9463b53c18f89c6c606dfda70378215b2c905d0a9a8b08bd45e0",
+        "node-v26.15.1-linux-arm64.tar.gz",
+        "445cbe20f8dd106dabd470c81bcb0f7758684dac81dc2b68dffcb8af6de927b5",
+    ),
+    "x86_64-unknown-linux-musl": (
+        "node-v26.15.1-linux-x64-musl.tar.gz",
+        "c73d3bc92ade871b5d7a1f325deb7ea411503b3b7094b71833f7562a5b7bf0dd",
     ),
     "x86_64-apple-darwin": (
-        "node-v22.14.0-darwin-x64.tar.gz",
-        "6698587713ab565a94a360e091df9f6d91c8fadda6d00f0cf6526e9b40bed250",
+        "node-v26.15.1-darwin-x64.tar.gz",
+        "e03baed9ebdf74d98987bff133984d3546458ace517fe6669c6e995ff0c61a32",
     ),
     "aarch64-apple-darwin": (
-        "node-v22.14.0-darwin-arm64.tar.gz",
-        "e9404633bc02a5162c5c573b1e2490f5fb44648345d64a958b17e325729a5e42",
+        "node-v26.15.1-darwin-arm64.tar.gz",
+        "61736b6519adcc3142aba5a7cffe0763cd750f96b58a27ea4c95f109d9fe6515",
     ),
     "x86_64-pc-windows-msvc": (
-        "node-v22.14.0-win-x64.zip",
-        "55b639295920b219bb2acbcfa00f90393a2789095b7323f79475c9f34795f217",
+        "node-v26.15.1-win-x64.zip",
+        "d2547f11d5f9b9d227c73ae32ce7c47ea9acfdf1fe77421268909c5e0c37de1e",
     ),
     "aarch64-pc-windows-msvc": (
-        "node-v22.14.0-win-arm64.zip",
-        "2d71f5f9b2fffa33baa108c07d74b0d24e0c3dd8f441d567772ae0e3dd4b1a22",
+        "node-v26.15.1-win-arm64.zip",
+        "41319cc1ed09ff2ec785fcc23343867d03e9479c5ebed3546a7fa50fb220729a",
     ),
 }
 
@@ -129,7 +133,8 @@ class RuntimeStager:
         if entry is None:
             msg = (
                 f"Official Node.js binaries are not published for {target.target_triple}. "
-                "Use 'bun' for Linux musl targets or pass a custom Node archive via path/url."
+                "Use 'bun' for unsupported Linux musl targets, or pass a custom archive via "
+                "--runtime-path or [[tool.vacpack.runtimes]]."
             )
             raise VacpackError(msg)
         filename, pinned_sha = entry

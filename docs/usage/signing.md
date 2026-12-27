@@ -44,11 +44,85 @@ vacpack pack --target macos-arm64 --sign-mode adhoc
 
 By default, `vacpack` embeds an Apple-format ad-hoc `LC_CODE_SIGNATURE` so Apple Silicon runs the binary without `SIGKILL (137)`. To pass Gatekeeper on downloaded binaries, sign with a Developer ID Application certificate, enable Hardened Runtime with a secure timestamp, and notarize with Apple.
 
+### What you need from Apple
+
+You need a paid Apple Developer Program membership. Free Apple ID accounts cannot issue Developer ID certificates or submit notarizations. Creating a new Developer ID certificate also requires the Account Holder role.
+
+| Item | Purpose | Where to get it |
+| :--- | :--- | :--- |
+| Developer ID Application certificate | Signs executables, `.dylib`, `.so`, `.app`, and `.dmg` files | Apple Developer portal (Certificates) or Xcode Settings |
+| Developer ID Installer certificate | Signs `.pkg` installers (only needed if you ship a `.pkg`) | Apple Developer portal (Certificates) or Xcode Settings |
+| Developer ID G2 intermediate CA | Completes the certificate chain on fresh CI runners | Apple PKI (`DeveloperIDG2CA.cer`) |
+| Signing identity and Team ID | Identifies the certificate passed to `codesign` | `security find-identity -v -p codesigning` |
+| App Store Connect API key (`.p8`) | Authenticates `xcrun notarytool` without an Apple ID password | App Store Connect (Integrations, Developer or App Manager role) |
+
+1. Create a **Developer ID Application** certificate in Xcode (**Settings > Accounts > Manage Certificates > +**) or in the Apple Developer portal under **Certificates** with a certificate signing request from Keychain Access. Create a **Developer ID Installer** certificate only if you package a `.pkg` installer.
+2. Open **Keychain Access**, select the **Developer ID Application** certificate and its attached private key, and export them as a `.p12` file with a strong password. Back up the `.p12` file and password securely, because Apple limits active Developer ID certificates per team.
+3. For CI runners, base64-encode the `.p12` file (`base64 -i dev-id.p12 | tr -d '\n'`) and download Apple's intermediate certificate (`https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer`).
+4. Run `security find-identity -v -p codesigning` on your Mac to copy the exact identity string, including the 10-character Team ID (for example `Developer ID Application: Example Corp (TEAMID1234)`).
+5. In App Store Connect, open **Users and Access > Integrations > App Store Connect API**, create a key with the **Developer** or **App Manager** role, and download `AuthKey_<KEY_ID>.p8`. Apple lets you download the `.p8` file only once. Record the **Key ID** and the **Issuer ID** UUID, and base64-encode the `.p8` file for CI.
+
+Store these values as CI secrets on your macOS release job:
+
+| Secret | Value |
+| :--- | :--- |
+| `MACOS_CERT_P12_BASE64` | Base64-encoded `.p12` certificate bundle |
+| `MACOS_CERT_PASSWORD` | Export password for the `.p12` file |
+| `MACOS_SIGN_IDENTITY` | Exact identity string with 10-character Team ID |
+| `MACOS_KEYCHAIN_PASSWORD` | Random password for the temporary CI keychain |
+| `NOTARY_API_KEY_BASE64` | Base64-encoded `AuthKey_<KEY_ID>.p8` file |
+| `NOTARY_KEY_ID` | App Store Connect API Key ID |
+| `NOTARY_ISSUER_ID` | App Store Connect API Issuer ID (UUID) |
+
+On a macOS CI runner, import the certificate and intermediate CA into a temporary keychain, store the notary profile there, and delete all temporary files when the job exits:
+
+```bash
+KEYCHAIN="$RUNNER_TEMP/vacpack-build.keychain-db"
+cleanup() {
+  security delete-keychain "$KEYCHAIN" >/dev/null 2>&1 || true
+  rm -f "$RUNNER_TEMP/dev-id.p12" "$RUNNER_TEMP/DeveloperIDG2CA.cer" "$RUNNER_TEMP/notary.p8"
+}
+trap cleanup EXIT
+
+printf '%s' "$MACOS_CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/dev-id.p12"
+printf '%s' "$NOTARY_API_KEY_BASE64" | base64 --decode > "$RUNNER_TEMP/notary.p8"
+curl -fsSLo "$RUNNER_TEMP/DeveloperIDG2CA.cer" \
+  https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
+
+security create-keychain -p "$MACOS_KEYCHAIN_PASSWORD" "$KEYCHAIN"
+security set-keychain-settings -lut 21600 "$KEYCHAIN"
+security unlock-keychain -p "$MACOS_KEYCHAIN_PASSWORD" "$KEYCHAIN"
+security import "$RUNNER_TEMP/DeveloperIDG2CA.cer" -k "$KEYCHAIN" -T /usr/bin/codesign
+security import "$RUNNER_TEMP/dev-id.p12" -k "$KEYCHAIN" -P "$MACOS_CERT_PASSWORD" \
+  -T /usr/bin/codesign -T /usr/bin/security
+security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$MACOS_KEYCHAIN_PASSWORD" "$KEYCHAIN"
+security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
+
+xcrun notarytool store-credentials "example-notary" \
+  --key "$RUNNER_TEMP/notary.p8" \
+  --key-id "$NOTARY_KEY_ID" \
+  --issuer "$NOTARY_ISSUER_ID" \
+  --keychain "$KEYCHAIN"
+```
+
+Pass `--notary-keychain "$KEYCHAIN"` (or set `notary_keychain` in `[tool.vacpack.sign]`) when signing and notarizing with that profile.
+
+### Universal macOS binaries
+
+When building with `--target macos-universal`, configure one shared `[tool.vacpack.sign]` table (or matching per-target tables for `macos-arm64` and `macos-x64`). `vacpack` rejects conflicting per-target signing tables on universal builds. It signs inner Mach-O files for each architecture when `sign_inner_macho = true`, combines the two thin executables into a FAT Mach-O binary, signs the combined executable once with `codesign`, and submits both architectures' inner Mach-O files together during notarization.
+
+If you build and sign thin binaries separately and merge them with `vacpack combine`, each slice keeps its own signature. You can also sign or re-sign the merged binary afterward with `vacpack sign --target macos-universal`.
+
 ### Inner Mach-O binaries and entitlements
 
 At runtime, `vacpack` extracts `python3` and native extensions into `~/Library/Caches/<app>/runtime/<sha>/`. Set `sign_inner_macho = true` to sign inner Mach-O files deepest first before sealing, so `python3`, `.dylib`, and `.so` files share your Team ID. Read-only file modes are restored after signing, and `entitlements` is applied only to Mach-O executables (`MH_EXECUTE`).
 
-`vacpack` does not attach exception entitlements automatically. It warns when `sign_inner_macho = true` uses a Developer ID without `entitlements`, or when `notarize = true` runs without `sign_inner_macho`. Save only the entitlements your app needs in `entitlements.plist`:
+`vacpack` does not attach exception entitlements automatically. When signing with a Developer ID identity and no `entitlements` file (without a custom `sign.command`), it warns in two cases:
+
+- If `bun`, `node`, or `wasmtime` is detected in the staged bundle, it warns to add `com.apple.security.cs.allow-jit` (and `com.apple.security.cs.disable-library-validation` when `sign_inner_macho` is `false`) in `[tool.vacpack.sign].entitlements`.
+- Otherwise, if `sign_inner_macho = true`, it emits a general reminder that Python `ctypes` or JIT code may need an `entitlements.plist` under Hardened Runtime.
+
+It also warns when `notarize = true` runs without `sign_inner_macho`. Save only the entitlements your app needs in `entitlements.plist`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -58,7 +132,7 @@ At runtime, `vacpack` extracts `python3` and native extensions into `~/Library/C
   <!-- Needed by Python ctypes and libraries that allocate executable memory -->
   <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
   <true/>
-  <!-- Needed by JIT runtimes such as bun or node -->
+  <!-- Needed by JIT runtimes such as bun, node, or wasmtime -->
   <key>com.apple.security.cs.allow-jit</key>
   <true/>
   <!-- Needed only if your app loads plugins signed by another Team ID -->
@@ -212,7 +286,7 @@ On macOS, `verify()` also runs `codesign -dvv` so `details` distinguishes ad-hoc
 
 ## Platform Details
 
-- **macOS (Mach-O)**: Assembly places the payload in `LC_SEGMENT_64(__VACPACK)` / `section_64(__payload)` before `__LINKEDIT` and adds an Apple-format ad-hoc `LC_CODE_SIGNATURE`. Apple Silicon executes the binary without `SIGKILL (137)`. Re-signing with `codesign` preserves the payload.
+- **macOS (Mach-O)**: Assembly places the payload in `LC_SEGMENT_64(__VACPACK)` / `section_64(__payload)` before `__LINKEDIT` and adds an Apple-format ad-hoc `LC_CODE_SIGNATURE`. Apple Silicon executes the binary without `SIGKILL (137)`. Re-signing with `codesign` preserves the payload. On universal (FAT Mach-O) binaries, static inspection checks that every architecture slice has a non-empty `LC_CODE_SIGNATURE`.
 - **Windows (PE32+)**: Payloads and trailers sit before the Authenticode Certificate Table (`DataDirectory[4]`). Signing with `signtool`, `osslsigncode`, or `jsign` appends the signature without breaking trailer lookup.
 - **Linux (ELF)**: Signing creates detached `.sig` or `.asc` signatures with `cosign` or `gpg`. Modifying ELF sections after assembly invalidates the EOF trailer.
 

@@ -14,6 +14,7 @@ from tests.unit.test_macho import _build_minimal_macho64_launcher
 from tests.unit.test_pe import _build_pe64_with_trailer
 from vacpack.config import SignConfig
 from vacpack.exceptions import VacpackError
+from vacpack.macho import create_fat_macho, inject_macho_payload
 from vacpack.signing import (
     ArtifactSigner,
     sign_artifact,
@@ -598,3 +599,26 @@ def test_notarize_rejects_invalid_extra_paths(
             SignConfig(mode="sign", identity="Developer ID Application: Ex", notarize=True, notary_profile="p"),
             extra_notarize_paths=[(app_bin, bad_rel)],
         )
+
+
+def test_verify_signature_static_inspect_fat_macho(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("vacpack.signing.shutil.which", lambda _name: None)
+    arm_launcher = tmp_path / "arm-l"
+    x64_launcher = tmp_path / "x64-l"
+    arm_launcher.write_bytes(_build_minimal_macho64_launcher(0x0100000C))
+    x64_launcher.write_bytes(_build_minimal_macho64_launcher(0x01000007))
+    arm_signed = inject_macho_payload(arm_launcher, b"A", tmp_path / "arm", identifier="demo", adhoc_sign=True)
+    x64_signed = inject_macho_payload(x64_launcher, b"X", tmp_path / "x64", identifier="demo", adhoc_sign=True)
+    x64_unsigned = inject_macho_payload(x64_launcher, b"X", tmp_path / "x64-u", identifier="demo", adhoc_sign=False)
+
+    fat_signed = create_fat_macho([arm_signed, x64_signed], tmp_path / "fat-signed")
+    rep_signed = verify_signature(fat_signed)
+    assert rep_signed.target_os == "darwin"
+    assert rep_signed.signed is True
+    assert rep_signed.verified is False
+    assert rep_signed.tool == "static-inspect"
+
+    fat_partial = create_fat_macho([arm_signed, x64_unsigned], tmp_path / "fat-partial")
+    rep_partial = verify_signature(fat_partial)
+    assert rep_partial.target_os == "darwin"
+    assert rep_partial.signed is False

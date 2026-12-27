@@ -116,6 +116,11 @@ class RuntimeCache:
     ) -> Path:
         """Resolve the OS-standard runtime cache directory matching Go ``os.UserCacheDir()``."""
         prefix = env_prefix or app_name.replace("-", "_").upper()
+        raw_mode = os.environ.get(f"{prefix}_RUNTIME_MODE", "").strip()
+        if raw_mode == "relocatable-archive":
+            raw_base = os.environ.get(f"{prefix}_RUNTIME_BASE", "").strip()
+            if raw_base:
+                return cls._expand_home_override(raw_base)
         raw = os.environ.get(f"{prefix}_RUNTIME_HOME", "").strip()
         if raw:
             return cls._expand_home_override(raw)
@@ -179,6 +184,7 @@ class RuntimeCache:
         if raw_mode == "relocatable-archive":
             mode: RuntimeMode = "relocatable-archive"
             active_hash = None
+            runtime_binary = None
         elif raw_mode == "onefile" or (active_hash is not None and RUNTIME_HASH_RE.fullmatch(active_hash)):
             mode = "onefile"
         else:
@@ -248,6 +254,15 @@ class RuntimeCache:
     def prune(self, *, dry_run: bool = False) -> RuntimePruneReport:
         """Remove unlocked inactive SHA-256 runtime cache directories and stale staging folders."""
         report = self.inspect()
+        if report.runtime_mode == "relocatable-archive" and self._runtime_base is None:
+            return RuntimePruneReport(
+                runtime_base=report.runtime_base,
+                dry_run=dry_run,
+                active_hash=report.active_hash,
+                pruned_paths=[],
+                kept_paths=[],
+                reclaimed_bytes=0,
+            )
         base = Path(report.runtime_base)
         pruned: list[str] = []
         kept: list[str] = []

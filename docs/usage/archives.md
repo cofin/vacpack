@@ -1,6 +1,6 @@
 # Relocatable Archives
 
-`vacpack` produces reproducible `.tar.gz` and `.tar.zst` archives. It sorts directory walks, sets `uid=0` and `gid=0`, clears owner and group names, zeros gzip header timestamps, and sets `mtime` to `SOURCE_DATE_EPOCH` or `0`.
+`vacpack` produces reproducible `.tar.gz` and `.tar.zst` archives. It writes archives atomically with `0o644` permissions on POSIX, sorts directory walks, normalizes directory and executable tar modes to `0o755` and regular files to `0o644`, sets `uid=0` and `gid=0`, clears owner and group names, zeros gzip header timestamps, and sets `mtime` to `SOURCE_DATE_EPOCH` or `0`. Extracted archives work read-only under non-root accounts even when built under a restrictive umask.
 
 ## High-Level API (`PackConfig` / `pack`)
 
@@ -48,6 +48,16 @@ Expected output:
 ```
 
 Because archive bytes are reproducible, identical staged inputs yield the same SHA-256 cache key across builds.
+
+## Relocatable entrypoint wrapper
+
+When `vacpack` stages Python and you request `--archive` or `--directory` (without `--verify-only`), it writes `bin/<name>` on POSIX (`0o755`) or `bin/<name>.cmd` on Windows unless that file already exists. The wrapper resolves the extracted folder relative to its own path, scrubs host `PYTHON*`, `VIRTUAL_ENV`, dynamic loader (`LD_*` and `DYLD_*` on POSIX), and stale runtime cache variables, defaults `SSL_CERT_FILE` and `PYTHONDONTWRITEBYTECODE=1`, and sets:
+
+- `<PREFIX>_RUNTIME_MODE=relocatable-archive`
+- `<PREFIX>_RUNTIME_BASE=<bundle_root>`
+- `<PREFIX>_RUNTIME_DIR=<bundle_root>`
+
+When your application runs in `relocatable-archive` mode, `RuntimeCache` reports the bundle root, clears `active_hash` and `runtime_binary`, and skips pruning so files inside the extracted directory are never removed.
 
 ## Compression Formats and Levels
 

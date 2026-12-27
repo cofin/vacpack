@@ -13,12 +13,12 @@ flowchart LR
 ## Native Container Placement
 
 - **Linux (ELF)**: Appends `[payload][config][config_size][VACPCK01]` directly at EOF.
-- **macOS (Mach-O 64-bit)**: Places `[payload][config][config_size][VACPCK01]` in `LC_SEGMENT_64(__VACPACK)` / `section_64(__payload)` before `__LINKEDIT`. It attaches an Apple-format `LC_CODE_SIGNATURE` (ad-hoc by default, or Developer ID with `codesign`).
+- **macOS (Mach-O 64-bit and FAT)**: Places `[payload][config][config_size][VACPCK01]` in `LC_SEGMENT_64(__VACPACK)` / `section_64(__payload)` before `__LINKEDIT`. It attaches an Apple-format `LC_CODE_SIGNATURE` (ad-hoc by default, or Developer ID with `codesign`). Universal binaries wrap 16 KiB-aligned thin Mach-O slices in a big-endian `FAT_MAGIC` header (switching to `FAT_MAGIC_64` automatically when any slice offset or size exceeds 32 bits).
 - **Windows (PE32+)**: Appends `[payload][config][config_size][VACPCK01]` before the Authenticode Certificate Table (`DataDirectory[4]`). Python and Go probe 0 to 7 zero alignment bytes before the table while checking for `VACPCK01`, preserving digests ending in `0x00`.
 
 ## Parsing Rules
 
-1. Resolve trailer bounds (EOF for ELF, `__VACPACK/__payload` for Mach-O, or `DataDirectory[4]` with 0 to 7 zero-pad probe for PE).
+1. Resolve trailer bounds (EOF for ELF, `__VACPACK/__payload` for thin Mach-O, matching architecture slice then `__VACPACK/__payload` for FAT Mach-O, or `DataDirectory[4]` with 0 to 7 zero-pad probe for PE).
 2. Seek to `trailer_end - 48` and check `magic == "VACPCK01"`.
 3. Read `config_size` (`uint32 LE`) at `trailer_end - 52`; reject `0`, values above `65536`, or values exceeding available bytes.
 4. Decode the UTF-8 `LaunchConfig` JSON (`app_name`, `entry_point`, `python_module`, `python_script`, `exec_relpath`, `python_minor`, `env_prefix`, `python_relpath`, `extension_subdir`, `working_dir`, `python_path`, `path_prepend`, and `env`).

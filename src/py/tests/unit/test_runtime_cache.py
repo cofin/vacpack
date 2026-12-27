@@ -134,3 +134,28 @@ def test_default_download_root_ignores_runtime_home_and_honors_cache_dir(
 
     monkeypatch.setenv("VACPACK_CACHE_DIR", "~/shared-cache")
     assert RuntimeCache.default_download_root(platform_name=platform_name) == (tmp_path / "shared-cache").resolve()
+
+
+def test_relocatable_archive_mode_honors_runtime_base_and_skips_prune(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bundle = tmp_path / "bundle"
+    (bundle / _STALE).mkdir(parents=True)
+    (bundle / "python").mkdir()
+    monkeypatch.setenv("DEMO_RUNTIME_MODE", "relocatable-archive")
+    monkeypatch.setenv("DEMO_RUNTIME_BASE", str(bundle))
+    monkeypatch.setenv("DEMO_RUNTIME_HASH", _ACTIVE)
+    monkeypatch.setenv("DEMO_RUNTIME_BINARY", str(tmp_path / "old-onefile"))
+
+    assert default_runtime_base("demo") == bundle.resolve()
+    report = inspect_runtime_environment("demo")
+    assert report.runtime_mode == "relocatable-archive"
+    assert report.runtime_base == str(bundle.resolve())
+    assert report.active_hash is None
+    assert report.runtime_binary is None
+
+    prune_report = prune_runtime_cache("demo")
+    assert prune_report.pruned_paths == []
+    assert prune_report.kept_paths == []
+    assert prune_report.reclaimed_bytes == 0
+    assert (bundle / _STALE).is_dir()

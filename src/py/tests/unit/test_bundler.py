@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import io
 import os
+import stat
 import struct
 import subprocess
 import sys
@@ -17,6 +18,7 @@ from typing import Any
 import pytest
 
 from tests.conftest import build_synthetic_elf64_verneed
+from tests.unit.test_macho import _build_minimal_macho64_launcher
 from tests.unit.test_pe import _build_pe64_with_trailer
 from vacpack.__metadata__ import __version__
 from vacpack.bundler import (
@@ -24,6 +26,7 @@ from vacpack.bundler import (
     archive_distribution,
     assemble_onefile,
     check_staged_glibc,
+    combine_universal,
     resolve_launcher_binary,
     verify_file_sha256,
 )
@@ -458,3 +461,64 @@ def test_archive_zstd_cli_scales_timeout_and_assemble_strips_presigned_pe(
     assert PEBinary.has_signature(out) is False
     assert b"OLD-CERT" not in out.read_bytes()
     assert verify_onefile_trailer(out).config.app_name == "demo"
+
+
+def test_archive_normalizes_modes_and_combine_universal(tmp_path: Path) -> None:
+    staging = tmp_path / "staging"
+    (staging / "data").mkdir(parents=True)
+    secret = staging / "data" / "info.txt"
+    secret.write_text("hi", encoding="utf-8")
+    script = staging / "run.sh"
+    script.write_text("#!/bin/sh\n", encoding="utf-8")
+    if sys.platform != "win32":
+        (staging / "data").chmod(0o700)
+        secret.chmod(0o600)
+        script.chmod(0o700)
+
+    out, _ = archive_distribution(staging, tmp_path / "bundle.tar.gz", root_name="app")
+    if sys.platform != "win32":
+        assert stat.S_IMODE(out.stat().st_mode) == 0o644
+    with tarfile.open(out, "r:gz") as tar:
+        modes = {m.name: m.mode for m in tar.getmembers()}
+    assert modes["app/data"] == 0o755
+    assert modes["app/data/info.txt"] == 0o644
+    if sys.platform != "win32":
+        assert modes["app/run.sh"] == 0o755
+
+    win_shim = OnefileBundler.render_relocatable_shim(
+        LaunchConfig(
+            app_name="demo",
+            entry_point="demo.cli:main",
+            python_relpath="python/python.exe",
+            extra_env=(("APP_DATA", "${BUNDLE_ROOT}\\share"), ("PCT", "100%")),
+        ),
+        resolve_target("windows-x64"),
+    )
+    assert 'set "DEMO_RUNTIME_MODE=relocatable-archive"' in win_shim
+    assert 'set "APP_DATA=%BUNDLE_ROOT%\\share"' in win_shim
+    assert 'set "PCT=100%%"' in win_shim
+
+    arm_l = tmp_path / "arm-l"
+    x64_l = tmp_path / "x64-l"
+    arm_l.write_bytes(_build_minimal_macho64_launcher(0x0100000C))
+    x64_l.write_bytes(_build_minimal_macho64_launcher(0x01000007))
+    payload = tmp_path / "p.tar.gz"
+    payload.write_bytes(b"payload")
+    arm_bin, _ = assemble_onefile(
+        payload,
+        tmp_path / "arm",
+        LaunchConfig(app_name="demo", python_module="demo"),
+        launcher_path=arm_l,
+        target="macos-arm64",
+    )
+    x64_bin, _ = assemble_onefile(
+        payload,
+        tmp_path / "x64",
+        LaunchConfig(app_name="demo", python_module="demo"),
+        launcher_path=x64_l,
+        target="macos-x64",
+    )
+    with pytest.raises(VacpackError, match="at least two"):
+        combine_universal([arm_bin], tmp_path / "one")
+    combined, digest = combine_universal([arm_bin, x64_bin], tmp_path / "univ")
+    assert combined.with_name("univ.sha256").read_text(encoding="utf-8") == f"{digest}  univ\n"

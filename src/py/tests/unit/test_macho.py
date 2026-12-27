@@ -6,14 +6,16 @@ from pathlib import Path
 
 import pytest
 
-from vacpack.exceptions import VacpackError
+from vacpack.exceptions import VacpackError, VacpackIntegrityError
 from vacpack.macho import (
     MACHO_SECTION_NAME,
     MACHO_SEGMENT_NAME,
     MachOBinary,
     build_adhoc_code_signature,
+    create_fat_macho,
     find_macho_payload_region,
     inject_macho_payload,
+    is_fat_macho,
     is_macho64,
 )
 
@@ -155,3 +157,53 @@ def test_macho_is_executable_thin_and_fat(tmp_path: Path, filetype: int, *, is_f
     target.write_bytes(data)
     assert MachOBinary.is_macho_or_fat(target) is True
     assert MachOBinary.is_executable(target) is expected
+
+
+@pytest.mark.parametrize(("force_fat64", "expected_magic"), [(False, 0xCAFEBABE), (True, 0xCAFEBABF)])
+def test_macho_create_fat_binary_alignment_and_slices(
+    tmp_path: Path, *, force_fat64: bool, expected_magic: int
+) -> None:
+    arm_launcher = tmp_path / "arm-launcher"
+    x64_launcher = tmp_path / "x64-launcher"
+    arm_launcher.write_bytes(_build_minimal_macho64_launcher(0x0100000C))
+    x64_launcher.write_bytes(_build_minimal_macho64_launcher(0x01000007))
+    arm_bin = inject_macho_payload(arm_launcher, b"ARM-DATA", tmp_path / "arm", identifier="demo", adhoc_sign=True)
+    x64_bin = inject_macho_payload(x64_launcher, b"X64-DATA", tmp_path / "x64", identifier="demo", adhoc_sign=True)
+
+    fat = create_fat_macho([arm_bin, x64_bin], tmp_path / "universal", force_fat64=force_fat64)
+    assert is_fat_macho(fat) is True
+    assert struct.unpack_from(">I", fat.read_bytes(), 0)[0] == expected_magic
+    slices = MachOBinary.read_fat_slices(fat)
+    assert [s.arch for s in slices] == ["x86_64", "aarch64"]
+    assert slices[0].offset % (1 << 14) == 0
+    assert slices[1].offset % (1 << 14) == 0
+    assert slices[0].size == x64_bin.stat().st_size
+    assert slices[1].size == arm_bin.stat().st_size
+    assert MachOBinary.has_code_signature(fat) is True
+
+    x64_unsigned = inject_macho_payload(
+        x64_launcher, b"X64-DATA", tmp_path / "x64-uns", identifier="demo", adhoc_sign=False
+    )
+    mixed = create_fat_macho([arm_bin, x64_unsigned], tmp_path / "mixed")
+    assert MachOBinary.has_code_signature(mixed) is False
+
+    with pytest.raises(VacpackError, match="Duplicate Mach-O architecture"):
+        create_fat_macho([arm_bin, arm_bin], tmp_path / "dup")
+    with pytest.raises(VacpackError, match="got a FAT binary"):
+        create_fat_macho([fat, arm_bin], tmp_path / "nested")
+    with pytest.raises(VacpackError, match="Invalid page_shift"):
+        create_fat_macho([arm_bin], tmp_path / "bad-align", page_shift=10)
+
+    java_class = tmp_path / "Main.class"
+    java_class.write_bytes(b"\xca\xfe\xba\xbe\x00\x00\x00\x41" + b"\x00" * 64)
+    assert is_fat_macho(java_class) is False
+    with pytest.raises(VacpackIntegrityError, match="Invalid FAT Mach-O"):
+        MachOBinary.read_fat_slices(java_class)
+
+    fake_fat = tmp_path / "fake.bin"
+    fake_fat.write_bytes(
+        struct.pack(">II", 0xCAFEBABE, 1) + struct.pack(">IIIII", 0x0100000C, 0, 28, 16, 0) + b"X" * 16
+    )
+    assert is_fat_macho(fake_fat) is False
+    with pytest.raises(VacpackIntegrityError, match="lacks any 64-bit Mach-O"):
+        MachOBinary.read_fat_slices(fake_fat)

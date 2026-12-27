@@ -97,7 +97,12 @@ class HatchBuildRunner:
             key: value for key, value in target_config.items() if key not in _HATCH_TARGET_KEYS
         }
         spec = PackConfig.from_pyproject(root, overrides=overrides)
-        target = spec.target if isinstance(spec.target, TargetSpec) else TargetSpec.resolve(spec.target)
+        if isinstance(spec.target, TargetSpec):
+            target = spec.target
+        elif TargetSpec.is_universal_darwin(spec.target):
+            target = TargetSpec.universal_darwin()
+        else:
+            target = TargetSpec.resolve(spec.target)
         out_dir = Path(directory)
         out_dir.mkdir(parents=True, exist_ok=True)
 

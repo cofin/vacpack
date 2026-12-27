@@ -5,6 +5,7 @@ import gzip
 import importlib
 import os
 import re
+import shlex
 import shutil
 import struct
 import subprocess
@@ -38,6 +39,7 @@ __all__ = (
     "archive_distribution",
     "assemble_onefile",
     "check_staged_glibc",
+    "combine_universal",
     "resolve_launcher_binary",
     "verify_file_sha256",
 )
@@ -63,6 +65,28 @@ _ZSTD_FCS_TWO_BYTE_OFFSET: Final[int] = 256
 _ZSTD_MAX_WINDOW_BYTES: Final[int] = 8 * 1024 * 1024
 _ZSTD_TIMEOUT_SECS: Final[float] = 600.0
 _ZSTD_TIMEOUT_BYTES_PER_SEC: Final[int] = 256 * 1024
+_MIN_COMBINE_INPUTS: Final[int] = 2
+_MIN_SAFE_PATH_VERSION: Final[tuple[int, int]] = (3, 11)
+_SHIM_ENV_KEY_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_BASE_SCRUBBED_ENV_KEYS: Final[tuple[str, ...]] = (
+    "PYTHONPATH",
+    "PYTHONHOME",
+    "PYTHONSTARTUP",
+    "PYTHONINSPECT",
+    "PYTHONUSERBASE",
+    "PYTHONEXECUTABLE",
+    "PYTHONPLATLIBDIR",
+    "PYTHONOPTIMIZE",
+    "PYTHONBREAKPOINT",
+    "VIRTUAL_ENV",
+)
+_SYSTEM_CA_BUNDLES: Final[tuple[str, ...]] = (
+    "/etc/ssl/certs/ca-certificates.crt",
+    "/etc/pki/tls/certs/ca-bundle.crt",
+    "/etc/ssl/ca-bundle.pem",
+    "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+    "/etc/ssl/cert.pem",
+)
 
 
 @dataclass(frozen=True)
@@ -202,16 +226,33 @@ class OnefileBundler:
                     msg = f"Symlinks are not supported when targeting Windows: {rel}"
                     raise VacpackError(msg)
 
-        if mode == "gzip":
-            with contextlib.ExitStack() as stack:
-                raw_out = stack.enter_context(out.open("wb"))
-                gz_out = stack.enter_context(
-                    gzip.GzipFile(filename="", mode="wb", compresslevel=level, fileobj=raw_out, mtime=0)
+        with tempfile.NamedTemporaryFile(
+            dir=str(out.parent), prefix=f".{out.name}.", suffix=".tmp", delete=False
+        ) as handle:
+            tmp_path = Path(handle.name)
+        try:
+            if mode == "gzip":
+                with tmp_path.open("wb") as raw_out:
+                    with contextlib.ExitStack() as stack:
+                        gz_out = stack.enter_context(
+                            gzip.GzipFile(filename="", mode="wb", compresslevel=level, fileobj=raw_out, mtime=0)
+                        )
+                        tar = stack.enter_context(tarfile.open(fileobj=gz_out, mode="w"))
+                        cls._write_tar_entries(
+                            tar, resolved_staging, entries, arc_root, is_posix_target=is_posix_target
+                        )
+                    raw_out.flush()
+                    os.fsync(raw_out.fileno())
+            else:
+                cls._write_zstd_archive(
+                    tmp_path, resolved_staging, entries, (arc_root, level), is_posix_target=is_posix_target
                 )
-                tar = stack.enter_context(tarfile.open(fileobj=gz_out, mode="w"))
-                cls._write_tar_entries(tar, resolved_staging, entries, arc_root, is_posix_target=is_posix_target)
-        else:
-            cls._write_zstd_archive(out, resolved_staging, entries, (arc_root, level), is_posix_target=is_posix_target)
+            if os.name != "nt":
+                tmp_path.chmod(0o644)
+            tmp_path.replace(out)
+        except BaseException:
+            tmp_path.unlink(missing_ok=True)
+            raise
         return out, cls.sha256_bytes(out).hex()
 
     def resolve_launcher(
@@ -316,6 +357,8 @@ class OnefileBundler:
                     with archive_path.open("rb") as archive_src:
                         shutil.copyfileobj(archive_src, sink)
                     sink.write(trailer_bytes)
+                    sink.flush()
+                    os.fsync(sink.fileno())
                 except BaseException:
                     sink.close()
                     tmp.unlink(missing_ok=True)
@@ -331,6 +374,262 @@ class OnefileBundler:
         if write_sha256_sidecar:
             out.with_name(f"{out.name}.sha256").write_text(f"{exe_digest}  {out.name}\n", encoding="utf-8")
         return out, exe_digest
+
+    @classmethod
+    def combine_universal(
+        cls, inputs: Sequence[Path], output_path: Path, *, write_sha256_sidecar: bool = True, verify: bool = True
+    ) -> tuple[Path, str]:
+        """Combine prebuilt thin 64-bit macOS executables into one universal FAT Mach-O executable."""
+        if len(inputs) < _MIN_COMBINE_INPUTS:
+            msg = "combine_universal requires at least two thin macOS executables."
+            raise VacpackError(msg)
+        for item in inputs:
+            if not item.is_file():
+                msg = f"Input executable not found: {item}"
+                raise VacpackError(msg)
+            if MachOBinary.is_fat_macho(item):
+                msg = f"Input is already a universal (FAT Mach-O) executable: {item}"
+                raise VacpackError(msg)
+            if not MachOBinary.is_macho64(item):
+                msg = f"Input is not a 64-bit Mach-O executable: {item}"
+                raise VacpackError(msg)
+            if verify:
+                TrailerCodec.verify(item)
+        out = MachOBinary.create_fat_binary(inputs, output_path)
+        digest = cls.sha256_bytes(out).hex()
+        if write_sha256_sidecar:
+            out.with_name(f"{out.name}.sha256").write_text(f"{digest}  {out.name}\n", encoding="utf-8")
+        return out, digest
+
+    @classmethod
+    def render_relocatable_shim(cls, config: LaunchConfig, target: TargetSpec) -> str:
+        """Render the entrypoint wrapper script for a relocatable archive or directory."""
+        norm = config.normalized()
+        if not _SHIM_ENV_KEY_RE.fullmatch(norm.env_prefix):
+            msg = (
+                f"Invalid env_prefix {norm.env_prefix!r} for relocatable wrapper script; "
+                "use ASCII letters, digits, and '_'."
+            )
+            raise VacpackError(msg)
+        if target.os_name == "windows":
+            return cls._render_windows_shim(norm, target)
+        return cls._render_posix_shim(norm, target)
+
+    @staticmethod
+    def _supports_safe_path(python_minor: str) -> bool:
+        cleaned = python_minor.strip().removesuffix("t")
+        parts = cleaned.split(".")
+        if len(parts) < _BIN_PARTS or not (parts[0].isdigit() and parts[1].isdigit()):
+            return True
+        return (int(parts[0]), int(parts[1])) >= _MIN_SAFE_PATH_VERSION
+
+    @staticmethod
+    def _quote_posix_relpath(rel: str) -> str:
+        return f'"$BUNDLE_ROOT"/{shlex.quote(rel)}'
+
+    @staticmethod
+    def _quote_posix_bundle_value(value: str) -> str:
+        if not value:
+            return "''"
+        parts = value.split("${BUNDLE_ROOT}")
+        rendered: list[str] = []
+        for idx, part in enumerate(parts):
+            if idx > 0:
+                rendered.append('"$BUNDLE_ROOT"')
+            if part:
+                rendered.append(shlex.quote(part))
+        return "".join(rendered)
+
+    @classmethod
+    def _render_posix_shim(cls, norm: LaunchConfig, target: TargetSpec) -> str:
+        prefix = norm.env_prefix
+        owned = (
+            f"{prefix}_RUNTIME_MODE",
+            f"{prefix}_RUNTIME_HASH",
+            f"{prefix}_RUNTIME_BASE",
+            f"{prefix}_RUNTIME_DIR",
+            f"{prefix}_RUNTIME_BINARY",
+        )
+        ext_key = f"{prefix}_EXTENSION_PATH"
+        lines = [
+            "#!/bin/sh",
+            "set -eu",
+            "",
+            '_vacpack_self="$0"',
+            "if command -v readlink >/dev/null 2>&1; then",
+            '  while [ -L "$_vacpack_self" ]; do',
+            '    _vacpack_dir="$(CDPATH= cd -- "$(dirname -- "$_vacpack_self")" && pwd)"',
+            '    _vacpack_link="$(readlink "$_vacpack_self")"',
+            '    case "$_vacpack_link" in',
+            '      /*) _vacpack_self="$_vacpack_link" ;;',
+            '      *) _vacpack_self="$_vacpack_dir/$_vacpack_link" ;;',
+            "    esac",
+            "  done",
+            "fi",
+            'BUNDLE_ROOT="$(CDPATH= cd -- "$(dirname -- "$_vacpack_self")/.." && pwd)"',
+            "unset _vacpack_self _vacpack_dir _vacpack_link",
+            "",
+            f"unset {' '.join((*_BASE_SCRUBBED_ENV_KEYS, *owned))}",
+            (
+                "for _vacpack_var in $(env | sed -n "
+                "-e 's/^\\(LD_[A-Za-z0-9_]*\\)=.*/\\1/p' "
+                "-e 's/^\\(DYLD_[A-Za-z0-9_]*\\)=.*/\\1/p'); do"
+            ),
+            '  unset "$_vacpack_var"',
+            "done",
+            "unset _vacpack_var",
+        ]
+        if norm.path_prepend:
+            joined = ":".join(cls._quote_posix_relpath(rel) for rel in norm.path_prepend)
+            lines.extend([
+                f"_vacpack_prepend={joined}",
+                'if [ -n "${PATH:-}" ]; then',
+                '  PATH="$_vacpack_prepend:$PATH"',
+                "else",
+                '  PATH="$_vacpack_prepend"',
+                "fi",
+                "export PATH",
+                "unset _vacpack_prepend",
+            ])
+        if norm.python_path:
+            joined_py = ":".join(cls._quote_posix_relpath(rel) for rel in norm.python_path)
+            lines.extend([f"PYTHONPATH={joined_py}", "export PYTHONPATH"])
+        owned_set = set(owned)
+        for key, val in norm.extra_env:
+            if key in owned_set:
+                continue
+            if not _SHIM_ENV_KEY_RE.fullmatch(key):
+                msg = f"Invalid extra_env key {key!r} for relocatable wrapper script."
+                raise VacpackError(msg)
+            check = f'"${{{key}:-}}"' if key in {"SSL_CERT_FILE", ext_key} else f'"${{{key}+x}}"'
+            lines.extend([f"if [ -z {check} ]; then", f"  export {key}={cls._quote_posix_bundle_value(val)}", "fi"])
+        certifi_rel = f"{target.site_packages_relpath_for(norm.python_minor)}/certifi/cacert.pem"
+        ca_items = [*_SYSTEM_CA_BUNDLES, cls._quote_posix_relpath(certifi_rel)]
+        lines.extend([
+            'if [ -z "${SSL_CERT_FILE:-}" ]; then',
+            "  for _vacpack_ca in \\",
+            *(f"    {item} \\" for item in ca_items[:-1]),
+            f"    {ca_items[-1]}; do",
+            '    if [ -f "$_vacpack_ca" ]; then',
+            '      export SSL_CERT_FILE="$_vacpack_ca"',
+            "      break",
+            "    fi",
+            "  done",
+            "  unset _vacpack_ca",
+            "fi",
+            f'if [ -z "${{{ext_key}:-}}" ] && [ -d {cls._quote_posix_relpath(norm.extension_subdir)} ]; then',
+            f"  export {ext_key}={cls._quote_posix_relpath(norm.extension_subdir)}",
+            "fi",
+            'if [ -z "${PYTHONDONTWRITEBYTECODE+x}" ]; then',
+            "  export PYTHONDONTWRITEBYTECODE=1",
+            "fi",
+            f"export {prefix}_RUNTIME_MODE=relocatable-archive",
+            f'export {prefix}_RUNTIME_BASE="$BUNDLE_ROOT"',
+            f'export {prefix}_RUNTIME_DIR="$BUNDLE_ROOT"',
+        ])
+        if norm.working_dir:
+            lines.append(f"cd -- {cls._quote_posix_relpath(norm.working_dir)}")
+        lines.append(cls._render_posix_exec(norm))
+        return "\n".join(lines) + "\n"
+
+    @classmethod
+    def _render_posix_exec(cls, norm: LaunchConfig) -> str:
+        if norm.exec_relpath:
+            return f'exec {cls._quote_posix_relpath(norm.exec_relpath)} "$@"'
+        py_bin = cls._quote_posix_relpath(norm.python_relpath)
+        flags = "-P -s" if cls._supports_safe_path(norm.python_minor) else "-s"
+        if norm.python_script:
+            return f'exec {py_bin} {flags} {cls._quote_posix_relpath(norm.python_script)} "$@"'
+        if norm.entry_point:
+            mod_name, attr_path = norm.entry_point.split(":", 1)
+            bootstrap = (
+                "import importlib, sys\n"
+                "sys.argv = sys.argv[1:]\n"
+                f"obj = importlib.import_module({mod_name!r})\n"
+                f"for _a in {attr_path!r}.split('.'):\n"
+                "    obj = getattr(obj, _a)\n"
+                "sys.exit(obj())\n"
+            )
+            return f'exec {py_bin} {flags} -c {shlex.quote(bootstrap)} "$0" "$@"'
+        return f'exec {py_bin} {flags} -m {shlex.quote(norm.python_module)} "$@"'
+
+    @staticmethod
+    def _format_windows_bundle_value(key: str, value: str) -> str:
+        if any(ch in value for ch in '\r\n"'):
+            msg = f"Unsupported character in extra_env[{key!r}] for Windows .cmd wrapper script."
+            raise VacpackError(msg)
+        return value.replace("%", "%%").replace("${BUNDLE_ROOT}", "%BUNDLE_ROOT%")
+
+    @classmethod
+    def _render_windows_shim(cls, norm: LaunchConfig, target: TargetSpec) -> str:
+        prefix = norm.env_prefix
+        owned = (
+            f"{prefix}_RUNTIME_MODE",
+            f"{prefix}_RUNTIME_HASH",
+            f"{prefix}_RUNTIME_BASE",
+            f"{prefix}_RUNTIME_DIR",
+            f"{prefix}_RUNTIME_BINARY",
+        )
+        ext_key = f"{prefix}_EXTENSION_PATH"
+        lines = [
+            "@echo off",
+            "setlocal EnableExtensions",
+            "",
+            'for %%I in ("%~dp0..") do set "BUNDLE_ROOT=%%~fI"',
+            "",
+            *(f'set "{key}="' for key in (*_BASE_SCRUBBED_ENV_KEYS, *owned)),
+        ]
+        if norm.path_prepend:
+            joined = ";".join("%BUNDLE_ROOT%\\" + rel.replace("/", "\\") for rel in norm.path_prepend)
+            lines.extend([f'if defined PATH (set "PATH={joined};%PATH%") else (set "PATH={joined}")'])
+        if norm.python_path:
+            joined_py = ";".join("%BUNDLE_ROOT%\\" + rel.replace("/", "\\") for rel in norm.python_path)
+            lines.append(f'set "PYTHONPATH={joined_py}"')
+        owned_upper = {key.upper() for key in owned}
+        for key, val in norm.extra_env:
+            if key.upper() in owned_upper:
+                continue
+            if not _SHIM_ENV_KEY_RE.fullmatch(key):
+                msg = f"Invalid extra_env key {key!r} for relocatable wrapper script."
+                raise VacpackError(msg)
+            formatted = cls._format_windows_bundle_value(key, val)
+            lines.append(f'if not defined {key} set "{key}={formatted}"')
+        certifi_win = f"{target.site_packages_relpath_for(norm.python_minor)}/certifi/cacert.pem".replace("/", "\\")
+        ext_win = norm.extension_subdir.replace("/", "\\")
+        certifi_ref = f'"%BUNDLE_ROOT%\\{certifi_win}"'
+        ext_ref = f'"%BUNDLE_ROOT%\\{ext_win}"'
+        lines.extend([
+            f'if not defined SSL_CERT_FILE if exist {certifi_ref} set "SSL_CERT_FILE=%BUNDLE_ROOT%\\{certifi_win}"',
+            f'if not defined {ext_key} if exist {ext_ref} set "{ext_key}=%BUNDLE_ROOT%\\{ext_win}"',
+            'if not defined PYTHONDONTWRITEBYTECODE set "PYTHONDONTWRITEBYTECODE=1"',
+            f'set "{prefix}_RUNTIME_MODE=relocatable-archive"',
+            f'set "{prefix}_RUNTIME_BASE=%BUNDLE_ROOT%"',
+            f'set "{prefix}_RUNTIME_DIR=%BUNDLE_ROOT%"',
+        ])
+        if norm.working_dir:
+            work_win = norm.working_dir.replace("/", "\\")
+            lines.append(f'cd /d "%BUNDLE_ROOT%\\{work_win}" || exit /b %ERRORLEVEL%')
+        if norm.exec_relpath:
+            exec_win = norm.exec_relpath.replace("/", "\\")
+            lines.append(f'"%BUNDLE_ROOT%\\{exec_win}" %*')
+        else:
+            py_win = norm.python_relpath.replace("/", "\\")
+            flags = "-P -s" if cls._supports_safe_path(norm.python_minor) else "-s"
+            if norm.python_script:
+                script_win = norm.python_script.replace("/", "\\")
+                lines.append(f'"%BUNDLE_ROOT%\\{py_win}" {flags} "%BUNDLE_ROOT%\\{script_win}" %*')
+            elif norm.entry_point:
+                mod_name, attr_path = norm.entry_point.split(":", 1)
+                bootstrap = (
+                    "import functools, importlib, sys; sys.argv = sys.argv[1:]; "
+                    f"sys.exit(functools.reduce(getattr, '{attr_path}'.split('.'), "
+                    f"importlib.import_module('{mod_name}'))())"
+                )
+                lines.append(f'"%BUNDLE_ROOT%\\{py_win}" {flags} -c "{bootstrap}" "%~f0" %*')
+            else:
+                lines.append(f'"%BUNDLE_ROOT%\\{py_win}" {flags} -m {norm.python_module} %*')
+        lines.append("exit /b %ERRORLEVEL%")
+        return "\n".join(lines) + "\n"
 
     def _copy_bundled_launcher(self, bundled: Path, filename: str, cache_dir: Optional[Path]) -> Path:
         manifest = self.load_launcher_manifest()
@@ -541,6 +840,10 @@ class OnefileBundler:
         info.uname = ""
         info.gname = ""
         info.mtime = int(raw_epoch) if raw_epoch.isdigit() else 0
+        if info.isdir():
+            info.mode = 0o755
+        elif info.isfile():
+            info.mode = 0o755 if (info.mode & 0o111) else 0o644
         return info
 
     @staticmethod
@@ -613,3 +916,12 @@ def check_staged_glibc(
 ) -> None:
     """Verify staged ELF64 binaries do not exceed the target glibc ceiling."""
     OnefileBundler(target).check_glibc(staging_dir, max_glibc=max_glibc)
+
+
+def combine_universal(
+    inputs: Sequence[Path], output_path: Path, *, write_sha256_sidecar: bool = True, verify: bool = True
+) -> tuple[Path, str]:
+    """Combine prebuilt thin 64-bit macOS executables into one universal FAT Mach-O executable."""
+    return OnefileBundler.combine_universal(
+        inputs, output_path, write_sha256_sidecar=write_sha256_sidecar, verify=verify
+    )

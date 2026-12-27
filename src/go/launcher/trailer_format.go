@@ -5,11 +5,22 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"runtime"
 )
 
 const (
 	machoMagic64       = 0xFEEDFACF
 	machoCigam64       = 0xCFFAEDFE
+	fatMagic           = 0xCAFEBABE
+	fatCigam           = 0xBEBAFECA
+	fatMagic64         = 0xCAFEBABF
+	fatCigam64         = 0xBFBAFECA
+	fatHeaderSize      = 8
+	fatArchSize        = 20
+	fatArch64Size      = 32
+	fatMaxArchs        = 44
+	cpuTypeX86_64      = 0x01000007
+	cpuTypeARM64       = 0x0100000C
 	machoHeaderSize64  = 32
 	machoMaxSizeOfCmds = 16 << 20
 	machoLCSegment64   = 0x19
@@ -190,6 +201,93 @@ func locatePEBounds(r io.ReaderAt, fileSize int64) (int64, int64, error) {
 	return 0, int64(certOffset), nil
 }
 
+func cpuTypeForGoArch(goArch string) (uint32, bool) {
+	switch goArch {
+	case "arm64":
+		return cpuTypeARM64, true
+	case "amd64":
+		return cpuTypeX86_64, true
+	default:
+		return 0, false
+	}
+}
+
+func locateFatMachOBounds(r io.ReaderAt, fileSize int64, goArch string) (int64, int64, error) {
+	if fileSize < fatHeaderSize {
+		return 0, 0, fmt.Errorf("parse FAT Mach-O binary: file too small (%d bytes)", fileSize)
+	}
+	var hdr [fatHeaderSize]byte
+	if _, err := r.ReadAt(hdr[:], 0); err != nil {
+		return 0, 0, fmt.Errorf("parse FAT Mach-O binary: read header: %w", err)
+	}
+
+	var bo binary.ByteOrder
+	isFat64 := false
+	switch binary.BigEndian.Uint32(hdr[0:4]) {
+	case fatMagic:
+		bo = binary.BigEndian
+	case fatCigam:
+		bo = binary.LittleEndian
+	case fatMagic64:
+		bo = binary.BigEndian
+		isFat64 = true
+	case fatCigam64:
+		bo = binary.LittleEndian
+		isFat64 = true
+	default:
+		return 0, 0, fmt.Errorf("parse FAT Mach-O binary: unsupported magic")
+	}
+
+	nfat := uint64(bo.Uint32(hdr[4:8]))
+	if nfat == 0 || nfat > fatMaxArchs {
+		return 0, 0, fmt.Errorf("parse FAT Mach-O binary: invalid architecture count %d", nfat)
+	}
+	entrySize := uint64(fatArchSize)
+	if isFat64 {
+		entrySize = fatArch64Size
+	}
+	tableSize := nfat * entrySize
+	tableEnd := uint64(fatHeaderSize) + tableSize
+	if tableEnd > uint64(fileSize) {
+		return 0, 0, fmt.Errorf("parse FAT Mach-O binary: truncated architecture table")
+	}
+
+	table := make([]byte, tableSize)
+	if _, err := r.ReadAt(table, fatHeaderSize); err != nil {
+		return 0, 0, fmt.Errorf("parse FAT Mach-O binary: read architecture table: %w", err)
+	}
+
+	wantCPU, ok := cpuTypeForGoArch(goArch)
+	if !ok {
+		return 0, 0, fmt.Errorf("parse FAT Mach-O binary: unsupported host architecture %q", goArch)
+	}
+
+	for i := uint64(0); i < nfat; i++ {
+		base := i * entrySize
+		cpuType := bo.Uint32(table[base : base+4])
+		var offset, size uint64
+		if isFat64 {
+			offset = bo.Uint64(table[base+8 : base+16])
+			size = bo.Uint64(table[base+16 : base+24])
+		} else {
+			offset = uint64(bo.Uint32(table[base+8 : base+12]))
+			size = uint64(bo.Uint32(table[base+12 : base+16]))
+		}
+		if offset < tableEnd || size == 0 || offset > uint64(fileSize) || size > uint64(fileSize)-offset {
+			return 0, 0, fmt.Errorf("parse FAT Mach-O binary: slice %d exceeds file bounds", i)
+		}
+		if cpuType == wantCPU {
+			section := io.NewSectionReader(r, int64(offset), int64(size))
+			relStart, relEnd, err := locateMachOBounds(section, int64(size))
+			if err != nil {
+				return 0, 0, fmt.Errorf("parse FAT Mach-O %s slice: %w", goArch, err)
+			}
+			return int64(offset) + relStart, int64(offset) + relEnd, nil
+		}
+	}
+	return 0, 0, fmt.Errorf("FAT Mach-O binary missing %s architecture slice", goArch)
+}
+
 func locateTrailerBounds(r io.ReaderAt, fileSize int64) (int64, int64, error) {
 	if fileSize < 4 {
 		return 0, fileSize, nil
@@ -201,6 +299,9 @@ func locateTrailerBounds(r io.ReaderAt, fileSize int64) (int64, int64, error) {
 	beMagic := binary.BigEndian.Uint32(prefix[:])
 	if beMagic == machoMagic64 || beMagic == machoCigam64 {
 		return locateMachOBounds(r, fileSize)
+	}
+	if beMagic == fatMagic || beMagic == fatCigam || beMagic == fatMagic64 || beMagic == fatCigam64 {
+		return locateFatMachOBounds(r, fileSize, runtime.GOARCH)
 	}
 	if prefix[0] == 'M' && prefix[1] == 'Z' {
 		return locatePEBounds(r, fileSize)

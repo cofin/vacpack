@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import platform as host_platform
 import re
 import struct
 from collections.abc import Mapping
@@ -40,6 +41,17 @@ _SHA256_DIGEST_SIZE: Final[int] = 32
 ENTRY_POINT_RE: Final[re.Pattern[str]] = re.compile(
     r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$"
 )
+
+
+def normalize_macho_arch(arch: str) -> str:
+    """Normalize a Mach-O architecture alias to ``'aarch64'`` or ``'x86_64'``."""
+    cleaned = arch.strip().lower()
+    if cleaned in {"arm64", "aarch64"}:
+        return "aarch64"
+    if cleaned in {"x86_64", "amd64", "x64"}:
+        return "x86_64"
+    msg = f"Unsupported Mach-O architecture {arch!r} (expected arm64/aarch64 or x86_64/amd64)."
+    raise VacpackIntegrityError(msg)
 
 
 def validate_rel_posix(value: str, field_name: str, *, allow_empty: bool = True) -> str:
@@ -284,14 +296,10 @@ class TrailerCodec:
                 return 0, pe_end
         return 0, file_size
 
-    @classmethod
-    def verify(cls, binary_path: Path) -> TrailerInfo:
-        """Parse and verify the trailer, config block, and payload SHA-256 of a onefile binary."""
-        if not binary_path.is_file():
-            msg = f"Onefile executable does not exist: {binary_path}"
-            raise VacpackIntegrityError(msg)
-        file_size = binary_path.stat().st_size
-        region_start, region_end = cls._locate_region(binary_path, file_size)
+    @staticmethod
+    def _verify_region(
+        binary_path: Path, file_size: int, region_start: int, region_end: int, *, slice_base: int = 0
+    ) -> TrailerInfo:
         min_size = TRAILER_SIZE + _CONFIG_LEN_SIZE
         if region_end - region_start < min_size:
             msg = f"Executable too small ({file_size} bytes) for VACPCK01 trailer"
@@ -345,13 +353,96 @@ class TrailerCodec:
             payload_size=payload_size,
             sha256=actual_digest.hex(),
             config=config,
-            launcher_size=payload_offset,
+            launcher_size=payload_offset - slice_base,
         )
 
+    @staticmethod
+    def select_default_arch(results: Mapping[str, TrailerInfo]) -> str:
+        """Return the host architecture key when present in ``results``, else the first sorted key."""
+        machine = host_platform.machine().lower()
+        if machine in {"arm64", "aarch64"}:
+            host_arch = "aarch64"
+        elif machine in {"x86_64", "amd64", "x64"}:
+            host_arch = "x86_64"
+        else:
+            host_arch = ""
+        if host_arch in results:
+            return host_arch
+        return min(results)
+
     @classmethod
-    def extract_archive(cls, binary_path: Path, destination: Path) -> TrailerInfo:
-        """Verify a onefile binary and copy its embedded ``.tar.gz`` payload to ``destination``."""
-        info = cls.verify(binary_path)
+    def verify_all(cls, binary_path: Path) -> dict[str, TrailerInfo]:
+        """Parse and verify every architecture slice inside a universal (FAT Mach-O) executable."""
+        if not binary_path.is_file():
+            msg = f"Onefile executable does not exist: {binary_path}"
+            raise VacpackIntegrityError(msg)
+        if not MachOBinary.is_fat_macho(binary_path):
+            msg = f"Not a universal (FAT Mach-O) executable: {binary_path}"
+            raise VacpackIntegrityError(msg)
+        file_size = binary_path.stat().st_size
+        slices = MachOBinary.read_fat_slices(binary_path)
+        regions = MachOBinary.find_payload_regions(binary_path)
+        results: dict[str, TrailerInfo] = {}
+        for fat_slice in sorted(slices, key=lambda item: item.arch):
+            region = regions.get(fat_slice.arch)
+            if region is None:
+                msg = f"Missing Mach-O __VACPACK/__payload section in {fat_slice.arch} slice of {binary_path}"
+                raise VacpackIntegrityError(msg)
+            start, size = region
+            if size <= 0 or start < fat_slice.offset or start + size > fat_slice.offset + fat_slice.size:
+                msg = f"Mach-O __VACPACK/__payload region exceeds {fat_slice.arch} slice bounds in {binary_path}"
+                raise VacpackIntegrityError(msg)
+            results[fat_slice.arch] = cls._verify_region(
+                binary_path, file_size, start, start + size, slice_base=fat_slice.offset
+            )
+        return results
+
+    @classmethod
+    def verify(cls, binary_path: Path, *, arch: Optional[str] = None) -> TrailerInfo:
+        """Parse and verify the trailer, config block, and payload SHA-256 of a onefile binary."""
+        if not binary_path.is_file():
+            msg = f"Onefile executable does not exist: {binary_path}"
+            raise VacpackIntegrityError(msg)
+        if MachOBinary.is_fat_macho(binary_path):
+            results = cls.verify_all(binary_path)
+            if arch is not None:
+                selected = normalize_macho_arch(arch)
+                if selected not in results:
+                    available = ", ".join(sorted(results))
+                    msg = f"Architecture {arch!r} not found in {binary_path} (available: {available})."
+                    raise VacpackIntegrityError(msg)
+                return results[selected]
+            return results[cls.select_default_arch(results)]
+        if arch is not None:
+            msg = f"Architecture selection ({arch!r}) is only valid for universal (FAT Mach-O) binaries: {binary_path}"
+            raise VacpackIntegrityError(msg)
+        file_size = binary_path.stat().st_size
+        region_start, region_end = cls._locate_region(binary_path, file_size)
+        return cls._verify_region(binary_path, file_size, region_start, region_end)
+
+    @classmethod
+    def extract_archive(cls, binary_path: Path, destination: Path, *, arch: Optional[str] = None) -> TrailerInfo:
+        """Verify a onefile binary and copy its embedded ``.tar.gz`` or ``.tar.zst`` payload to ``destination``."""
+        if not binary_path.is_file():
+            msg = f"Onefile executable does not exist: {binary_path}"
+            raise VacpackIntegrityError(msg)
+        if MachOBinary.is_fat_macho(binary_path):
+            results = cls.verify_all(binary_path)
+            if arch is None and len(results) > 1:
+                available = ", ".join(sorted(results))
+                msg = (
+                    f"Universal executable {binary_path} contains multiple architectures ({available}); "
+                    "specify arch (for example --arch arm64)."
+                )
+                raise VacpackIntegrityError(msg)
+            selected = normalize_macho_arch(arch) if arch is not None else min(results)
+            if selected not in results:
+                available = ", ".join(sorted(results))
+                msg = f"Architecture {arch!r} not found in {binary_path} (available: {available})."
+                raise VacpackIntegrityError(msg)
+            info = results[selected]
+        else:
+            info = cls.verify(binary_path, arch=arch)
         destination.parent.mkdir(parents=True, exist_ok=True)
         with binary_path.open("rb") as src, destination.open("wb") as dst:
             src.seek(info.payload_offset)
@@ -371,11 +462,11 @@ def encode_trailer(payload_size: int, payload_sha256: bytes, config: LaunchConfi
     return TrailerCodec.encode(payload_size, payload_sha256, config)
 
 
-def verify_onefile_trailer(binary_path: Path) -> TrailerInfo:
+def verify_onefile_trailer(binary_path: Path, *, arch: Optional[str] = None) -> TrailerInfo:
     """Parse and verify the trailer, config block, and payload SHA-256 of a onefile binary."""
-    return TrailerCodec.verify(binary_path)
+    return TrailerCodec.verify(binary_path, arch=arch)
 
 
-def extract_payload_archive(binary_path: Path, destination: Path) -> TrailerInfo:
-    """Verify a onefile binary and copy its embedded ``.tar.gz`` payload to ``destination``."""
-    return TrailerCodec.extract_archive(binary_path, destination)
+def extract_payload_archive(binary_path: Path, destination: Path, *, arch: Optional[str] = None) -> TrailerInfo:
+    """Verify a onefile binary and copy its embedded ``.tar.gz`` or ``.tar.zst`` payload to ``destination``."""
+    return TrailerCodec.extract_archive(binary_path, destination, arch=arch)

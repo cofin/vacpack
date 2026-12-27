@@ -14,7 +14,7 @@ flowchart TD
 
 ## Cross-Platform Execution
 
-- **Container-aware trailer reading**: Parses Mach-O 64-bit `__VACPACK`/`__payload`, PE32+ `DataDirectory[4]` with 0 to 7 zero-pad magic probing, and ELF EOF directly with `encoding/binary`. It avoids `debug/macho` and `debug/pe` to keep the stub small.
+- **Container-aware trailer reading**: Parses thin and FAT Mach-O 64-bit (`FAT_MAGIC`/`FAT_MAGIC_64` and byte-swapped variants, selecting the slice matching `runtime.GOARCH`) `__VACPACK`/`__payload`, PE32+ `DataDirectory[4]` with 0 to 7 zero-pad magic probing, and ELF EOF directly with `encoding/binary`. It avoids `debug/macho` and `debug/pe` to keep the stub small.
 - **Reflection-free config decoding**: Decodes `LaunchConfig` JSON with a small RFC 8259 parser (`config_json.go`) instead of `encoding/json`. It validates UTF-8, escapes, and UTF-16 surrogate pairs, and skips unknown keys up to nesting depth 32.
 - **Gzip and zstd extraction**: Detects `gzip` or `zstd` from payload magic bytes over a 64 KiB buffered reader. Zstd decoding uses a verbatim copy of Go 1.27's BSD-3-Clause `src/internal/zstd` package (`src/go/launcher/internal/zstd/`) and rejects frames whose window (including single-segment `Frame_Content_Size`) exceeds 8 MiB.
 - **OS-native cache and locking**: Checks `<sha256>/.complete` before locking so warm starts skip lock acquisition. On cache miss, it acquires Unix `flock` or Win32 `LockFileEx`, rechecks `.complete`, verifies SHA-256, and retries Windows directory rename across antivirus scans.

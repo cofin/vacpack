@@ -40,7 +40,7 @@ ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({
     "release-assets.githubusercontent.com",
 })
 LINUX_DISTROS: Final[tuple[str, ...]] = ("ubuntu", "debian", "rhel", "alpine")
-_NODE_LTS_MAJOR: Final[int] = 22
+_NODE_LTS_MAJOR: Final[int] = 26
 _HTTP_TIMEOUT_SECS: Final[int] = 30
 _SHA256_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{64}$")
 _RELEASE_TAG_RE: Final[re.Pattern[str]] = re.compile(r"^\d{8}$")
@@ -68,6 +68,7 @@ _BUN_TARGET_FILES: Final[dict[str, str]] = {
 _NODE_TARGET_SUFFIXES: Final[dict[str, str]] = {
     "x86_64-unknown-linux-gnu": "linux-x64.tar.gz",
     "aarch64-unknown-linux-gnu": "linux-arm64.tar.gz",
+    "x86_64-unknown-linux-musl": "linux-x64-musl.tar.gz",
     "x86_64-apple-darwin": "darwin-x64.tar.gz",
     "aarch64-apple-darwin": "darwin-arm64.tar.gz",
     "x86_64-pc-windows-msvc": "win-x64.zip",

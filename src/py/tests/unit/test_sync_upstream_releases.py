@@ -100,22 +100,23 @@ def test_parse_and_rewrite_bun_and_node_pins() -> None:
     assert len(bun_pins) == 8
 
     node_text = "\n".join([
-        f"{'a' * 64}  node-v22.15.0-linux-x64.tar.gz",
-        f"{'b' * 64}  node-v22.15.0-linux-arm64.tar.gz",
-        f"{'c' * 64}  node-v22.15.0-darwin-x64.tar.gz",
-        f"{'d' * 64}  node-v22.15.0-darwin-arm64.tar.gz",
-        f"{'e' * 64}  node-v22.15.0-win-x64.zip",
-        f"{'f' * 64}  node-v22.15.0-win-arm64.zip",
+        f"{'a' * 64}  node-v26.15.2-linux-x64.tar.gz",
+        f"{'b' * 64}  node-v26.15.2-linux-arm64.tar.gz",
+        f"{'0' * 64}  node-v26.15.2-linux-x64-musl.tar.gz",
+        f"{'c' * 64}  node-v26.15.2-darwin-x64.tar.gz",
+        f"{'d' * 64}  node-v26.15.2-darwin-arm64.tar.gz",
+        f"{'e' * 64}  node-v26.15.2-win-x64.zip",
+        f"{'f' * 64}  node-v26.15.2-win-arm64.zip",
     ])
-    node_pins = parse_node_shasums(node_text, "22.15.0")
-    assert len(node_pins) == 6
+    node_pins = parse_node_shasums(node_text, "26.15.2")
+    assert len(node_pins) == 7
 
     runtimes_src = (_REPO_ROOT / "src" / "py" / "vacpack" / "runtimes.py").read_text(encoding="utf-8")
     updated = rewrite_runtimes_file(
-        runtimes_src, bun_version="1.6.0", bun_pins=bun_pins, node_version="22.15.0", node_pins=node_pins
+        runtimes_src, bun_version="1.6.0", bun_pins=bun_pins, node_version="26.15.2", node_pins=node_pins
     )
     assert 'BUN_DEFAULT_VERSION: Final[str] = "1.6.0"' in updated
-    assert 'NODE_DEFAULT_VERSION: Final[str] = "22.15.0"' in updated
+    assert 'NODE_DEFAULT_VERSION: Final[str] = "26.15.2"' in updated
     ast.parse(updated)
 
 

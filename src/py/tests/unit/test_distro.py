@@ -366,11 +366,11 @@ def test_install_dependencies_uses_python_flag_for_freethreaded_targets(
 def test_install_dependencies_require_hashes_with_local_wheel_real_uv(tmp_path: Path) -> None:
     if shutil.which("uv") is None:
         pytest.skip("uv is required for real wheel install test")
-    wheelhouse = tmp_path / "wheels"
-    wheelhouse.mkdir()
+    wheels_dir = tmp_path / "wheels"
+    wheels_dir.mkdir()
 
     def _build_wheel(name: str, body: bytes) -> Path:
-        whl = wheelhouse / f"{name}-1.0.0-py3-none-any.whl"
+        whl = wheels_dir / f"{name}-1.0.0-py3-none-any.whl"
         dist_info = f"{name}-1.0.0.dist-info"
         with zipfile.ZipFile(whl, "w") as zf:
             zf.writestr(f"{name}.py", body)
@@ -395,7 +395,7 @@ def test_install_dependencies_require_hashes_with_local_wheel_real_uv(tmp_path: 
         python=PythonConfig(version=py_ver),
         requirements=req_file,
         wheel=app_whl,
-        wheels_dir=(wheelhouse,),
+        wheels_dir=(wheels_dir,),
         offline=True,
         require_hashes=True,
     )
