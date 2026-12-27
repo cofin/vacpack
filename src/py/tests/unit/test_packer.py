@@ -953,6 +953,9 @@ def test_packer_verify_only_skips_launcher_and_outputs_and_runs_compat(
 def test_packer_emits_relocatable_shim_and_runs_isolated_read_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    py_ver = f"{sys.version_info.major}.{sys.version_info.minor}"
+    site_rel = f"python/lib/python{py_ver}/site-packages"
+
     def _fake_stage_python(
         _py_cfg: PythonConfig, _target: TargetSpec, staging: Path, **_kw: object
     ) -> tuple[Path, Path]:
@@ -960,7 +963,7 @@ def test_packer_emits_relocatable_shim_and_runs_isolated_read_only(
         py_bin = py_root / "bin" / "python3"
         py_bin.parent.mkdir(parents=True)
         py_bin.symlink_to(sys.executable)
-        sp = py_root / "lib" / "python3.13" / "site-packages"
+        sp = staging / site_rel
         sp.mkdir(parents=True)
         (sp / "demo.py").write_text(
             "import json, os, sys\n"
@@ -971,7 +974,7 @@ def test_packer_emits_relocatable_shim_and_runs_isolated_read_only(
             "'hash': os.environ.get('DEMO_RUNTIME_HASH'), "
             "'pypath': os.environ.get('PYTHONPATH'), "
             "'inspect': os.environ.get('PYTHONINSPECT'), "
-            "'ld': os.environ.get('LD_PRELOAD'), "
+            "'ld': os.environ.get('LD_LIBRARY_PATH'), "
             "'pydbc': os.environ.get('PYTHONDONTWRITEBYTECODE'), "
             "'ssl': os.environ.get('SSL_CERT_FILE'), "
             "'argv': sys.argv[1:]"
@@ -991,8 +994,9 @@ def test_packer_emits_relocatable_shim_and_runs_isolated_read_only(
             name="demo",
             module="demo",
             target="linux-x64",
+            python=PythonConfig(version=py_ver),
             packages=("demo",),
-            python_path=("python/lib/python3.13/site-packages",),
+            python_path=(site_rel,),
             directory=out_dir,
             verify_compat=False,
             discover_plugins=False,
@@ -1012,7 +1016,7 @@ def test_packer_emits_relocatable_shim_and_runs_isolated_read_only(
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             "PYTHONPATH": "/poison",
             "PYTHONINSPECT": "1",
-            "LD_PRELOAD": "/nonexistent.so",
+            "LD_LIBRARY_PATH": "/poison-lib",
             "DEMO_RUNTIME_HASH": "f" * 64,
         }
         proc = subprocess.run([str(shim), "hello"], env=env, capture_output=True, text=True, check=False)
@@ -1023,7 +1027,7 @@ def test_packer_emits_relocatable_shim_and_runs_isolated_read_only(
         assert '"inspect": null' in proc.stdout
         assert '"ld": null' in proc.stdout
         assert '"pydbc": "1"' in proc.stdout
-        assert f'"pypath": "{out_dir.resolve()}/python/lib/python3.13/site-packages"' in proc.stdout
+        assert f'"pypath": "{out_dir.resolve()}/{site_rel}"' in proc.stdout
         assert '"argv": ["hello"]' in proc.stdout
     finally:
         for item in sorted(all_paths, key=lambda p: len(p.parts)):

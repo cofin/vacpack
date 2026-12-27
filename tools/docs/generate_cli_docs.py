@@ -13,7 +13,20 @@ from vacpack.cli import CliApp
 __all__ = ("main", "render_cli_markdown")
 
 _DEFAULT_OUTPUT = Path("docs/reference/cli.md")
-_REPEATED_METAVAR_RE: Final[re.Pattern[str]] = re.compile(r"(--[a-z0-9-]+) ([A-Z][A-Z0-9_]*), (--[a-z0-9-]+) \2\b")
+_REPEATED_METAVAR_RE: Final[re.Pattern[str]] = re.compile(
+    r"(-{1,2}[A-Za-z0-9-]+) ([A-Z][A-Z0-9_]*), (-{1,2}[A-Za-z0-9-]+) \2\b"
+)
+
+
+class _NormalizedHelpFormatter(argparse.HelpFormatter):
+    """Match Python 3.13+ argparse option formatting across Python 3.9 to 3.15."""
+
+    def _format_action_invocation(self, action: argparse.Action) -> str:
+        if not action.option_strings or action.nargs == 0:
+            return super()._format_action_invocation(action)
+        default = self._get_default_metavar_for_optional(action)
+        args_string = self._format_args(action, default)
+        return f"{', '.join(action.option_strings)} {args_string}"
 
 
 def _extract_subparsers(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentParser]:
@@ -27,7 +40,15 @@ def _extract_subparsers(parser: argparse.ArgumentParser) -> dict[str, argparse.A
 
 
 def _format_help(parser: argparse.ArgumentParser) -> str:
-    text = parser.format_help().rstrip().replace("\noptional arguments:\n", "\noptions:\n")
+    has_formatter = hasattr(parser, "formatter_class")
+    prev_formatter = parser.formatter_class if has_formatter else None
+    if has_formatter:
+        parser.formatter_class = _NormalizedHelpFormatter
+    try:
+        text = parser.format_help().rstrip().replace("\noptional arguments:\n", "\noptions:\n")
+    finally:
+        if has_formatter and prev_formatter is not None:
+            parser.formatter_class = prev_formatter
     return _REPEATED_METAVAR_RE.sub(r"\1, \3 \2", text)
 
 

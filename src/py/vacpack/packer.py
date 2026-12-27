@@ -344,7 +344,8 @@ class Packer:
         content = OnefileBundler.render_relocatable_shim(cls._build_launch_config(ctx), target)
         bin_dir.mkdir(parents=True, exist_ok=True)
         newline = "\r\n" if target.os_name == "windows" else "\n"
-        shim_path.write_text(content, encoding="utf-8", newline=newline)
+        with shim_path.open("w", encoding="utf-8", newline=newline) as handle:
+            handle.write(content)
         if target.os_name != "windows" and os.name != "nt":
             shim_path.chmod(0o755)
 

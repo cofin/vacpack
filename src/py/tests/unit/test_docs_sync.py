@@ -45,6 +45,7 @@ def test_format_help_normalizes_py39_to_py315_differences() -> None:
                 "usage: vacpack pack [-h]\n\n"
                 "optional arguments:\n"
                 "  --python PYTHON_VERSION, --python-minor PYTHON_VERSION\n"
+                "  -o OUTPUT, --output OUTPUT\n"
                 "  --output OUTPUT, --onefile OUTPUT\n"
             )
 
@@ -52,7 +53,14 @@ def test_format_help_normalizes_py39_to_py315_differences() -> None:
     assert "\noptions:\n" in normalized
     assert "\noptional arguments:\n" not in normalized
     assert "--python, --python-minor PYTHON_VERSION" in normalized
+    assert "-o, --output OUTPUT" in normalized
     assert "--output, --onefile OUTPUT" in normalized
+
+    real_parser = argparse.ArgumentParser(prog="vacpack combine")
+    real_parser.add_argument("-o", "--output", help="Output path.")
+    real_help = _format_help(real_parser)
+    assert "  -o, --output OUTPUT  Output path." in real_help
+    assert real_parser.formatter_class is argparse.HelpFormatter
 
 
 def test_user_docs_have_no_retired_terms() -> None:
