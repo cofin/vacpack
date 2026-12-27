@@ -45,13 +45,13 @@ jobs:
         run: uv python install 3.13
 
       - name: Sync test and lint dependencies
-        run: uv sync --locked --group test --group lint
+        run: uv sync --frozen --no-default-groups --group test --group lint
 
       - name: Sync upstream pins and Linux release watch
         id: sync
         env:
           GH_TOKEN: ${{ github.token }}
-          INCLUDE_JS: ${{ inputs.include_js_runtimes != false }}
+          INCLUDE_JS: ${{ github.event_name == 'schedule' || inputs.include_js_runtimes }}
         shell: bash
         run: |
           set -euo pipefail
@@ -77,10 +77,11 @@ jobs:
           set -euo pipefail
           uv run --no-sync ruff format --check src/py/vacpack
           uv run --no-sync ruff check src/py/vacpack tools
+          uv run --no-sync zuban check src/py/vacpack
           uv run --no-sync pytest src/py/tests/unit -q --tb=short
 
       - name: Open or update pull request
-        if: steps.sync.outputs.changed == 'true' && inputs.dry_run != true
+        if: steps.sync.outputs.changed == 'true' && (github.event_name == 'schedule' || !inputs.dry_run)
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}

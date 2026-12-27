@@ -20,6 +20,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     outputs:
+      run_quality: ${{ steps.scope.outputs.run_quality }}
       run_python: ${{ steps.scope.outputs.run_python }}
       run_go: ${{ steps.scope.outputs.run_go }}
       run_docs: ${{ steps.scope.outputs.run_docs }}
@@ -53,6 +54,7 @@ jobs:
             is_dispatch="true"
           fi
 
+          run_quality="true"
           run_python="true"
           run_go="true"
           run_docs="true"
@@ -70,6 +72,7 @@ jobs:
              git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
             changed_files="$(git diff --name-only "$base_sha" "$HEAD_SHA")"
             if [ -n "$changed_files" ]; then
+              run_quality="false"
               run_python="false"
               run_go="false"
               run_docs="false"
@@ -80,12 +83,16 @@ jobs:
                 case "$path" in
                   .agents/*)
                     ;;
-                  docs/examples/*)
+                  docs/examples/*|tools/docs/*)
                     run_python="true"
                     run_docs="true"
                     ;;
-                  docs/*|zensical.toml|tools/docs/*|README.md|CHANGELOG.md|.github/workflows/docs.yml)
+                  docs/*|zensical.toml|README.md|CHANGELOG.md|.github/workflows/docs.yml)
+                    run_quality="true"
                     run_docs="true"
+                    ;;
+                  .github/workflows/ci-full.yml|.github/workflows/update-runtimes.yml|.github/workflows/pr-title.yml|.github/workflows/cache-cleanup.yml|.github/dependabot.yml)
+                    run_quality="true"
                     ;;
                   src/go/*|.github/actions/setup-go/*)
                     run_go="true"
@@ -127,6 +134,7 @@ jobs:
           fi
 
           {
+            echo "run_quality=${run_quality}"
             echo "run_python=${run_python}"
             echo "run_go=${run_go}"
             echo "run_docs=${run_docs}"
@@ -134,12 +142,12 @@ jobs:
             echo "python_matrix=${python_matrix}"
           } >> "$GITHUB_OUTPUT"
 
-          echo "Scope: run_python=${run_python} run_go=${run_go} run_docs=${run_docs} run_wheel=${run_wheel} python_matrix=${python_matrix}"
+          echo "Scope: run_quality=${run_quality} run_python=${run_python} run_go=${run_go} run_docs=${run_docs} run_wheel=${run_wheel} python_matrix=${python_matrix}"
 
   quality:
     name: Quality (ruff, zuban, slotscheck, codespell, zizmor)
     needs: [ci-scope]
-    if: needs.ci-scope.outputs.run_python == 'true' || needs.ci-scope.outputs.run_go == 'true'
+    if: needs.ci-scope.outputs.run_quality == 'true' || needs.ci-scope.outputs.run_python == 'true' || needs.ci-scope.outputs.run_go == 'true'
     runs-on: ubuntu-slim
     timeout-minutes: 10
     steps:
@@ -157,17 +165,7 @@ jobs:
       - name: Set up Python
         run: uv python install 3.13
 
-      - name: Cache lint virtualenv
-        id: venv-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: .venv
-          key: venv-quality-${{ runner.os }}-py3.13-${{ hashFiles('pyproject.toml', 'uv.lock') }}
-          restore-keys: |
-            venv-quality-${{ runner.os }}-py3.13-
-
       - name: Install lint dependencies
-        if: steps.venv-cache.outputs.cache-hit != 'true'
         run: uv sync --frozen --no-default-groups --group lint
 
       - name: Run Python quality checks and workflow audit
@@ -202,21 +200,13 @@ jobs:
       - name: Set up Python
         run: uv python install 3.13
 
-      - name: Cache docs virtualenv
-        id: venv-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: .venv
-          key: venv-doc-${{ runner.os }}-py3.13-${{ hashFiles('pyproject.toml', 'uv.lock') }}
-          restore-keys: |
-            venv-doc-${{ runner.os }}-py3.13-
-
       - name: Install docs dependencies
-        if: steps.venv-cache.outputs.cache-hit != 'true'
-        run: uv sync --frozen --no-default-groups --group doc
+        run: uv sync --frozen --no-default-groups --group doc --group test
 
       - name: Build and verify documentation
-        run: make docs
+        run: |
+          make docs
+          uv run --no-sync pytest src/py/tests/unit/test_docs_sync.py -q --tb=short
 
   canary:
     name: Canary (Linux py3.13 + Go launcher)
@@ -239,17 +229,7 @@ jobs:
       - name: Set up Python
         run: uv python install 3.13
 
-      - name: Cache test virtualenv
-        id: venv-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: .venv
-          key: venv-test-zstd-${{ runner.os }}-py3.13-${{ hashFiles('pyproject.toml', 'uv.lock') }}
-          restore-keys: |
-            venv-test-zstd-${{ runner.os }}-py3.13-
-
       - name: Install test dependencies
-        if: steps.venv-cache.outputs.cache-hit != 'true'
         run: uv sync --frozen --no-default-groups --group test --extra zstd
 
       - name: Run Python 3.13 unit tests
@@ -304,17 +284,7 @@ jobs:
           PYTHON_VERSION: ${{ matrix.python-version }}
         run: uv python install "$PYTHON_VERSION"
 
-      - name: Cache test virtualenv
-        id: venv-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: .venv
-          key: venv-test-${{ runner.os }}-py${{ matrix.python-version }}-${{ hashFiles('pyproject.toml', 'uv.lock') }}
-          restore-keys: |
-            venv-test-${{ runner.os }}-py${{ matrix.python-version }}-
-
       - name: Install test dependencies
-        if: steps.venv-cache.outputs.cache-hit != 'true'
         env:
           UV_PYTHON: ${{ matrix.python-version }}
         run: uv sync --frozen --no-default-groups --group test
@@ -346,11 +316,15 @@ jobs:
       - name: Set up Python
         run: uv python install 3.13
 
+      - name: Install build dependencies
+        run: uv sync --frozen --no-default-groups --group build
+
       - name: Build static native launchers, wheels, and run release smoke
         run: |
           make build
-          uv run --no-project --python 3.13 python tools/scripts/verify_wheels.py --require-launchers --require-full-set dist/*
-          uv run --no-project --python 3.13 python -m tools.scripts.check_release --require-launchers
+          uv run --no-sync python tools/scripts/verify_wheels.py --require-launchers --require-full-set dist/*
+          uv run --no-sync python -m tools.scripts.check_release --require-launchers
+          uv run --no-sync twine check --strict dist/*
 
   ci-required:
     name: ci-required

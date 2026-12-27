@@ -122,7 +122,9 @@ def test_parse_and_rewrite_bun_and_node_pins() -> None:
 
 def test_check_linux_releases_and_render_report() -> None:
     fixtures: dict[str, Any] = {
-        "https://api.github.com/repos/pypa/manylinux/releases/latest": {"tag_name": "2026.12.01-1"},
+        "https://quay.io/api/v1/repository/pypa/manylinux_2_28_x86_64/tag/?limit=10&onlyActiveTags=true": {
+            "tags": [{"name": "latest"}, {"name": "2026.12.01-1"}, {"name": "2026.08.01-1"}]
+        },
         "https://endoflife.date/api/ubuntu.json": [
             {"cycle": "26.10", "lts": False},
             {"cycle": "26.04", "lts": True},

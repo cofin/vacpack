@@ -1,6 +1,7 @@
 """Unit tests for opt-in bun/node/custom companion runtime staging."""
 
 import hashlib
+import re
 import zipfile
 from pathlib import Path
 
@@ -25,7 +26,8 @@ def test_resolve_runtime_pin_covers_bun_and_node(target: TargetSpec) -> None:
     assert len(bun_pin.sha256) == 64
     assert "oven-sh/bun" in bun_pin.url
 
-    assert NODE_DEFAULT_VERSION == "26.15.1"
+    assert re.fullmatch(r"26\.\d+\.\d+", NODE_DEFAULT_VERSION)
+    assert tuple(int(part) for part in NODE_DEFAULT_VERSION.split(".")) >= (26, 15, 1)
     if target.target_triple == "aarch64-unknown-linux-musl":
         with pytest.raises(VacpackError, match=r"--runtime-path.*\[\[tool\.vacpack\.runtimes\]\]"):
             resolve_runtime_pin("node", target)

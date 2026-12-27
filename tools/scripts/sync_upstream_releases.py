@@ -37,10 +37,15 @@ ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({
     "github.com",
     "nodejs.org",
     "objects.githubusercontent.com",
+    "quay.io",
     "release-assets.githubusercontent.com",
 })
 LINUX_DISTROS: Final[tuple[str, ...]] = ("ubuntu", "debian", "rhel", "alpine")
 _NODE_LTS_MAJOR: Final[int] = 26
+_MANYLINUX_TAGS_URL: Final[str] = (
+    "https://quay.io/api/v1/repository/pypa/manylinux_2_28_x86_64/tag/?limit=10&onlyActiveTags=true"
+)
+_MANYLINUX_TAG_RE: Final[re.Pattern[str]] = re.compile(r"^\d{4}\.\d{2}\.\d{2}-\d+$")
 _HTTP_TIMEOUT_SECS: Final[int] = 30
 _SHA256_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{64}$")
 _RELEASE_TAG_RE: Final[re.Pattern[str]] = re.compile(r"^\d{8}$")
@@ -388,8 +393,16 @@ def check_linux_releases(
     warnings: list[str] = []
 
     try:
-        manylinux_rel = fetch_json("https://api.github.com/repos/pypa/manylinux/releases/latest")
-        latest_tag = str(manylinux_rel.get("tag_name", "")).strip() if isinstance(manylinux_rel, Mapping) else ""
+        manylinux_rel = fetch_json(_MANYLINUX_TAGS_URL)
+        tags = manylinux_rel.get("tags", []) if isinstance(manylinux_rel, Mapping) else []
+        latest_tag = next(
+            (
+                str(item.get("name", "")).strip()
+                for item in tags
+                if isinstance(item, Mapping) and _MANYLINUX_TAG_RE.fullmatch(str(item.get("name", "")).strip())
+            ),
+            "",
+        )
         if latest_tag and latest_tag != updated_state["manylinux_tag"]:
             advisories.append(
                 f"New pypa/manylinux release detected: `{updated_state['manylinux_tag'] or 'unset'}` -> `{latest_tag}` "
